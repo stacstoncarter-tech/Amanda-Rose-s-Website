@@ -49,3 +49,11 @@ The user approved public release of the shopping highlights and circular photogr
 - Files: shopping hub and shared shopping renderer/taxonomy/curation; content hubs and shared content renderer; Explore/community/sitemap; homepage and gateway destinations; code-offer detail links; AGENTS.md, SITE_ARCHITECTURE.md, status ledger, and CI/static checker.
 - Remaining content work: populate empty editorial/series sections and curate explicit product/video and seasonal/gift-guide collections as material is published.
 - Rollback target: dpl_9HFaD3M64pcaAdbRSwXz6NqhQA1R.
+
+## Development to-do list — updated 2026-12-07
+
+- [ ] Populate empty editorial and series sections.
+- [ ] Curate product-to-video/tutorial/outfit connections and seasonal/gift-guide collections.
+- [ ] Add admin controls for departments, categories, subcategories, collections, and product/content relationships.
+- [ ] Complete authenticated admin, banner save/read-back, and embedded-video workflow testing.
+- [ ] Build an admin vendor-product import web/app plugin (browser extension or equivalent). Admin browses a vendor website, selects a product, and clicks Add to Amanda Rose. Automatically populate available product title, description, images, brand/logo, price, and source URL in the site’s product editor; retain affiliate/tracking links. Allow review/editing, category assignment, and explicit publishing confirmation. Detect existing products to avoid duplicates, show import/save success or errors, and handle missing fields without inventing information. Follow the approved sitemap and use the existing canonical product record. Status: planned, not implemented.
