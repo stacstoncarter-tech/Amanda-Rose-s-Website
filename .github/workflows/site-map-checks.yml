@@ -15,3 +15,5 @@ jobs:
           persist-credentials: false
       - name: Check JavaScript, local destinations, and protected homepage
         run: python3 scripts/check-site.py
+      - name: Check catalog organization rules
+        run: node --test tests/catalog.test.cjs
