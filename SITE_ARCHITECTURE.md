@@ -60,3 +60,9 @@ Content views reuse the existing published-content renderer and video player. Jo
 6. Never fabricate stock, prices, sales, discounts, reviews, or collections. Preserve retailer tracking URLs.
 7. Validate local destinations, JavaScript syntax, mobile overflow, filtering, canonical product links, and preserved homepage header/banner before release.
 8. Update this document, the public sitemap, and IMPLEMENTATION_STATUS.md when approved structure changes. Any departure requires the user's approval.
+
+## Admin catalog controls (prepared 2026-12-07)
+
+`catalog-admin.html`, linked from Shop Manager, assigns existing products to the canonical taxonomy and collections. `rose-catalog.js` validates classification and merges nullable `shopping_offers.catalog` metadata over versioned legacy defaults. Public shopping and content pages share this loader. Product-owned related_content_ids are authoritative; reverse content links are derived rather than independently written. New products with null metadata retain existing fallback behavior.
+
+The proposed additive SQL is in database/admin_catalog.sql. It is NOT applied. Before rollout, inspect existing column names/types, RLS and grants, verify approved-admin-only updates, apply the nullable column, and test save/read-back with disposable draft records. Never weaken policies or publish credentials. The plugin should eventually open the same product editor and use these classification rules.
