@@ -75,3 +75,11 @@ The user approved public release of the shopping highlights and circular photogr
 - Preview deployment dpl_FUdZnA364H3Fa8NozdxbpAkgybsW READY, implementation e6c70750e8b6a553709325be4764ad1d1f039b43. Catalog login page loads. Authenticated browser test BLOCKED: website returned Invalid login credentials after secure sign-in. User sign-in needed; do not confuse website admin credentials with Supabase dashboard credentials.
 - Security advisor: one existing warning, leaked-password protection disabled in Auth. No RLS advisories reported. Remediation: https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection .
 - Production frontend remains unchanged; draft PR #4 awaits browser save/read-back, responsive checks, and release.
+
+### Authenticated browser acceptance — 2026-12-07
+- PASS: website admin sign-in confirmed by loaded product list and classification controls.
+- PASS: created one clearly labeled disposable draft via database connector; browser selected it, saved QA brand/Fashion/Clothing/Activewear/Seasonal Finds, and displayed Organization saved and verified. A full browser reload retained every value.
+- PASS: linked one existing published content item on the disposable draft and cleared Seasonal Finds; saved and fully reloaded; selected content persisted and collection remained cleared. Existing products were never edited.
+- PASS: desktop main content width equals scroll width (1200px). Live authenticated mobile visual testing was not repeated for this release; the organizer has a one-column breakpoint at 650px.
+- Cleanup: only draft 419c218e-1658-481c-8c9d-deb373b8b379 with exact QA label was removed after testing.
+- GitHub quality checks pass at e0614e853b552784df3f96a7ad4aa267df1a1ca4. Final evidence update is documentation only; application source remains e6c70750e8b6a553709325be4764ad1d1f039b43. Production frontend release follows these passing acceptance checks.
