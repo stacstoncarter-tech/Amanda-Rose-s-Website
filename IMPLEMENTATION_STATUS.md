@@ -54,7 +54,7 @@ The user approved public release of the shopping highlights and circular photogr
 
 - [ ] Populate empty editorial and series sections.
 - [ ] Curate product-to-video/tutorial/outfit connections and seasonal/gift-guide collections.
-- [ ] Add admin controls for departments, categories, subcategories, collections, and product/content relationships.
+- [x] Add admin controls for departments, categories, subcategories, collections, and product/content relationships.
 - [ ] Complete authenticated admin, banner save/read-back, and embedded-video workflow testing.
 - [ ] Build an admin vendor-product import web/app plugin (browser extension or equivalent). Admin browses a vendor website, selects a product, and clicks Add to Amanda Rose. Automatically populate available product title, description, images, brand/logo, price, and source URL in the site’s product editor; retain affiliate/tracking links. Allow review/editing, category assignment, and explicit publishing confirmation. Detect existing products to avoid duplicates, show import/save success or errors, and handle missing fields without inventing information. Follow the approved sitemap and use the existing canonical product record. Status: planned, not implemented.
 
@@ -90,3 +90,10 @@ The user approved public release of the shopping highlights and circular photogr
 - Public browser opened https://amanda-rose-website.vercel.app/catalog-admin.html and confirmed the normal admin sign-in form; authenticated preview save/read-back/reload passed. Preview product list refreshed and confirmed disposable draft removal.
 - IMPLEMENTED / TESTED / DEPLOYED. Desktop browser verification PASS; authenticated mobile visual verification NOT REPEATED. Existing product data preserved (14 offer records after cleanup, no catalog overrides on originals).
 - Next phase: vendor product-import browser/web plugin. Rollback frontend target: dpl_3Apwg6JqKR4jmTcK9VVYtGPwFnP6; retain nullable catalog column/data during rollback.
+
+## Vendor product import — 2026-12-07
+- IMPLEMENTED: Manifest V3 Chrome extension with on-demand activeTab/scripting permissions; JSON-LD/Open Graph extraction, ProductGroup variant handling, missing-field warnings, review popup, and explicit transfer into authenticated Shop Manager. Packaged download and install page linked from editor.
+- IMPLEMENTED: validated fragment receiver, draft defaults, same retailer/path duplicate detection, brand and recorded price/currency/date fields; save/read-back verification; organizer preserves import metadata; public product price snapshots are dated and qualified. No migration or existing-record write.
+- TESTED: 20 Node tests PASS, including exact ProductGroup common/selected-variant pricing, ambiguous pricing rejection, safe URL validation, tracking retention, duplicate detection, missing fields and least-privilege manifest. Site static/protected-homepage checks pending final run.
+- LIVE EXTRACTOR PASS: Aerie title/image/description/brand/USD19.97; Halara title/image/description/brand/USD34.95 (logo unavailable and flagged); Fashion Nova coat title/image/description/brand/logo/USD74.99 with original query retained. Read-only execution of the exact extractor; native Chrome popup/install NOT TESTED.
+- DEPLOYED: pending preview. Authenticated import apply/save/reload and responsive visual checks pending. Existing banner acceptance tests NOT RETESTED; protected files unchanged.
