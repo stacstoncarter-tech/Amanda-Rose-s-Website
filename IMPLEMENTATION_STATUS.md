@@ -83,3 +83,10 @@ The user approved public release of the shopping highlights and circular photogr
 - PASS: desktop main content width equals scroll width (1200px). Live authenticated mobile visual testing was not repeated for this release; the organizer has a one-column breakpoint at 650px.
 - Cleanup: only draft 419c218e-1658-481c-8c9d-deb373b8b379 with exact QA label was removed after testing.
 - GitHub quality checks pass at e0614e853b552784df3f96a7ad4aa267df1a1ca4. Final evidence update is documentation only; application source remains e6c70750e8b6a553709325be4764ad1d1f039b43. Production frontend release follows these passing acceptance checks.
+
+### Catalog production release — 2026-12-07
+- PR #4 merged at e030af6b000c4e23682c110f29e711e1650c93a8. Final evidence commit a865a857afb040a5c623ecbd7b01f7f655c2ecf9 changes only documentation from the CI-passing application source.
+- Production deployment dpl_FdjV3EfmSqFWg9ZwGCfN3bf5FKRm READY. Seven canonical production pages/assets returned 200 and matched tested source bytes, including catalog organizer, scripts, public shop and existing product editor.
+- Public browser opened https://amanda-rose-website.vercel.app/catalog-admin.html and confirmed the normal admin sign-in form; authenticated preview save/read-back/reload passed. Preview product list refreshed and confirmed disposable draft removal.
+- IMPLEMENTED / TESTED / DEPLOYED. Desktop browser verification PASS; authenticated mobile visual verification NOT REPEATED. Existing product data preserved (14 offer records after cleanup, no catalog overrides on originals).
+- Next phase: vendor product-import browser/web plugin. Rollback frontend target: dpl_3Apwg6JqKR4jmTcK9VVYtGPwFnP6; retain nullable catalog column/data during rollback.
