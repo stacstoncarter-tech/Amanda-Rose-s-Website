@@ -66,3 +66,12 @@ The user approved public release of the shopping highlights and circular photogr
 - BLOCKED: connected Supabase account Amanda's Website lists zero projects; SQL inspection for ufymqixqdtoaoljfnrca returns permission denied. No schema change, policy change, or data write was performed.
 - DEPLOYED: no production release for this change. VISUALLY VERIFIED: NOT TESTED. Authenticated persistence, conflict handling against live PostgREST, RLS authorization, and full browser acceptance remain pending restored project access.
 - Next: reconnect Amanda's Website Supabase account with access to ufymqixqdtoaoljfnrca; inspect/apply additive SQL, verify disposable draft save/read-back and anonymous update rejection, run desktop/mobile browser tests, then release. Vendor browsing plugin remains a separate planned phase.
+
+### Restored project access and database verification — 2026-12-07
+- Correct project confirmed: amandas website, ufymqixqdtoaoljfnrca, ACTIVE_HEALTHY, through the reconnected Supabase connection. The older Amanda's Website link remains empty; use the working connection for this project.
+- Inspected existing schema, grants, and RLS: shopping_offers updates require shop_admins membership with both USING and WITH CHECK; RLS remains enabled. Applied additive migration add_shopping_catalog_metadata (nullable catalog JSONB with object constraint). Existing rows and policies were not rewritten.
+- Database integration PASS in a rolled-back transaction containing one disposable draft: approved-admin save/readback; stale compare-and-set rejection; non-admin update denial; anonymous draft-read and update denial. Fixture rolled back.
+- Local tests repeated: 8 catalog tests, 22 JavaScript checks/local references/protected homepage comparisons PASS.
+- Preview deployment dpl_FUdZnA364H3Fa8NozdxbpAkgybsW READY, implementation e6c70750e8b6a553709325be4764ad1d1f039b43. Catalog login page loads. Authenticated browser test BLOCKED: website returned Invalid login credentials after secure sign-in. User sign-in needed; do not confuse website admin credentials with Supabase dashboard credentials.
+- Security advisor: one existing warning, leaked-password protection disabled in Auth. No RLS advisories reported. Remediation: https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection .
+- Production frontend remains unchanged; draft PR #4 awaits browser save/read-back, responsive checks, and release.
