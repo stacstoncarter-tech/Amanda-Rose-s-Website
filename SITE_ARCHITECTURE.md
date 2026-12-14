@@ -70,3 +70,9 @@ The proposed additive SQL is in database/admin_catalog.sql. The nullable column 
 ## Vendor product capture
 
 `product-import.html`, linked from Shop Manager, provides the downloadable Chrome extension and installation steps. Captures open `offer-editor.html` with product data in a temporary URL fragment; the editor clears the fragment and requires verified admin sign-in and an explicit apply/save. New captures start as drafts. Retailer URLs retain tracking; same retailer/path captures open the existing canonical record. Imported price/currency/date live in `shopping_offers.catalog` alongside classification; catalog organization must preserve these fields. Prices are labeled recorded snapshots, never current-price guarantees. Native extension installation is performed by the administrator; no credentials or background browsing access are included.
+
+## Paginated catalog read model (2026-12-14)
+
+Public shopping routes use RoseShopApi.page and the SELECT-only, security-invoker rose_public_catalog view, with 24 products per page. Search/filter/sort run in PostgreSQL; brand directories use bounded rose_catalog_brands aggregates. Admin products use rose_offer_catalog under existing authenticated RLS and render 50 products per page. Canonical product IDs and shopping routes are unchanged. Captures remain drafts until explicitly published; homepage highlights are separate and display three newest featured offers.
+
+The additive SQL is in database/scalable_catalog.sql and database/scalable_catalog_readonly.sql. rose_catalog_meta preserves the existing per-ID defaults from shopping-curation.json; update that function alongside the JSON if those legacy fallbacks change. New product classification belongs in shopping_offers.catalog. Database duplicate lookup uses rose_find_offer_url, approved-admin membership and an indexed retailer/product-path identity. Original rows and policies are preserved.

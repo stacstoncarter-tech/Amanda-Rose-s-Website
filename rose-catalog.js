@@ -16,6 +16,6 @@ function merge(base,offers){const c=JSON.parse(JSON.stringify(base));c.products=
  for(const v of Object.values(c.content))v.product_ids=(v.product_ids||[]).filter(id=>id!==o.id);
  for(const id of o.catalog.related_content_ids||[]){c.content[id]=c.content[id]||{};c.content[id].product_ids=[...new Set([...(c.content[id].product_ids||[]),o.id])];}}
  return c;}
-async function load(){const r=await fetch('shopping-curation.json',{cache:'no-store'});if(!r.ok)throw Error('Catalog unavailable');const base=await r.json();try{const {offers}=await scope.roseOffers();return merge(base,offers)}catch{return base}}
+async function load(){const r=await fetch('shopping-curation.json',{cache:'no-store'});if(!r.ok)throw Error('Catalog unavailable');const base=await r.json();try{const {offers}=await scope.roseOffers({related:true});return merge(base,offers)}catch{return base}}
 const api={normalize,merge,load,collections};scope.RoseCatalog=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
