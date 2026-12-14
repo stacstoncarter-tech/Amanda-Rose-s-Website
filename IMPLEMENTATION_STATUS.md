@@ -115,3 +115,13 @@ The user approved public release of the shopping highlights and circular photogr
 - DEPLOYED: existing preview dpl_C4DmzGGLtBbMh38fyj7P3cgKdwtT; production unchanged. VISUALLY VERIFIED: desktop catalog portion only; mobile NOT TESTED.
 - BLOCKED: user approved unpacked extension test installation, but browser security policy prohibits chrome://extensions and disallows alternate installation workarounds. Native extension install/popup remains NOT TESTED.
 - RELEASE AUTHORIZED: on 2026-12-14 the user explicitly approved repository updates, merging PR #5 and production deployment, after disclosure that native extension popup and mobile layout remain untested. Release verification follows below.
+
+### Vendor importer production release — 2026-12-14
+- User explicitly authorized repository update, merge and deployment with native popup and mobile testing limitations disclosed.
+- PR #5 merged at 6cc0505ec76a69b90a0d49a2cca116fd64f03ae1 after Site map quality checks run 49362026022 completed SUCCESS on evidence head 1d12cfe4e4bc34b7237eb71813151e4e7b9c8c61. Evidence changes are documentation only from the tested importer source.
+- Production deployment dpl_Ak588WXf5XFAaxHaYR9dPL4UWsv6 READY, target production, exact merge SHA; canonical amanda-rose-website.vercel.app assigned.
+- Production browser PASS: product-import.html displays installation instructions and download. Browser download completes; ZIP bytes exactly equal inspected source package.
+- HTTP/source PASS: product-import.html, offer-editor.html, rose-product-import.js, rose-product-import-ui.js, rose-catalog-admin.js, rose-shopping.js and index.html each return HTTP 200 and exactly match tested local source.
+- IMPLEMENTED / TESTED / DEPLOYED for web importer flow. Authenticated preview acceptance and cleanup are recorded above. VISUALLY VERIFIED: desktop catalog portion and production installer page; mobile NOT TESTED. Native extension installation/popup NOT TESTED due cloud browser policy; user approved release with these limitations.
+- This release ledger update is documentation only; deployed application remains exact merged source. No monitoring is claimed.
+- Next: install extension in desktop Chrome and validate native capture/popup. Rollback production deployment: dpl_FdjV3EfmSqFWg9ZwGCfN3bf5FKRm.
