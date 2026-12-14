@@ -1,0 +1,1 @@
+{"manifest_version":3,"name":"Amanda Rose Product Importer","version":"1.0.0","description":"Capture a product you are viewing and review it in Amanda Rose’s Shop Manager.","permissions":["activeTab","scripting"],"action":{"default_title":"Add to Amanda Rose","default_popup":"popup.html"},"icons":{"128":"icon.png"}}

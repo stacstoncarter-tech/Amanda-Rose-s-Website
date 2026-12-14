@@ -54,7 +54,7 @@ The user approved public release of the shopping highlights and circular photogr
 
 - [ ] Populate empty editorial and series sections.
 - [ ] Curate product-to-video/tutorial/outfit connections and seasonal/gift-guide collections.
-- [ ] Add admin controls for departments, categories, subcategories, collections, and product/content relationships.
+- [x] Add admin controls for departments, categories, subcategories, collections, and product/content relationships.
 - [ ] Complete authenticated admin, banner save/read-back, and embedded-video workflow testing.
 - [ ] Build an admin vendor-product import web/app plugin (browser extension or equivalent). Admin browses a vendor website, selects a product, and clicks Add to Amanda Rose. Automatically populate available product title, description, images, brand/logo, price, and source URL in the site’s product editor; retain affiliate/tracking links. Allow review/editing, category assignment, and explicit publishing confirmation. Detect existing products to avoid duplicates, show import/save success or errors, and handle missing fields without inventing information. Follow the approved sitemap and use the existing canonical product record. Status: planned, not implemented.
 
@@ -90,3 +90,28 @@ The user approved public release of the shopping highlights and circular photogr
 - Public browser opened https://amanda-rose-website.vercel.app/catalog-admin.html and confirmed the normal admin sign-in form; authenticated preview save/read-back/reload passed. Preview product list refreshed and confirmed disposable draft removal.
 - IMPLEMENTED / TESTED / DEPLOYED. Desktop browser verification PASS; authenticated mobile visual verification NOT REPEATED. Existing product data preserved (14 offer records after cleanup, no catalog overrides on originals).
 - Next phase: vendor product-import browser/web plugin. Rollback frontend target: dpl_3Apwg6JqKR4jmTcK9VVYtGPwFnP6; retain nullable catalog column/data during rollback.
+
+## Vendor product import — 2026-12-07
+- IMPLEMENTED: Manifest V3 Chrome extension with on-demand activeTab/scripting permissions; JSON-LD/Open Graph extraction, ProductGroup variant handling, missing-field warnings, review popup, and explicit transfer into authenticated Shop Manager. Packaged download and install page linked from editor.
+- IMPLEMENTED: validated fragment receiver, draft defaults, same retailer/path duplicate detection, brand and recorded price/currency/date fields; save/read-back verification; organizer preserves import metadata; public product price snapshots are dated and qualified. No migration or existing-record write.
+- TESTED: 20 Node tests PASS, including exact ProductGroup common/selected-variant pricing, ambiguous pricing rejection, safe URL validation, tracking retention, duplicate detection, missing fields and least-privilege manifest. Site static/protected-homepage checks PASS: 24 JavaScript units, all local destinations, unchanged protected homepage/banner assets.
+- LIVE EXTRACTOR PASS: Aerie title/image/description/brand/USD19.97; Halara title/image/description/brand/USD34.95 (logo unavailable and flagged); Fashion Nova coat title/image/description/brand/logo/USD74.99 with original query retained. Read-only execution of the exact extractor; native Chrome popup/install NOT TESTED.
+- DEPLOYED: pending preview. Authenticated import apply/save/reload and responsive visual checks pending. Existing banner acceptance tests NOT RETESTED; protected files unchanged.
+
+### Continuation verification — 2026-12-08
+- TESTED PASS: reran all 20 Node tests and the 24-unit JavaScript/local-destination/protected-homepage checker. Download ZIP contains exactly the six extension source files with matching bytes. Credential-pattern scan found no matches in the changed text files.
+- Confirmed existing remote importer commit 43bc6d5ed118e17403976abdbd960070159d119b and local implementation 17b5629 have identical Git tree f9a60c18883ab6e95aab40e3f52918a56cdba8c0. Existing draft PR #5 and preview dpl_C4DmzGGLtBbMh38fyj7P3cgKdwtT are already present; no source upload is necessary to test that preview.
+- DEPLOYED: existing preview READY; opened installation page and Shop Manager successfully in browser. Production remains unchanged.
+- BLOCKED: preview Shop Manager requires administrator email/password sign-in before disposable draft import/save/read-back tests. Native extension install/popup and mobile visual checks remain NOT TESTED.
+- Automatic approval review rejected attempted Git pushes over authorization for external disclosure. No push succeeded; no alternate write route was attempted. Any further GitHub write requires resolving that approval block.
+- Next: secure admin sign-in, disposable draft import/save/reload and duplicate tests, responsive checks, then resolve GitHub write approval and release only after acceptance passes.
+
+### Importer authenticated acceptance — 2026-12-14
+- IMPLEMENTED: existing PR #5 source 43bc6d5ed118e17403976abdbd960070159d119b. No application changes in this continuation. GitHub site-map check completed SUCCESS at that commit.
+- TESTED PASS: secure website administrator sign-in; captured payload receiver clears URL fragment; new capture defaults to draft and retains title, description, brand, exact price/currency and tracking URL; Fashion selection; Save offer returns saved-and-verified confirmation.
+- TESTED PASS: full browser reload retained draft status, all imported fields, selected category and original tracking URL. Repeat capture with changed tracking opened existing canonical ID without creating/updating a duplicate.
+- TESTED PASS: Organize Catalog shares the signed-in session. Saving Fashion/Clothing preserved imported price, currency, capture timestamp, and retailer tracking URL, independently confirmed via database read. Main width/scrollWidth both 1200px at 1363px viewport.
+- Cleanup: removed only disposable draft 56faca99-5d99-470e-850f-0ae95ef41aaf using exact ID/name/status/URL predicates; independently confirmed zero remaining matches and original 14-row total. Existing products were not edited.
+- DEPLOYED: existing preview dpl_C4DmzGGLtBbMh38fyj7P3cgKdwtT; production unchanged. VISUALLY VERIFIED: desktop catalog portion only; mobile NOT TESTED.
+- BLOCKED: user approved unpacked extension test installation, but browser security policy prohibits chrome://extensions and disallows alternate installation workarounds. Native extension install/popup remains NOT TESTED.
+- RELEASE AUTHORIZED: on 2026-12-14 the user explicitly approved repository updates, merging PR #5 and production deployment, after disclosure that native extension popup and mobile layout remain untested. Release verification follows below.
