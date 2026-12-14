@@ -125,3 +125,12 @@ The user approved public release of the shopping highlights and circular photogr
 - IMPLEMENTED / TESTED / DEPLOYED for web importer flow. Authenticated preview acceptance and cleanup are recorded above. VISUALLY VERIFIED: desktop catalog portion and production installer page; mobile NOT TESTED. Native extension installation/popup NOT TESTED due cloud browser policy; user approved release with these limitations.
 - This release ledger update is documentation only; deployed application remains exact merged source. No monitoring is claimed.
 - Next: install extension in desktop Chrome and validate native capture/popup. Rollback production deployment: dpl_FdjV3EfmSqFWg9ZwGCfN3bf5FKRm.
+
+### Responsive follow-up — 2026-12-14
+- User reports the Chrome extension has been installed on their computer. Native capture → Review in Shop Manager result is still pending; installation was not independently observed.
+- Created isolated QA branch qa/importer-responsive-checks from 45379ebbd07e8145c6ebdac9b30d20a551ecb418, with qa-responsive.html viewport harness. Preview dpl_Cd9LFXmVMXypJ3KKaCwn8Wztpmuc. No application source or production data changes.
+- Browser PASS: installer at iframe CSS widths 390 and 800; document client/scroll widths 375/375 and 785/785 respectively (vertical scrollbar consumes 15px). Reviewed screenshot; main text/download/install instructions fit.
+- Browser PASS: Shop Manager SIGN-IN screen at those iframe widths. Phone fields stack; tablet fields use two columns. Client/scroll widths 375/375 and 800/800. These are browser frame layout tests, not physical-device, touch, or signed-in-mobile tests.
+- Harness-only issue: missing statement separator prevented its form route switch/measurement script from running. Source corrected in QA commit 2c06359599517f755cb65b50d88ff3829df9c498; corrected JavaScript passes node --check. Measured application frames directly using browser frame locators, navigating via existing application links. Corrected harness controls have not been redeployed or browser retested.
+- Signed-in mobile editor, catalog mobile workflow, and native extension capture remain NOT TESTED. Observed shared header logo/navigation crowding is pre-existing and outside this importer follow-up; no header changes made.
+- Production application remains dpl_Ak588WXf5XFAaxHaYR9dPL4UWsv6. Next: user-reported native capture result; authenticated mobile workflow testing.
