@@ -77,6 +77,6 @@ Public shopping routes use RoseShopApi.page and the SELECT-only, security-invoke
 
 The additive SQL is in database/scalable_catalog.sql and database/scalable_catalog_readonly.sql. rose_catalog_meta preserves the existing per-ID defaults from shopping-curation.json; update that function alongside the JSON if those legacy fallbacks change. New product classification belongs in shopping_offers.catalog. Database duplicate lookup uses rose_find_offer_url, approved-admin membership and an indexed retailer/product-path identity. Original rows and policies are preserved.
 
-## Temporary open manager access — 2026-12-18
+## Shop Manager authentication
 
-During owner-requested development, offer-editor.html and catalog-admin.html load without sign-in. Migration database/temporary_open_manager.sql currently grants anonymous draft reads and create/update/delete on shopping_offers plus duplicate lookup. This overrides the earlier admin-only description above while active; anyone with the public API can mutate offers. database/restore_shop_manager_auth.sql restores the prior offer policies, and the prior protected frontend must be redeployed when development is complete. Content Studio and banner administration were not opened by this change.
+Shop Manager and Catalog Organizer reuse a verified administrator session on the same origin. The temporary anonymous access was removed by `database/restore_shop_manager_auth.sql`. The public catalog exposes currently published offers, and the administrator role is required to create, edit, delete or read draft offers and use the duplicate lookup.
