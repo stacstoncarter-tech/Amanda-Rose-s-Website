@@ -9,7 +9,11 @@ function site(u){try{return new URL(u).hostname.replace(/^www\./,'').toLowerCase
     let cursor='';
     for (;;) {
       await renew();
-      const query=new URLSearchParams({select:'*',order:'id.asc',limit:'250'});
+      const query=new URLSearchParams({
+        select:'id,name,category,url,image,code,description,featured,status,expires,created_at,updated_at,brand_logo,promo_genre,publish_at,unpublish_at,catalog',
+        order:'id.asc',
+        limit:'250'
+      });
       if(cursor)query.set('id','gt.'+cursor);
       const page=await request('/rest/v1/shopping_offers?'+query);
       if(!Array.isArray(page))throw Error('The backup returned an unexpected response.');
