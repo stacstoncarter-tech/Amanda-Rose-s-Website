@@ -1,0 +1,37 @@
+name: Banner quality checks
+on:
+  pull_request:
+    paths:
+      - 'banner-studio.html'
+      - 'index.html'
+      - 'rose-banner-*.js'
+      - 'rose-banner-*.css'
+      - 'assets/bodoni-moda-*'
+      - 'tests/banner-rendering.test.mjs'
+      - '.github/workflows/banner-quality.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'banner-studio.html'
+      - 'index.html'
+      - 'rose-banner-*.js'
+      - 'rose-banner-*.css'
+      - 'assets/bodoni-moda-*'
+      - 'tests/banner-rendering.test.mjs'
+      - '.github/workflows/banner-quality.yml'
+permissions:
+  contents: read
+jobs:
+  banner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Chromium for visual regression
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Compare Homepage and Banner Studio and verify persistence
+        run: node tests/banner-rendering.test.mjs
