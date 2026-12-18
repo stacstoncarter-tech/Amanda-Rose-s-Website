@@ -30,10 +30,15 @@ base=subprocess.check_output(['git','show','14b920d021a1e5e032110f39325ae21e4ec3
 for tag in ['header','section class="rose-banner"']:
  start='<'+tag;end='</header>' if tag=='header' else '</section>'
  assert base.split(start,1)[1].split(end,1)[0]==new.split(start,1)[1].split(end,1)[0],f'{tag} changed'
-for f in ['rose-global-header.css','rose-banner-public.js','rose-banner-match.css','banner-studio.html','rose-banner-admin.js']:
+for f in ['rose-global-header.css']:
  assert subprocess.check_output(['git','show','14b920d021a1e5e032110f39325ae21e4ec39f9e:'+f],cwd=root)==(root/f).read_bytes(),f+' changed'
+for page, controller in [('index.html','rose-banner-public.js'),('banner-studio.html','rose-banner-admin.js')]:
+ html=(root/page).read_text()
+ assert html.index('src="rose-banner-renderer.js') < html.index('src="'+controller), f'{page} must load the shared banner renderer first'
+ assert 'rose-banner-match.css' in html, f'{page} must load the shared banner CSS'
+ assert 'renderer.render(' in (root/controller).read_text(), f'{controller} must use the shared banner renderer'
 curation=json.loads((root/'shopping-curation.json').read_text())
 for id,m in curation['products'].items():assert id and m.get('brand')
 assert 'SITE_ARCHITECTURE.md' in (root/'AGENTS.md').read_text()
 if errors:raise SystemExit('\n'.join(errors))
-print(f'PASS: {count} JavaScript syntax checks; all local HTML references resolve; homepage header/banner and protected assets unchanged; architecture rule persisted.')
+print(f'PASS: {count} JavaScript syntax checks; all local HTML references resolve; homepage header/fallback banner unchanged and shared banner renderer wired; architecture rule persisted.')

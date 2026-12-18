@@ -1,21 +1,78 @@
-.rose-banner .rose-slide .eyebrow,.preview-viewport .preview .placed[data-kind="eyebrow"]{font-family:Arial,Helvetica,sans-serif!important;font-style:normal!important;font-weight:400!important;letter-spacing:0!important;line-height:1.08!important;text-transform:none!important}
-.rose-banner .rose-slide h1,.rose-banner .rose-slide h2,.preview-viewport .preview .headline{font-family:'Bodoni Moda',Didot,serif!important;font-weight:600!important;font-style:normal!important;letter-spacing:-.045em!important;line-height:1.08!important;text-transform:none!important}
-.rose-banner .rose-slide p:not(.eyebrow),.preview-viewport .preview .placed[data-kind="subtitle"]{font-family:Arial,Helvetica,sans-serif!important;font-weight:400!important;font-style:normal!important;letter-spacing:0!important;line-height:1.08!important;text-transform:none!important}
-.rose-banner .rose-slide .btn,.preview-viewport .preview .placed[data-kind="button"] a{font-family:Arial,Helvetica,sans-serif!important;font-weight:700!important;font-style:normal!important;letter-spacing:0!important;line-height:1.08!important;text-transform:none!important;border:0!important;box-shadow:none!important;text-decoration:none!important}
-/* One 1600 x 582 coordinate system for homepage and studio. */
-.rose-banner .rose-design-canvas{width:1600px!important;height:582px!important;position:absolute!important;left:0!important;top:0!important;transform-origin:top left!important;background-size:cover!important;background-position:center!important}
-.rose-banner .rose-design-canvas>.eyebrow,.rose-banner .rose-design-canvas>h1,.rose-banner .rose-design-canvas>h2,.rose-banner .rose-design-canvas>p,.rose-banner .rose-design-canvas>div{position:absolute!important;margin:0!important;line-height:1.08!important}
-.rose-banner .rose-design-canvas .btn,.preview-viewport .preview .placed[data-kind="button"] a{display:inline-block!important;padding:12px 20px!important;border-radius:40px!important;white-space:nowrap!important}
+@font-face {
+  font-family: 'Bodoni Moda';
+  src: url('assets/bodoni-moda-latin-600-normal.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
 
-/* Lock live elements to the studio's fixed-canvas geometry, irrespective of legacy hero rules. */
-.rose-banner .rose-slide .rose-design-canvas>.eyebrow,
-.rose-banner .rose-slide .rose-design-canvas>h1,
-.rose-banner .rose-slide .rose-design-canvas>h2,
-.rose-banner .rose-slide .rose-design-canvas>p,
-.rose-banner .rose-slide .rose-design-canvas>div:not(.eyebrow){display:block!important;min-width:0!important;max-height:none!important;grid-area:auto!important;align-self:auto!important;justify-self:auto!important}
-.rose-banner .rose-slide .rose-design-canvas>h1,
-.rose-banner .rose-slide .rose-design-canvas>h2{width:90%!important;max-width:90%!important;white-space:normal!important;overflow-wrap:normal!important}
-.rose-banner .rose-slide .rose-design-canvas>p{width:90%!important;max-width:90%!important;white-space:normal!important}
-.rose-banner .rose-slide .rose-design-canvas>.eyebrow{width:max-content!important;max-width:92%!important}
-.rose-banner .rose-slide .rose-design-canvas>div:not(.eyebrow){width:max-content!important;max-width:92%!important}
-.rose-banner .rose-slide .rose-design-canvas .btn{max-width:none!important}
+.rose-render-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1600px;
+  height: 582px;
+  overflow: hidden;
+  transform-origin: top left;
+  background: center / cover no-repeat;
+}
+
+.rose-render-canvas > .rose-render-element {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  font: 400 26px/1.08 Arial, Helvetica, sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+
+.rose-render-canvas > .rose-render-title {
+  font-family: 'Bodoni Moda', Didot, serif;
+  font-weight: 600;
+  letter-spacing: -.045em;
+}
+
+.rose-render-button > a {
+  display: inline-block;
+  max-width: 100%;
+  border-radius: 40px;
+  color: inherit;
+  font: 800 1em/1.2 Arial, Helvetica, sans-serif;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.rose-banner[hidden], .rose-banner-status[hidden] { display: none; }
+.rose-banner .rose-banner-track { position: relative; width: 100%; overflow: hidden; }
+.rose-banner .rose-banner-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 8px 10px;
+  background: #fff;
+}
+.rose-banner-controls button {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  height: 36px;
+  border: 1px solid #bfbfbf;
+  border-radius: 24px;
+  background: #fff;
+  color: #292929;
+  font: 700 14px Arial, sans-serif;
+  cursor: pointer;
+}
+.rose-banner-controls .rose-banner-arrow { width: 36px; padding: 0; font-size: 24px; }
+.rose-banner-controls .rose-banner-pause { min-width: 68px; padding: 0 10px; }
+.rose-banner-controls .rose-banner-dots { display: flex; align-items: center; gap: 8px; }
+.rose-banner-controls .rose-banner-dots button { width: 10px; height: 10px; padding: 0; border: 2px solid #555; }
+.rose-banner-controls .rose-banner-dots .is-active { background: #333; border-color: #333; }
+.rose-banner-controls button:focus-visible { outline: 2px solid #222; outline-offset: 3px; }
+.rose-banner-status { margin: 0; padding: 8px; text-align: center; background: #f2f2f2; color: #333; }
+
+.hero.rose-slide .eyebrow, .hero.rose-slide p { font: 400 1em/1.08 Arial, Helvetica, sans-serif; }
+.hero.rose-slide h1, .hero.rose-slide h2 { font-family: 'Bodoni Moda', Didot, serif; }
