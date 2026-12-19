@@ -197,3 +197,4 @@ The user approved public release of the shopping highlights and circular photogr
 ### Editorial launch — 2026-12-19
 - Added the supplied Unbox title clip as a silent website cut. It is an opener rather than a product review. No Meta product or sponsorship claims were added.
 - Added a Beauty Life written feature, a spoiler-free Meet Delores introduction grounded in the screenplay, a Mini-Series preview, and a Rose Journal outfit edit linking two existing Aerie product pages. No screenplay or production data is published by the change. Faith awaits an Amanda-authored reflection.
+- RELEASED on 2026-12-19 via PR #12 at 2a41bfd6b2adc9109c8afcab20c92d3fba8f50d7. Production deployment dpl_8ZGSWFTgppp8ic3WKjdEE3EHLyAJ serves all five editorial pages. Local Chromium verified layout at 390 and 1440 CSS pixels and the Unbox video metadata. Live Chromium loaded the 5.9-second video without a media error. GitHub site-map checks and all 30 existing automated tests passed.
