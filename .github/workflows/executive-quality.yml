@@ -1,0 +1,31 @@
+name: Executive quality checks
+on:
+  pull_request:
+    paths:
+      - 'executive.html'
+      - 'rose-executive.*'
+      - 'database/executive_agent*.sql'
+      - 'tests/executive-*'
+      - '.github/workflows/executive-quality.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'executive.html'
+      - 'rose-executive.*'
+      - 'database/executive_agent*.sql'
+      - 'tests/executive-*'
+      - '.github/workflows/executive-quality.yml'
+permissions:
+  contents: read
+jobs:
+  executive-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - run: node tests/executive-browser.cjs
