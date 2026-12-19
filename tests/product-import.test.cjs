@@ -15,3 +15,55 @@ test('extension declares only on-demand page permissions',()=>{const m=JSON.pars
 const group={'@type':'ProductGroup',url:'/products/test',name:'Coat',brand:{name:'Fashion Nova'},image:'/coat.jpg',hasVariant:[{...p,offers:{price:'74.99',priceCurrency:'USD',url:'/products/test?variant=small'}},{...p,offers:{price:'74.99',priceCurrency:'USD',url:'/products/test?variant=large'}}]};
 test('ProductGroup uses its own details and common exact variant price',()=>{const o=capture({product:group});assert.equal(o.name,'Coat');assert.equal(o.price,'74.99')});
 test('ProductGroup rejects mixed variant prices unless URL selects a variant',()=>{const mixed={...group,hasVariant:[group.hasVariant[0],{...group.hasVariant[1],offers:{...group.hasVariant[1].offers,price:'89.99'}}]};assert.equal(capture({product:mixed,metas:{'product:price:amount':'74.99'}}).price,'');assert.equal(capture({product:mixed,url:'https://www.fashionnova.com/products/test?variant=large&affiliate=amanda'}).price,'89.99')});
+
+test('ordinary Product rejects ambiguous offer arrays instead of reporting first price',()=>{
+ const o=capture({product:{...p,offers:[{price:'10',priceCurrency:'USD'},{price:'22',priceCurrency:'USD'}]},metas:{'product:price:amount':'10','product:price:currency':'USD'}});
+ assert.equal(o.price,'');
+});
+test('ordinary Product selects only an exact variant offer on the same retailer path',()=>{
+ const product={...p,offers:[{price:'10',priceCurrency:'USD',url:'/products/test?variant=a'},{price:'22',priceCurrency:'USD',url:'/products/test?variant=b'}]};
+ assert.equal(capture({product,url:'https://www.fashionnova.com/products/test?variant=b&affiliate=amanda'}).price,'22');
+});
+test('structured image arrays skip invalid candidates instead of dropping usable image',()=>{
+ assert.equal(capture({product:{...p,image:['data:image/png;base64,123',{contentUrl:'/valid.webp'}]}}).image,'https://www.fashionnova.com/valid.webp');
+});
+test('a single unrelated structured recommendation does not take over the selected page',()=>{
+ const o=capture({product:{...p,url:'/products/recommended',name:'Unrelated dress'},metas:{'og:title':'Selected product','og:image':'/selected.jpg'}});
+ assert.equal(o.name,'Selected product');assert.equal(o.image,'https://www.fashionnova.com/selected.jpg');assert.equal(o.price,'');
+});
+test('unlisted selected variant is not assigned a different variant price',()=>{
+ const product={...p,offers:[{price:'10',priceCurrency:'USD',url:'/products/test?variant=a'}]};
+ assert.equal(capture({product,url:'https://www.fashionnova.com/products/test?variant=b'}).price,'');
+ assert.equal(capture({product:group,url:'https://www.fashionnova.com/products/test?variant=unlisted'}).price,'');
+});
+test('same exact offer amounts across array are safe, but incomplete variants are not',()=>{
+ assert.equal(capture({product:{...p,offers:[{price:10,priceCurrency:'USD'},{price:'10.00',priceCurrency:'USD'}]}}).price,'10');
+ assert.equal(capture({product:{...group,hasVariant:[group.hasVariant[0],{name:'No price'}]}}).price,'');
+});
+
+test('packaged download exactly matches the six extension files',()=>{
+ const {execFileSync}=require('node:child_process');
+ execFileSync('python3',['-c',[
+  'from pathlib import Path',
+  'from zipfile import ZipFile',
+  'files={p.name:p.read_bytes() for p in Path("extension/product-importer").iterdir() if p.is_file()}',
+  'with ZipFile("downloads/amanda-rose-product-importer.zip") as z:',
+  ' assert set(z.namelist())==set(files)',
+  ' assert all(z.read(k)==v for k,v in files.items())'
+ ].join('\n')]);
+});
+test('popup captures only the active tab and hands off the reviewed payload',async()=>{
+ const elements=new Map(),calls=[];
+ const result=capture({product:p});
+ const node=()=>({hidden:true,disabled:false,textContent:'',replaceChildren(...children){this.children=children}});
+ const document={getElementById:id=>{if(!elements.has(id))elements.set(id,node());return elements.get(id)},createElement:node};
+ const chrome={tabs:{query:async args=>{calls.push(args);return [{id:42,url:result.url}]},create:async args=>{calls.push(args)}},scripting:{executeScript:async args=>{calls.push(args);return [{result}]}}};
+ const window={close(){calls.push('close')}};
+ vm.runInNewContext(fs.readFileSync('extension/product-importer/popup.js','utf8'),{document,chrome,window,roseCaptureProduct:()=>result});
+ await elements.get('capture').onclick();assert.equal(elements.get('preview').hidden,false);
+ assert.equal(calls[1].target.tabId,42);assert.equal(calls.length,2);
+ await elements.get('open').onclick();
+ const url=new URL(calls[2].url);assert.equal(url.origin,'https://amanda-rose-website.vercel.app');
+ assert.equal(JSON.parse(decodeURIComponent(url.hash.slice('#rose-import='.length))).url,result.url);
+ assert.equal(calls[3],'close');
+});
