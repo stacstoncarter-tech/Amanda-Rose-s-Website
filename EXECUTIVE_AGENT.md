@@ -1,0 +1,26 @@
+# Amanda Rose Executive Agent
+
+## Charter
+Standing authority to operate and develop within the Amanda Rose business scope. Routine operational decisions do not need further owner approval. Maintain accurate affiliate attribution, authorized likeness, disclosed AI imagery, honest marketing and secure account boundaries. The existing administrator session and database membership protect the control plane from the public; this is not a requirement for repeated approvals. Default additional paid-service budget is zero until a financial limit is set.
+
+## Phase 1 implemented
+- The executive registry provisions and supervises bounded specialist roles on demand. A registered role is not inherently a new independent AI process. Existing roles may be assigned, retired and reactivated; development and analytics may be registered but do not yet have autonomous SQL task handlers.
+- The existing shopping offer ID is canonical. New non-code products are discovered by the recurring SQL worker, without changing the importer or duplicating storefront records. Existing products can be assigned via the command center. A product revision invalidates earlier campaign evidence. Deleted products or discount codes are archived.
+- Each campaign has six task types: creative direction, copy, affiliate, image, quality, distribution. Creative and copy are deterministic low-cost drafts, not generated photos. External results require documented provider evidence. Distribution remains blocked until actual publishing adapters and receipts exist.
+- All state lives in Supabase, with an admin-only dashboard, persistent event log and an advisory lock around the worker. The worker processes bounded batches and is safe to rerun. No additional paid image provider was activated. The hourly ChatGPT oversight task is separate from the five-minute Supabase worker.
+
+## Integration contract
+1. Existing importer saves to shopping_offers. Worker queues new records from its installation date; use rose_exec_enqueue on an existing product UUID to create or refresh a campaign.
+2. A trusted connected executive verifies affiliate attribution through ShopMy, then records the real result with rose_exec_record_output(campaign_id,'affiliate',url,evidence). A ShopMy-looking URL is not proof in itself.
+3. Obtain Amanda-approved reference images and rights, use a real image generation provider, store durable image assets securely and record verified results via rose_exec_record_output(campaign_id,'image',url,evidence). Multiple image asset records, storage and model adapters remain future work.
+4. Verify the actual product fidelity, likeness, disclosures, affiliate attribution and provenance. Record the documented review as quality output. A ready campaign only means preparation is complete; never equate it with publication.
+5. Implement and test website and authorized platform-publish adapters using canonical product IDs, original retailer URL preservation, receipts, idempotency and recovery. Do not mark posted, replace retailer links, or modify published records prematurely.
+
+## Runtime
+Supabase project ufymqixqdtoaoljfnrca; apply database/executive_agent.sql and schedule SQL via reviewed migration. Use authenticated existing shop_admins membership, service credentials only on trusted server-side tools, and no anonymous write grant. UI executive.html; Shop Manager links to it. Pause in command center, or set paused=true; cron continues to invoke a no-op until resumed.
+
+## Acceptance tests
+Run tests/executive-agent.sql only in a rolled-back transaction on a suitable test database; it inserts disposable products and tests role access. Run tests/executive-browser.cjs with pinned Playwright Chromium for mocked API desktop/mobile UI. The test cannot verify external access, real photos, ShopMy commission attribution or a social post. Verify these separately before activating external distribution.
+
+## Recovery
+Pause the worker and leave the added tables intact. Use branch/PR rollback for the frontend. To uninstall the schedule use cron.unschedule('rose-executive-worker'). Do not drop state or alter existing catalog data in a rollback.
