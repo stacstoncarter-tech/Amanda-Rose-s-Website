@@ -36,7 +36,9 @@ async function until(fn,label){
 
 const origin='https://amanda-rose-website.vercel.app';
 const liveVendor=process.env.LIVE_VENDOR_URL;
+const batch=process.env.NATIVE_IMPORT_BATCH==='1';
 const vendor=liveVendor||'https://vendor-fixture.example/item/test-dress?variant=cream&affiliate=fixture';
+const secondVendor='https://vendor-fixture.example/item/test-coat?variant=black&affiliate=fixture';
 const fixtureName='Amanda QA Vendor';
 const product={
  '@context':'https://schema.org','@type':'Product',name:'Native QA Dress',brand:{name:'QA Vendor'},
@@ -45,6 +47,7 @@ const product={
 };
 const media={'js':'text/javascript','html':'text/html','css':'text/css','json':'application/json','svg':'image/svg+xml','png':'image/png','woff2':'font/woff2'};
 let browser, socket, context, stored=null, signedIn=false;
+const drafts=[];
 try {
  const portFile=await until(()=>readFile(join(profile,'DevToolsActivePort'),'utf8'),'Chrome debugger');
  const [port,endpoint]=portFile.trim().split('\n');
@@ -79,7 +82,11 @@ try {
  }
  context=browser.contexts()[0];
  await context.route('https://vendor-fixture.example/**',route=>{
-  if(route.request().url()===vendor)return route.fulfill({contentType:'text/html',body:'<title>'+fixtureName+'</title><h1>Native QA Dress</h1><script type="application/ld+json">'+JSON.stringify(product)+'</script>'});
+  const request=route.request().url();
+  if(request===vendor||request===secondVendor){
+   const item=request===vendor?product:{...product,name:'Native QA Coat',offers:{...product.offers,price:'82.00',url:secondVendor}};
+   return route.fulfill({contentType:'text/html',body:'<title>'+fixtureName+'</title><h1>'+item.name+'</h1><script type="application/ld+json">'+JSON.stringify(item)+'</script>'});
+  }
   return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAIAAAUAASOKph4AAAAASUVORK5CYII=','base64')});
  });
  if(!liveVendor)await context.route(origin+'/**',async route=>{
@@ -97,13 +104,13 @@ try {
   if(url.pathname==='/auth/v1/token'){signedIn=true;return reply({access_token:'isolated-token',refresh_token:'isolated-refresh',expires_in:3600});}
   if(url.pathname==='/auth/v1/user')return reply({id:'fixture-admin'});
   if(url.pathname.endsWith('/shop_admins'))return reply([{user_id:'fixture-admin'}]);
-  if(url.pathname.endsWith('/rpc/rose_find_offer_url')){assert.ok(signedIn);return reply(stored?[stored]:[]);}
+  if(url.pathname.endsWith('/rpc/rose_find_offer_url')){assert.ok(signedIn);return reply(drafts.filter(row=>row.url===req.postDataJSON().p_url));}
   if(url.pathname.endsWith('/shopping_offers')){
    assert.ok(signedIn);
-   if(req.method()==='POST'){stored={id:'qa-offer',...req.postDataJSON()};return reply([stored]);}
-   return reply(url.searchParams.has('id')&&stored?[stored]:[]);
+   if(req.method()==='POST'){stored={id:'qa-offer-'+(drafts.length+1),...req.postDataJSON()};drafts.push(stored);return reply([stored]);}
+   return reply(drafts.filter(row=>'eq.'+row.id===url.searchParams.get('id')));
   }
-  if(url.pathname.endsWith('/rose_offer_catalog'))return reply(stored?[stored]:[]);
+  if(url.pathname.endsWith('/rose_offer_catalog'))return reply(drafts);
   return reply([]);
  });
  const page=context.pages()[0]||await context.newPage();
@@ -113,26 +120,68 @@ try {
   assert.ok(new URL(page.url()).hostname.endsWith('fashionnova.com'),'Unexpected retailer redirect');
   await page.getByRole('heading',{name:/Akaira Blazer Dress/i}).first().waitFor({timeout:10000});
  }
- const windowTitle=liveVendor?await page.title():fixtureName;
- await page.bringToFront();
- const win=await until(()=>{
-  const ids=execFileSync('xdotool',['search','--onlyvisible','--name',windowTitle],{encoding:'utf8'}).trim().split('\n');
-  return ids.at(-1);
- },'visible browser window');
- execFileSync('xdotool',['windowfocus','--sync',win,'key','--clearmodifiers','ctrl+shift+y'],{timeout:8000});
- const popup=await until(async ()=>{
-  const {targetInfos}=await send('Target.getTargets');
-  return targetInfos.find(t=>t.url.startsWith('chrome-extension://')&&t.url.endsWith('/popup.html'));
- },'native action popup');
- const {sessionId}=await send('Target.attachToTarget',{targetId:popup.targetId,flatten:true});
- await until(()=>popupResult(sessionId,"!!document.querySelector('#capture')"),'Capture button');
- await popupClick(sessionId,'#capture');
+ async function openNativePopup(){
+   const windowTitle=liveVendor?await page.title():fixtureName;
+  await page.bringToFront();
+  const win=await until(()=>{
+   const ids=execFileSync('xdotool',['search','--onlyvisible','--name',windowTitle],{encoding:'utf8'}).trim().split('\n');
+   return ids.at(-1);
+  },'visible browser window');
+  execFileSync('xdotool',['windowfocus','--sync',win,'key','--clearmodifiers','ctrl+shift+y'],{timeout:8000});
+  const popup=await until(async ()=>{
+   const {targetInfos}=await send('Target.getTargets');
+   return targetInfos.find(t=>t.url.startsWith('chrome-extension://')&&t.url.endsWith('/popup.html'));
+  },'native action popup');
+  const {sessionId}=await send('Target.attachToTarget',{targetId:popup.targetId,flatten:true});
+  await until(()=>popupResult(sessionId,"!!document.querySelector('#capture')"),'Capture button');
+  await popupClick(sessionId,'#capture');
+  return {sessionId,targetId:popup.targetId};
+ }
+ const {sessionId,targetId}=await openNativePopup();
  const capturedName=await until(()=>popupResult(sessionId,"document.querySelector('#name')?.textContent"),'captured name');
  if(liveVendor)assert.match(capturedName,/Akaira Blazer Dress/i);
  else {
   assert.equal(capturedName,'Native QA Dress');
   assert.match(await popupResult(sessionId,"document.querySelector('#price').textContent"),/USD 47\.25/);
  }
+ if(batch){
+  await popupClick(sessionId,'#queue-add');
+  await until(()=>popupResult(sessionId,"document.querySelector('#queue-count')?.textContent==='1'"),'first queued product');
+  execFileSync('xdotool',['key','Escape'],{timeout:8000});
+  await until(async()=>!(await send('Target.getTargets')).targetInfos.some(target=>target.targetId===targetId),'closed action popup');
+  await page.goto(secondVendor);
+  const second=await openNativePopup();
+  await until(()=>popupResult(second.sessionId,"document.querySelector('#name')?.textContent==='Native QA Coat'"),'second captured product');
+  assert.equal(await popupResult(second.sessionId,"document.querySelector('#queue-count').textContent"),'1');
+  await popupClick(second.sessionId,'#queue-add');
+  await until(()=>popupResult(second.sessionId,"document.querySelector('#queue-count')?.textContent==='2'"),'both queued products');
+  await popupClick(second.sessionId,'#queue-add');
+  await until(()=>popupResult(second.sessionId,"document.querySelector('#queue-status')?.textContent.includes('Already queued')"),'queue duplicate rejection');
+  const tabOpened=context.waitForEvent('page');
+  await popupClick(second.sessionId,'#queue-open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
+  const editor=await tabOpened;
+  const panel=editor.locator('#capture-batch');
+  await panel.getByText('Native QA Dress',{exact:true}).waitFor({timeout:12000});
+  await panel.getByText('Native QA Coat',{exact:true}).waitFor({timeout:8000});
+  const save=panel.getByRole('button',{name:'Save selected as drafts'});
+  await save.click();
+  await panel.getByText('Sign in to Shop Manager before saving drafts.').waitFor();
+  assert.equal(drafts.length,0);
+  await editor.reload();
+  await panel.getByRole('heading',{name:'Resume capture batch'}).waitFor({timeout:8000});
+  await editor.locator('#email').fill('fixture@example.test');
+  await editor.locator('#password').fill('test-only-password');
+  await editor.locator('#login button').click();
+  await editor.locator('#workspace').waitFor();
+  for(const input of await panel.locator('select').all())await input.selectOption('fashion');
+  await save.click();
+  await panel.getByText('2 verified draft(s) · 0 existing product(s) · 0 failed.',{exact:false}).waitFor({timeout:12000});
+  assert.equal(drafts.length,2);
+  assert.ok(drafts.every(row=>row.status==='draft'&&row.featured===false&&row.category==='fashion'));
+  assert.deepEqual(drafts.map(row=>row.url),[vendor,secondVendor]);
+  assert.deepEqual(drafts.map(row=>Number(row.catalog.imported_price)),[47.25,82]);
+  console.log('PASS 1.2.0 native two-product queue, persistent popup, duplicate protection, authenticated batch recovery and isolated draft saves');
+ } else {
  const editorPromise=context.waitForEvent('page');
  await popupClick(sessionId,'#open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
  const editor=await editorPromise;
@@ -144,7 +193,7 @@ try {
   assert.match(await editor.locator('main').innerText(),/Akaira Blazer Dress/i);
   console.log('PASS live vendor toolbar capture reaches protected production Shop Manager; no production save');
  } else {
- if(manifest.version==='1.1.0'){
+ if(manifest.version!=='1.0.0'){
   await editor.reload();
   await editor.getByRole('heading',{name:'Resume captured product',exact:true}).waitFor();
  }
@@ -162,6 +211,7 @@ try {
  assert.equal(stored.featured,false);
  assert.equal(stored.url,vendor);
  console.log('PASS '+manifest.version+' native action popup, activeTab and script capture, Shop Manager handoff, sign-in boundary, isolated draft save');
+ }
  }
 }catch(error){
  console.error(chromeLog);

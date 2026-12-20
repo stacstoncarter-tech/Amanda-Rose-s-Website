@@ -13,9 +13,9 @@ jobs:
       matrix:
         include:
           - edition: released
-            ref: 241b5a9bb490bc7a0fc5c4fd7f072da2a40c5bb7
+            ref: ce309fc72406e816d989849aceca84d3312c9482
           - edition: candidate
-            ref: 9b7fed79110aaba706b47a45f714a7ddb19e2cf9
+            ref: 13835ffd0d8fb4cdee73a0ba252214289c6db40b
     name: Native Chromium (${{ matrix.edition }})
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -33,8 +33,13 @@ jobs:
           sudo apt-get install -y xdotool xvfb
       - name: Exercise the native toolbar action and isolated capture handoff
         run: xvfb-run -a -s "-screen 0 1440x1000x24" node tests/native-importer.test.mjs importer-under-test
+      - name: Verify the native capture queue and private batch save
+        if: matrix.edition == 'candidate'
+        env:
+          NATIVE_IMPORT_BATCH: '1'
+        run: xvfb-run -a -s "-screen 0 1440x1000x24" node tests/native-importer.test.mjs importer-under-test
       - name: Try a read-only capture on Fashion Nova and the live Shop Manager
-        if: matrix.edition == 'released'
+        if: matrix.edition == 'candidate'
         continue-on-error: true
         env:
           LIVE_VENDOR_URL: https://www.fashionnova.com/products/akaira-blazer-dress?color=champagne
