@@ -35,7 +35,8 @@ async function until(fn,label){
 }
 
 const origin='https://amanda-rose-website.vercel.app';
-const vendor='https://vendor-fixture.example/item/test-dress?variant=cream&affiliate=fixture';
+const liveVendor=process.env.LIVE_VENDOR_URL;
+const vendor=liveVendor||'https://vendor-fixture.example/item/test-dress?variant=cream&affiliate=fixture';
 const fixtureName='Amanda QA Vendor';
 const product={
  '@context':'https://schema.org','@type':'Product',name:'Native QA Dress',brand:{name:'QA Vendor'},
@@ -81,13 +82,13 @@ try {
   if(route.request().url()===vendor)return route.fulfill({contentType:'text/html',body:'<title>'+fixtureName+'</title><h1>Native QA Dress</h1><script type="application/ld+json">'+JSON.stringify(product)+'</script>'});
   return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAIAAAUAASOKph4AAAAASUVORK5CYII=','base64')});
  });
- await context.route(origin+'/**',async route=>{
+ if(!liveVendor)await context.route(origin+'/**',async route=>{
   const target=new URL(route.request().url());
   const file=join(app,target.pathname);
   try{await route.fulfill({body:await readFile(file),contentType:media[extname(file).slice(1)]||'application/octet-stream'});}
   catch{await route.fulfill({status:404,body:'Fixture resource missing'});}
  });
- await context.route('**/*.supabase.co/**',async route=>{
+ if(!liveVendor)await context.route('**/*.supabase.co/**',async route=>{
   const req=route.request();
   const url=new URL(req.url());
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'authorization,apikey,content-type,prefer','access-control-allow-methods':'GET,OPTIONS,POST,PATCH','access-control-expose-headers':'content-range','content-range':'*/0'};
@@ -106,10 +107,16 @@ try {
   return reply([]);
  });
  const page=context.pages()[0]||await context.newPage();
- await page.goto(vendor);
+ const response=await page.goto(vendor,{waitUntil:'domcontentloaded',timeout:20000});
+ if(liveVendor){
+  assert.ok(response?.ok(),'Retailer unavailable to test browser: HTTP '+response?.status());
+  assert.ok(new URL(page.url()).hostname.endsWith('fashionnova.com'),'Unexpected retailer redirect');
+  await page.getByRole('heading',{name:/Akaira Blazer Dress/i}).first().waitFor({timeout:10000});
+ }
+ const windowTitle=liveVendor?await page.title():fixtureName;
  await page.bringToFront();
  const win=await until(()=>{
-  const ids=execFileSync('xdotool',['search','--onlyvisible','--name',fixtureName],{encoding:'utf8'}).trim().split('\n');
+  const ids=execFileSync('xdotool',['search','--onlyvisible','--name',windowTitle],{encoding:'utf8'}).trim().split('\n');
   return ids.at(-1);
  },'visible browser window');
  execFileSync('xdotool',['windowfocus','--sync',win,'key','--clearmodifiers','ctrl+shift+y'],{timeout:8000});
@@ -120,8 +127,12 @@ try {
  const {sessionId}=await send('Target.attachToTarget',{targetId:popup.targetId,flatten:true});
  await until(()=>popupResult(sessionId,"!!document.querySelector('#capture')"),'Capture button');
  await popupClick(sessionId,'#capture');
- await until(()=>popupResult(sessionId,"document.querySelector('#name')?.textContent==='Native QA Dress'"),'captured name');
- assert.match(await popupResult(sessionId,"document.querySelector('#price').textContent"),/USD 47\.25/);
+ const capturedName=await until(()=>popupResult(sessionId,"document.querySelector('#name')?.textContent"),'captured name');
+ if(liveVendor)assert.match(capturedName,/Akaira Blazer Dress/i);
+ else {
+  assert.equal(capturedName,'Native QA Dress');
+  assert.match(await popupResult(sessionId,"document.querySelector('#price').textContent"),/USD 47\.25/);
+ }
  const editorPromise=context.waitForEvent('page');
  await popupClick(sessionId,'#open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
  const editor=await editorPromise;
@@ -129,9 +140,13 @@ try {
  await editor.getByRole('button',{name:'Use captured product',exact:true}).click();
  await editor.getByText('Sign in to Shop Manager first, then use the captured product.',{exact:true}).waitFor({timeout:8000});
  assert.equal(stored,null);
+ if(liveVendor){
+  assert.match(await editor.locator('main').innerText(),/Akaira Blazer Dress/i);
+  console.log('PASS live vendor toolbar capture reaches protected production Shop Manager; no production save');
+ } else {
  if(manifest.version==='1.1.0'){
   await editor.reload();
-  await editor.getByRole('heading',{name:'Product captured from vendor'}).waitFor();
+  await editor.getByRole('heading',{name:'Resume captured product',exact:true}).waitFor();
  }
  await editor.locator('#email').fill('fixture@example.test');
  await editor.locator('#password').fill('test-only-password');
@@ -147,6 +162,7 @@ try {
  assert.equal(stored.featured,false);
  assert.equal(stored.url,vendor);
  console.log('PASS '+manifest.version+' native action popup, activeTab and script capture, Shop Manager handoff, sign-in boundary, isolated draft save');
+ }
 }catch(error){
  console.error(chromeLog);
  if(socket?.readyState===1)socket.close();

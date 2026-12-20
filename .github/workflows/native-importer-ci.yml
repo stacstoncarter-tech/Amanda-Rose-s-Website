@@ -33,3 +33,9 @@ jobs:
           sudo apt-get install -y xdotool xvfb
       - name: Exercise the native toolbar action and isolated capture handoff
         run: xvfb-run -a -s "-screen 0 1440x1000x24" node tests/native-importer.test.mjs importer-under-test
+      - name: Try a read-only capture on Fashion Nova and the live Shop Manager
+        if: matrix.edition == 'released'
+        continue-on-error: true
+        env:
+          LIVE_VENDOR_URL: https://www.fashionnova.com/products/akaira-blazer-dress?color=champagne
+        run: xvfb-run -a -s "-screen 0 1440x1000x24" node tests/native-importer.test.mjs importer-under-test
