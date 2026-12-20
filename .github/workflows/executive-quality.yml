@@ -2,16 +2,26 @@ name: Executive quality checks
 on:
   pull_request:
     paths:
-      - 'executive.html'
-      - 'rose-executive.*'
+      - 'executive*.html'
+      - 'mobile-capture.html'
+      - 'rose-mobile-capture.*'
+      - 'downloads/amanda-rose-safari-capture.js'
+      - 'extension/product-importer/capture.js'
+      - 'scripts/package-safari-shortcut.py'
+      - 'rose-executive*.*'
       - 'database/executive_agent*.sql'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
   push:
     branches: [main]
     paths:
-      - 'executive.html'
-      - 'rose-executive.*'
+      - 'executive*.html'
+      - 'mobile-capture.html'
+      - 'rose-mobile-capture.*'
+      - 'downloads/amanda-rose-safari-capture.js'
+      - 'extension/product-importer/capture.js'
+      - 'scripts/package-safari-shortcut.py'
+      - 'rose-executive*.*'
       - 'database/executive_agent*.sql'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
@@ -29,3 +39,5 @@ jobs:
           npm install --no-save --no-audit --no-fund playwright@1.57.0
           npx playwright install --with-deps chromium
       - run: node tests/executive-browser.cjs
+      - run: node tests/executive-creative-browser.cjs
+      - run: node tests/executive-mobile-browser.cjs
