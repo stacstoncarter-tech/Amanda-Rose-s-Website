@@ -35,3 +35,7 @@ Report: files changed, commit, tests executed and results, deployment target/sta
 - Use rose-site-map.js as the taxonomy and rose-shopping.js as the shared catalog renderer. Keep public sitemap.html and parent navigation current.
 - Content and shopping must connect through relevant category links and, when verified, explicit featured-product relationships. Never imply an unverified product endorsement.
 - Preserve the approved homepage header/banner design and existing data, artwork, admin tools, authentication, and scheduling.
+
+## Executive coordination
+- For Amanda Rose executive assignments, follow EXECUTIVE_OPERATIONS_LEDGER.md. Check the private operations ledger and current assignment before shared source or deployment writes; submit/claim work using its management connection, not public issue text. Read-only inspection may proceed without claiming. If the coordinator is unavailable, do not imply coordination or bypass a known active assignment; report the blocker and preserve other work.
+- All cooperating workstreams must release assignments with verified evidence or a precise blocker and read back the report. Never commit private commands, tokens, account evidence, private media or operational notes to this public repository. Direct cross-chat communication is not established by the ledger.
