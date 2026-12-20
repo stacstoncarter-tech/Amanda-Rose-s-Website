@@ -163,12 +163,20 @@ try {
   await until(()=>popupResult(second.sessionId,"document.querySelector('#queue-count')?.textContent==='2'"),'both queued products');
   await popupClick(second.sessionId,'#queue-add');
   await until(()=>popupResult(second.sessionId,"document.querySelector('#queue-status')?.textContent.includes('Already queued')"),'queue duplicate rejection');
+  assert.equal(await popupResult(second.sessionId,"document.querySelectorAll('#queue-list input:checked').length"),2);
   const tabOpened=context.waitForEvent('page');
-  await popupClick(second.sessionId,'#queue-open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
+  // Invoke the batch button in the real popup without relying on toolbar popup
+  // viewport clipping after the selected-capture list expands.
+  await popupResult(second.sessionId,"document.querySelector('#queue-open').click()").catch(error=>{if(!/session|target/i.test(error.message))throw error;});
   const editor=await tabOpened;
   const panel=editor.locator('#capture-batch');
-  await panel.getByText('Native QA Dress',{exact:true}).waitFor({timeout:12000});
-  await panel.getByText('Native QA Coat',{exact:true}).waitFor({timeout:8000});
+  try{
+   await panel.getByText('Native QA Dress',{exact:true}).waitFor({timeout:12000});
+   await panel.getByText('Native QA Coat',{exact:true}).waitFor({timeout:8000});
+  }catch(error){
+   console.error({editorPath:new URL(editor.url()).pathname,heading:await editor.title(),batchText:await panel.innerText({timeout:1500}).catch(()=>''),main:await editor.locator('main').innerText({timeout:1500}).then(s=>s.slice(0,700)).catch(()=>'' )});
+   throw error;
+  }
   const save=panel.getByRole('button',{name:'Save selected as drafts'});
   await save.click();
   await panel.getByText('Sign in to Shop Manager before saving drafts.').waitFor();
