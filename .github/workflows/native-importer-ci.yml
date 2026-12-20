@@ -15,7 +15,7 @@ jobs:
           - edition: released
             ref: ce309fc72406e816d989849aceca84d3312c9482
           - edition: candidate
-            ref: 13835ffd0d8fb4cdee73a0ba252214289c6db40b
+            ref: ad02bcd72656e609dc1bf335e476d9150247c409
     name: Native Chromium (${{ matrix.edition }})
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ matrix.ref }}
+          fetch-depth: 0
           path: importer-under-test
           persist-credentials: false
       - name: Install Chromium, the test runner and native keyboard support
@@ -31,6 +32,10 @@ jobs:
           npm install --no-save --no-audit --no-fund playwright@1.57.0 ws@8.18.3
           npx playwright install --with-deps chromium
           sudo apt-get install -y xdotool xvfb
+      - name: Check combined website routes and importer units
+        if: matrix.edition == 'candidate'
+        working-directory: importer-under-test
+        run: python3 scripts/check-site.py && node --test tests/*.test.cjs
       - name: Exercise the native toolbar action and isolated capture handoff
         run: xvfb-run -a -s "-screen 0 1440x1000x24" node tests/native-importer.test.mjs importer-under-test
       - name: Verify the native capture queue and private batch save

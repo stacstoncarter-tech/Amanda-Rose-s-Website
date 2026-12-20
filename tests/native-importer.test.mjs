@@ -85,7 +85,7 @@ try {
   const request=route.request().url();
   if(request===vendor||request===secondVendor){
    const item=request===vendor?product:{...product,name:'Native QA Coat',offers:{...product.offers,price:'82.00',url:secondVendor}};
-   return route.fulfill({contentType:'text/html',body:'<title>'+fixtureName+'</title><h1>'+item.name+'</h1><script type="application/ld+json">'+JSON.stringify(item)+'</script>'});
+   return route.fulfill({contentType:'text/html',body:'<title>'+fixtureName+' '+item.name+'</title><h1>'+item.name+'</h1><script type="application/ld+json">'+JSON.stringify(item)+'</script>'});
   }
   return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAIAAAUAASOKph4AAAAASUVORK5CYII=','base64')});
  });
@@ -121,7 +121,7 @@ try {
   await page.getByRole('heading',{name:/Akaira Blazer Dress/i}).first().waitFor({timeout:10000});
  }
  async function openNativePopup(){
-   const windowTitle=liveVendor?await page.title():fixtureName;
+   const windowTitle=await page.title();
   await page.bringToFront();
   const win=await until(()=>{
    const ids=execFileSync('xdotool',['search','--onlyvisible','--name',windowTitle],{encoding:'utf8'}).trim().split('\n');
@@ -133,7 +133,7 @@ try {
    return targetInfos.find(t=>t.url.startsWith('chrome-extension://')&&t.url.endsWith('/popup.html'));
   },'native action popup');
   const {sessionId}=await send('Target.attachToTarget',{targetId:popup.targetId,flatten:true});
-  await until(()=>popupResult(sessionId,"!!document.querySelector('#capture')"),'Capture button');
+  await until(()=>popupResult(sessionId,"document.readyState==='complete' && !!document.querySelector('#capture')?.onclick"),'Capture button');
   await popupClick(sessionId,'#capture');
   return {sessionId,targetId:popup.targetId};
  }
@@ -151,7 +151,13 @@ try {
   await until(async()=>!(await send('Target.getTargets')).targetInfos.some(target=>target.targetId===targetId),'closed action popup');
   await page.goto(secondVendor);
   const second=await openNativePopup();
-  await until(()=>popupResult(second.sessionId,"document.querySelector('#name')?.textContent==='Native QA Coat'"),'second captured product');
+  try{
+   const secondName=await until(()=>popupResult(second.sessionId,"document.querySelector('#name')?.textContent"),'second captured product');
+   assert.equal(secondName,'Native QA Coat');
+  }catch(error){
+   console.error({vendorTab:page.url(),popupStatus:await popupResult(second.sessionId,"document.querySelector('#status')?.textContent").catch(()=>null)});
+   throw error;
+  }
   assert.equal(await popupResult(second.sessionId,"document.querySelector('#queue-count').textContent"),'1');
   await popupClick(second.sessionId,'#queue-add');
   await until(()=>popupResult(second.sessionId,"document.querySelector('#queue-count')?.textContent==='2'"),'both queued products');
