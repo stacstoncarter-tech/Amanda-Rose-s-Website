@@ -138,6 +138,7 @@ try {
  await editor.locator('#login button').click();
  await editor.locator('#workspace').waitFor();
  await editor.getByRole('button',{name:'Use captured product',exact:true}).click();
+ await editor.getByText(/Captured details filled in as a new draft/).waitFor({timeout:8000});
  assert.equal(await editor.locator('#offer-form [name="url"]').inputValue(),vendor);
  assert.equal(await editor.locator('#offer-form [name="price"]').inputValue(),'47.25');
  await editor.getByRole('button',{name:'Save offer',exact:true}).click();
