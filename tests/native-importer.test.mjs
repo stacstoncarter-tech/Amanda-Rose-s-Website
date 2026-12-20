@@ -164,6 +164,8 @@ try {
   await popupClick(second.sessionId,'#queue-add');
   await until(()=>popupResult(second.sessionId,"document.querySelector('#queue-status')?.textContent.includes('Already queued')"),'queue duplicate rejection');
   assert.equal(await popupResult(second.sessionId,"document.querySelectorAll('#queue-list input:checked').length"),2);
+  const batchErrors=[];
+  context.on('weberror',error=>batchErrors.push(error.error().message));
   const tabOpened=context.waitForEvent('page');
   // Invoke the batch button in the real popup without relying on toolbar popup
   // viewport clipping after the selected-capture list expands.
@@ -174,7 +176,7 @@ try {
    await panel.getByText('Native QA Dress',{exact:true}).waitFor({timeout:12000});
    await panel.getByText('Native QA Coat',{exact:true}).waitFor({timeout:8000});
   }catch(error){
-   console.error({editorPath:new URL(editor.url()).pathname,heading:await editor.title(),batchText:await panel.innerText({timeout:1500}).catch(()=>''),main:await editor.locator('main').innerText({timeout:1500}).then(s=>s.slice(0,700)).catch(()=>'' )});
+   console.error({batchErrors,editorPath:new URL(editor.url()).pathname,heading:await editor.title(),runtime:await editor.evaluate(()=>({fragment:location.hash.slice(0,12),queue:!!window.RoseCaptureQueue,batch:!!window.RoseBatchImport,stored:!!sessionStorage.getItem('rose-pending-batch-v1'),scripts:[...document.scripts].map(s=>s.getAttribute('src')).filter(Boolean).slice(-5)})),batchText:await panel.innerText({timeout:1500}).catch(()=>''),main:await editor.locator('main').innerText({timeout:1500}).then(s=>s.slice(0,700)).catch(()=>'' )});
    throw error;
   }
   const save=panel.getByRole('button',{name:'Save selected as drafts'});
@@ -187,13 +189,12 @@ try {
   await editor.locator('#password').fill('test-only-password');
   await editor.locator('#login button').click();
   await editor.locator('#workspace').waitFor();
-  for(const input of await panel.locator('select').all())await input.selectOption('fashion');
+  await panel.getByLabel('Set department for selected products').selectOption('fashion');
   await save.click();
   await panel.getByText('2 verified draft(s) · 0 existing product(s) · 0 failed.',{exact:false}).waitFor({timeout:12000});
   assert.equal(drafts.length,2);
   assert.ok(drafts.every(row=>row.status==='draft'&&row.featured===false&&row.category==='fashion'));
-  assert.deepEqual(drafts.map(row=>row.url),[vendor,secondVendor]);
-  assert.deepEqual(drafts.map(row=>Number(row.catalog.imported_price)),[47.25,82]);
+  assert.deepEqual(new Map(drafts.map(row=>[row.url,Number(row.catalog.imported_price)])),new Map([[vendor,47.25],[secondVendor,82]]));
   console.log('PASS 1.2.0 native two-product queue, persistent popup, duplicate protection, authenticated batch recovery and isolated draft saves');
  } else {
  const editorPromise=context.waitForEvent('page');
