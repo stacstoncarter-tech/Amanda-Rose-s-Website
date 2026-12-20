@@ -1,5 +1,6 @@
 (()=>{
  'use strict';
+ if(location.hash.startsWith('#rose-batch='))return;
  const prefix='#rose-import=';
  const key='rose-pending-product-capture-v1',maxAge=2*60*60*1000;
  const main=document.querySelector('main');
