@@ -79,7 +79,7 @@ try {
  async function popupClick(sessionId,selector){
   const {x,y}=await popupResult(sessionId,`(()=>{const node=document.querySelector(${JSON.stringify(selector)});
    if(!node||node.disabled)throw Error('Control unavailable');
-   node.scrollIntoView({block:'center'});const box=node.getBoundingClientRect();return {x:box.x+box.width/2,y:box.y+box.height/2};})()`);
+   node.scrollIntoView({block:'center',behavior:'instant'});const box=node.getBoundingClientRect();const x=box.x+box.width/2,y=box.y+box.height/2;const hit=document.elementFromPoint(x,y);if(!node.contains(hit))throw Error('Incorrect popup hit target: '+hit?.id);return {x,y};})()`);
   for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1},sessionId);
  }
  context=browser.contexts()[0];
@@ -90,6 +90,7 @@ try {
  });
  if(!liveVendor)await context.route(origin+'/**',async route=>{
   const target=new URL(route.request().url());
+  if(target.pathname==='/offer-editor.html'||target.pathname.includes('queue.js')||target.pathname.includes('batch-import'))console.log('Fixture resource '+target.pathname);
   const file=join(app,target.pathname);
   try{await route.fulfill({body:await readFile(file),contentType:media[extname(file).slice(1)]||'application/octet-stream'});}
   catch{await route.fulfill({status:404,body:'Fixture resource missing'});}
@@ -170,7 +171,10 @@ try {
   await popupClick(sessionId,'#queue-open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
   const editor=await editorPromise;
   const panel=editor.locator('#capture-batch');
-  await panel.getByRole('heading',{name:'Review capture batch'}).waitFor();
+  editor.on('pageerror',error=>console.error('Editor script error: '+error.message));
+  await editor.waitForLoadState('domcontentloaded');
+  console.log('Handoff destination: '+new URL(editor.url()).pathname+'; '+(await editor.locator('main').innerText()).slice(0,700));
+  await panel.getByRole('heading',{name:'Review capture batch'}).waitFor({timeout:12000});
   assert.equal(await panel.locator('article').count(),2);
   assert.equal(await panel.getByRole('link',{name:'View retailer'}).first().getAttribute('href'),vendor);
   assert.equal(await panel.getByRole('link',{name:'View retailer'}).last().getAttribute('href'),vendorTwo);
