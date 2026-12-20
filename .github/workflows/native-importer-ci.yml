@@ -15,7 +15,7 @@ jobs:
           - edition: released
             ref: ce309fc72406e816d989849aceca84d3312c9482
           - edition: candidate
-            ref: ad02bcd72656e609dc1bf335e476d9150247c409
+            ref: 0caa83c2123ca35a0c4e9d2cdad1dcd690cf3edd
     name: Native Chromium (${{ matrix.edition }})
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
