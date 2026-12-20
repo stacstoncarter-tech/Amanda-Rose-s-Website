@@ -3,6 +3,11 @@ on:
   pull_request:
     paths:
       - 'executive*.html'
+      - 'mobile-capture.html'
+      - 'rose-mobile-capture.*'
+      - 'downloads/amanda-rose-safari-capture.js'
+      - 'extension/product-importer/capture.js'
+      - 'scripts/package-safari-shortcut.py'
       - 'rose-executive*.*'
       - 'database/executive_agent*.sql'
       - 'tests/executive-*'
@@ -11,6 +16,11 @@ on:
     branches: [main]
     paths:
       - 'executive*.html'
+      - 'mobile-capture.html'
+      - 'rose-mobile-capture.*'
+      - 'downloads/amanda-rose-safari-capture.js'
+      - 'extension/product-importer/capture.js'
+      - 'scripts/package-safari-shortcut.py'
       - 'rose-executive*.*'
       - 'database/executive_agent*.sql'
       - 'tests/executive-*'
@@ -30,3 +40,4 @@ jobs:
           npx playwright install --with-deps chromium
       - run: node tests/executive-browser.cjs
       - run: node tests/executive-creative-browser.cjs
+      - run: node tests/executive-mobile-browser.cjs
