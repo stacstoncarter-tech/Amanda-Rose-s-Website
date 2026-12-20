@@ -171,6 +171,14 @@ try {
   // viewport clipping after the selected-capture list expands.
   await popupResult(second.sessionId,"document.querySelector('#queue-open').click()").catch(error=>{if(!/session|target/i.test(error.message))throw error;});
   const editor=await tabOpened;
+  await editor.waitForURL(url=>url.origin===origin&&url.pathname==='/offer-editor.html');
+  await editor.waitForLoadState('load');
+  // Chromium may start an extension-created tab before routing is installed
+  // on its CDP target. Verify the intact handoff and reload through our fixture.
+  if(!await editor.evaluate(()=>!!window.RoseBatchImport)){
+   assert.ok(new URL(editor.url()).hash.startsWith('#rose-batch='),'Native batch handoff lost its fragment');
+   await editor.reload({waitUntil:'domcontentloaded'});
+  }
   const panel=editor.locator('#capture-batch');
   try{
    await panel.getByText('Native QA Dress',{exact:true}).waitFor({timeout:12000});
