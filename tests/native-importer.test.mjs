@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import {execFileSync,spawn} from 'node:child_process';
+import {mkdtemp,readFile,cp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve,extname} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {chromium} from 'playwright';
+import WebSocket from 'ws';
+
+const app=resolve(process.argv[2]||'.');
+const temp=await mkdtemp(join(tmpdir(),'rose-native-'));
+const profile=join(temp,'profile'),extension=join(temp,'extension');
+await cp(join(app,'extension/product-importer'),extension,{recursive:true});
+const manifest=JSON.parse(await readFile(join(extension,'manifest.json'),'utf8'));
+// Bind the real toolbar action to a keyboard shortcut for test automation.
+manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
+await writeFile(join(extension,'manifest.json'),JSON.stringify(manifest));
+
+const chrome=spawn(chromium.executablePath(),[
+ '--no-sandbox','--no-first-run','--no-default-browser-check',
+ '--disable-default-apps','--disable-background-networking','--window-size=1320,960',
+ '--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',
+ '--user-data-dir='+profile,'--disable-extensions-except='+extension,
+ '--load-extension='+extension,'about:blank'
+],{stdio:['ignore','ignore','pipe']});
+let chromeLog='';
+chrome.stderr.on('data',d=>{chromeLog=(chromeLog+d).slice(-4500);});
+
+async function until(fn,label){
+ for(let i=0;i<100;i++){
+  try{const result=await fn();if(result)return result;}catch{}
+  await delay(100);
+ }
+ throw Error('Timed out waiting for '+label);
+}
+
+const origin='https://amanda-rose-website.vercel.app';
+const vendor='https://vendor-fixture.example/item/test-dress?variant=cream&affiliate=fixture';
+const fixtureName='Amanda QA Vendor';
+const product={
+ '@context':'https://schema.org','@type':'Product',name:'Native QA Dress',brand:{name:'QA Vendor'},
+ description:'Disposable extension test',image:'https://vendor-fixture.example/dress.png',
+ offers:{'@type':'Offer',price:'47.25',priceCurrency:'USD',url:vendor}
+};
+const media={'js':'text/javascript','html':'text/html','css':'text/css','json':'application/json','svg':'image/svg+xml','png':'image/png','woff2':'font/woff2'};
+let browser, socket, context, stored=null, signedIn=false;
+try {
+ const portFile=await until(()=>readFile(join(profile,'DevToolsActivePort'),'utf8'),'Chrome debugger');
+ const [port,endpoint]=portFile.trim().split('\n');
+ browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);
+ socket=new WebSocket('ws://127.0.0.1:'+port+endpoint);
+ const pending=new Map();
+ let nextId=0;
+ socket.on('message',data=>{
+  const response=JSON.parse(data);
+  const cb=pending.get(response.id);
+  if(!cb)return;
+  pending.delete(response.id);
+  if(response.error)cb.reject(Error(response.error.message));
+  else cb.resolve(response.result);
+ });
+ await new Promise((done,reject)=>{socket.once('open',done);socket.once('error',reject);});
+ const send=(method,params={},sessionId)=>new Promise((resolve,reject)=>{
+  const id=++nextId;
+  pending.set(id,{resolve,reject});
+  socket.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));
+ });
+ async function popupResult(sessionId,expression){
+  const {result,exceptionDetails}=await send('Runtime.evaluate',{expression,returnByValue:true},sessionId);
+  if(exceptionDetails)throw Error(exceptionDetails.text);
+  return result.value;
+ }
+ async function popupClick(sessionId,selector){
+  const {x,y}=await popupResult(sessionId,`(()=>{const node=document.querySelector(${JSON.stringify(selector)});
+   if(!node||node.disabled)throw Error('Control unavailable');
+   node.scrollIntoView({block:'center'});const box=node.getBoundingClientRect();return {x:box.x+box.width/2,y:box.y+box.height/2};})()`);
+  for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,x,y,button:'left',clickCount:1},sessionId);
+ }
+ context=browser.contexts()[0];
+ await context.route('https://vendor-fixture.example/**',route=>{
+  if(route.request().url()===vendor)return route.fulfill({contentType:'text/html',body:'<title>'+fixtureName+'</title><h1>Native QA Dress</h1><script type="application/ld+json">'+JSON.stringify(product)+'</script>'});
+  return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAIAAAUAASOKph4AAAAASUVORK5CYII=','base64')});
+ });
+ await context.route(origin+'/**',async route=>{
+  const target=new URL(route.request().url());
+  const file=join(app,target.pathname);
+  try{await route.fulfill({body:await readFile(file),contentType:media[extname(file).slice(1)]||'application/octet-stream'});}
+  catch{await route.fulfill({status:404,body:'Fixture resource missing'});}
+ });
+ await context.route('**/*.supabase.co/**',async route=>{
+  const req=route.request();
+  const url=new URL(req.url());
+  const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'authorization,apikey,content-type,prefer','access-control-allow-methods':'GET,OPTIONS,POST,PATCH','access-control-expose-headers':'content-range','content-range':'*/0'};
+  const reply=(json,status=200)=>route.fulfill({status,headers,json});
+  if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+  if(url.pathname==='/auth/v1/token'){signedIn=true;return reply({access_token:'isolated-token',refresh_token:'isolated-refresh',expires_in:3600});}
+  if(url.pathname==='/auth/v1/user')return reply({id:'fixture-admin'});
+  if(url.pathname.endsWith('/shop_admins'))return reply([{user_id:'fixture-admin'}]);
+  if(url.pathname.endsWith('/rpc/rose_find_offer_url')){assert.ok(signedIn);return reply(stored?[stored]:[]);}
+  if(url.pathname.endsWith('/shopping_offers')){
+   assert.ok(signedIn);
+   if(req.method()==='POST'){stored={id:'qa-offer',...req.postDataJSON()};return reply([stored]);}
+   return reply(url.searchParams.has('id')&&stored?[stored]:[]);
+  }
+  if(url.pathname.endsWith('/rose_offer_catalog'))return reply(stored?[stored]:[]);
+  return reply([]);
+ });
+ const page=context.pages()[0]||await context.newPage();
+ await page.goto(vendor);
+ await page.bringToFront();
+ const win=await until(()=>{
+  const ids=execFileSync('xdotool',['search','--onlyvisible','--name',fixtureName],{encoding:'utf8'}).trim().split('\n');
+  return ids.at(-1);
+ },'visible browser window');
+ execFileSync('xdotool',['windowfocus','--sync',win,'key','--clearmodifiers','ctrl+shift+y'],{timeout:8000});
+ const popup=await until(async ()=>{
+  const {targetInfos}=await send('Target.getTargets');
+  return targetInfos.find(t=>t.url.startsWith('chrome-extension://')&&t.url.endsWith('/popup.html'));
+ },'native action popup');
+ const {sessionId}=await send('Target.attachToTarget',{targetId:popup.targetId,flatten:true});
+ await until(()=>popupResult(sessionId,"!!document.querySelector('#capture')"),'Capture button');
+ await popupClick(sessionId,'#capture');
+ await until(()=>popupResult(sessionId,"document.querySelector('#name')?.textContent==='Native QA Dress'"),'captured name');
+ assert.match(await popupResult(sessionId,"document.querySelector('#price').textContent"),/USD 47\.25/);
+ const editorPromise=context.waitForEvent('page');
+ await popupClick(sessionId,'#open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
+ const editor=await editorPromise;
+ await editor.getByRole('heading',{name:'Product captured from vendor'}).waitFor({timeout:12000});
+ await editor.getByRole('button',{name:'Use captured product',exact:true}).click();
+ await editor.getByText('Sign in to Shop Manager first, then use the captured product.',{exact:true}).waitFor({timeout:8000});
+ assert.equal(stored,null);
+ if(manifest.version==='1.1.0'){
+  await editor.reload();
+  await editor.getByRole('heading',{name:'Product captured from vendor'}).waitFor();
+ }
+ await editor.locator('#email').fill('fixture@example.test');
+ await editor.locator('#password').fill('test-only-password');
+ await editor.locator('#login button').click();
+ await editor.locator('#workspace').waitFor();
+ await editor.getByRole('button',{name:'Use captured product',exact:true}).click();
+ assert.equal(await editor.locator('#offer-form [name="url"]').inputValue(),vendor);
+ assert.equal(await editor.locator('#offer-form [name="price"]').inputValue(),'47.25');
+ await editor.getByRole('button',{name:'Save offer',exact:true}).click();
+ await editor.getByText(/Product saved successfully/).waitFor({timeout:12000});
+ assert.equal(stored.status,'draft');
+ assert.equal(stored.featured,false);
+ assert.equal(stored.url,vendor);
+ console.log('PASS '+manifest.version+' native action popup, activeTab and script capture, Shop Manager handoff, sign-in boundary, isolated draft save');
+}catch(error){
+ console.error(chromeLog);
+ if(socket?.readyState===1)socket.close();
+ throw error;
+}finally{
+ socket?.close();
+ await browser?.close();
+ chrome.kill('SIGTERM');
+ await Promise.race([new Promise(r=>chrome.once('exit',r)),delay(3000)]);
+ await rm(temp,{recursive:true,force:true,maxRetries:2}).catch(()=>{});
+}

@@ -1,0 +1,35 @@
+name: Native importer acceptance
+on:
+  push:
+    branches: [qa/native-importer]
+permissions:
+  contents: read
+jobs:
+  native-extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: released
+            ref: 241b5a9bb490bc7a0fc5c4fd7f072da2a40c5bb7
+          - edition: candidate
+            ref: 9b7fed79110aaba706b47a45f714a7ddb19e2cf9
+    name: Native Chromium (${{ matrix.edition }})
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.ref }}
+          path: importer-under-test
+          persist-credentials: false
+      - name: Install Chromium, the test runner and native keyboard support
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0 ws@8.18.3
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y xdotool xvfb
+      - name: Exercise the native toolbar action and isolated capture handoff
+        run: xvfb-run -a -s "-screen 0 1440x1000x24" node tests/native-importer.test.mjs importer-under-test
