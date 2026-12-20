@@ -242,3 +242,6 @@ The user approved public release of the shopping highlights and circular photogr
 
 #### iPhone capture production release evidence — 2026-12-20
 - RELEASED: PR #17 merged at ce309fc72406e816d989849aceca84d3312c9482. Merged tree b6365ddbf5558809bbc636b3a0789dd4e4a60a2d exactly matches tested preview commit 8c9fda6196f5e5b003a9e5d685ef126fad560f47. CI site-map run 50646078639 and executive run 50646078662 both SUCCESS; logs show capture restore/login, URL/variant preservation, private save+queue, failed read-back and safe retry, URL fallback, discard, and no overflow PASS at 390px and 1440px. Existing executive and creative tests also passed. Preview dpl_76u7Q494M4cB5ZT6639DLDF3mshN and production dpl_6Vvd51tvtQGEs6Vq4ov74NjA3Rnw READY. Canonical URLs returned HTTP 200 for setup, capture code, script and Shop Manager link. Live Chrome observed production setup and successful script-copy status. Native iOS installation and authenticated device save remain NOT TESTED; user-side one-time Shortcut setup is required. Executive hourly automation updated with mobile implementation checkpoint and remaining priorities.
+
+### Importer 1.2 combined QA branch
+- Integrated the existing importer draft with the current website while preserving the iPhone setup links and Executive Command Center access. This branch is for QA and has not been released.
