@@ -24,3 +24,9 @@ Run tests/executive-agent.sql only in a rolled-back transaction on a suitable te
 
 ## Recovery
 Pause the worker and leave the added tables intact. Use branch/PR rollback for the frontend. To uninstall the schedule use cron.unschedule('rose-executive-worker'). Do not drop state or alter existing catalog data in a rollback.
+
+## Phase 2: Creative Production and affiliate evidence
+
+The Creative Production page uses the existing verified admin session. It accepts files up to 10 MiB, stores them in the private `rose-executive-assets` bucket, and records source and authorization notes. A campaign output must point to an existing authorized likeness reference and the current immutable product revision. Uploading is not generation, proof of product fidelity, or publication. A reviewer explicitly views and attaches the actual output; combined quality review remains separate. The ShopMy intake records account-derived attestation and rejects plain retailer URLs. It is not a ShopMy API integration and does not independently prove commission attribution. The downloadable JSON production brief carries the exact product snapshot and shot list. The current Photo Studio PNG export can be imported here, but its manual editor is not a generative provider.
+
+Apply `database/executive_agent_assets.sql` after the foundation; run `tests/executive-assets.sql` only as the provided rolled-back test. Browser acceptance uses synthetic binary PNGs and API mocks. Do not use a real Amanda likeness without documented authorization, and do not publish from this private bucket. The next priority is a real provider adapter and creator-account ShopMy verification, followed by combined quality review and confirmed publication. No extra paid service is authorized by this release.
