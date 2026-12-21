@@ -1,0 +1,60 @@
+name: Product importer browser checks
+on:
+  pull_request:
+    paths:
+      - 'extension/product-importer/**'
+      - 'offer-editor.html'
+      - 'rose-product-import*.js'
+      - 'rose-batch-import*.js'
+      - 'tests/importer-batch-browser.cjs'
+      - 'tests/native-importer-browser.mjs'
+      - 'downloads/amanda-rose-product-importer.zip'
+      - '.github/workflows/importer-quality.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'extension/product-importer/**'
+      - 'offer-editor.html'
+      - 'rose-product-import*.js'
+      - 'rose-batch-import*.js'
+      - 'tests/importer-batch-browser.cjs'
+      - 'tests/native-importer-browser.mjs'
+      - 'downloads/amanda-rose-product-importer.zip'
+      - '.github/workflows/importer-quality.yml'
+permissions:
+  contents: read
+jobs:
+  importer-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - run: node tests/importer-batch-browser.cjs
+  native-extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install isolated native Chromium test dependencies
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0 ws@8.18.3
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y xdotool xvfb unzip
+      - name: Native toolbar single-product capture and isolated save
+        run: xvfb-run -a -s "-screen 0 1440x1000x24" node tests/native-importer-browser.mjs
+      - name: Native toolbar queue, batch transfer and isolated save
+        env:
+          IMPORTER_BATCH: '1'
+        run: xvfb-run -a -s "-screen 0 1440x1000x24" node tests/native-importer-browser.mjs
+      - name: Read-only real retailer capture (no production save)
+        continue-on-error: true
+        env:
+          LIVE_VENDOR_URL: https://www.fashionnova.com/products/akaira-blazer-dress?color=champagne
+        run: xvfb-run -a -s "-screen 0 1440x1000x24" node tests/native-importer-browser.mjs
