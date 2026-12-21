@@ -88,13 +88,16 @@ try {
   if(route.request().url()===vendor)return route.fulfill({contentType:'text/html',body:'<title>'+fixtureName+'</title><h1>Native QA Dress</h1><script type="application/ld+json">'+JSON.stringify(product)+'</script>'});
   return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAIAAAUAASOKph4AAAAASUVORK5CYII=','base64')});
  });
- if(!liveVendor)await context.route(origin+'/**',async route=>{
+ const fixturePages=new WeakSet();let fixtureNavigationCount=0;
+ const serveCandidate=async route=>{
   const target=new URL(route.request().url());
+  if(target.pathname==='/offer-editor.html'&&route.request().isNavigationRequest()){fixtureNavigationCount++;try{fixturePages.add(route.request().frame().page())}catch{}}
   if(target.pathname==='/offer-editor.html'||target.pathname.includes('queue.js')||target.pathname.includes('batch-import'))console.log('Fixture resource '+target.pathname);
   const file=join(app,target.pathname);
   try{await route.fulfill({body:await readFile(file),contentType:media[extname(file).slice(1)]||'application/octet-stream'});}
   catch{await route.fulfill({status:404,body:'Fixture resource missing'});}
- });
+ };
+ if(!liveVendor)await context.route(origin+'/**',serveCandidate);
  if(!liveVendor)await context.route('**/*.supabase.co/**',async route=>{
   const req=route.request();
   const url=new URL(req.url());
@@ -140,6 +143,29 @@ try {
   execFileSync('xdotool',['key','Escape']);
   await until(async()=>!(await send('Target.getTargets')).targetInfos.some(t=>t.url.startsWith('chrome-extension://')&&t.url.endsWith('/popup.html')),'popup closed');
  }
+ async function verifyBatchHandoff(editor,beforeNavigationCount) {
+  editor.on('pageerror',error=>console.error('Editor script error: '+error.message));
+  await editor.waitForURL(u=>u.origin===origin&&u.pathname==='/offer-editor.html',{timeout:12000});
+  await editor.waitForLoadState('domcontentloaded');
+  const panel=editor.locator('#capture-batch');
+  // Extension-created tabs may navigate before Playwright attaches context routing.
+  // Never substitute a generated payload: retry only the exact real native URL if
+  // it reached the live read-only page instead of the checked-out fixture.
+  const routed=()=>fixturePages.has(editor)||fixtureNavigationCount>beforeNavigationCount;
+  if(!routed()){
+   const nativeURL=new URL(editor.url());
+   assert.ok(nativeURL.hash.startsWith('#rose-batch='),'Native handoff lost its batch fragment; not a fixture-routing retry');
+   const payload=JSON.parse(decodeURIComponent(nativeURL.hash.slice('#rose-batch='.length)));
+   assert.equal(payload.version,1);
+   assert.deepEqual(payload.items.map(x=>x.url),[vendor,vendorTwo]);
+   console.log('Native batch URL independently verified; first navigation missed fixture interception. Reloading exact handoff against isolated candidate.');
+   await editor.route(origin+'/**',serveCandidate);
+   await editor.reload({waitUntil:'domcontentloaded'});
+  }
+  assert.ok(routed(),'Candidate fixture not intercepted; refusing authentication or save');
+  await panel.getByRole('heading',{name:'Review capture batch'}).waitFor({timeout:12000});
+  return panel;
+ }
  let sessionId=await openPopup(page);
  await popupClick(sessionId,'#capture');
  const capturedName=await until(()=>popupResult(sessionId,"document.querySelector('#name')?.textContent"),'captured name');
@@ -167,14 +193,10 @@ try {
   assert.equal(await until(()=>popupResult(sessionId,"document.querySelector('#name')?.textContent"),'second capture'),'Native QA Second');
   await popupClick(sessionId,'#queue-add');
   await until(async()=>await popupResult(sessionId,"document.querySelector('#queue-count').textContent")==='2','second queued capture');
-  const editorPromise=context.waitForEvent('page');
+  const beforeBatch=fixtureNavigationCount,editorPromise=context.waitForEvent('page');
   await popupClick(sessionId,'#queue-open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
   const editor=await editorPromise;
-  const panel=editor.locator('#capture-batch');
-  editor.on('pageerror',error=>console.error('Editor script error: '+error.message));
-  await editor.waitForLoadState('domcontentloaded');
-  console.log('Handoff destination: '+new URL(editor.url()).pathname+'; '+(await editor.locator('main').innerText()).slice(0,700));
-  await panel.getByRole('heading',{name:'Review capture batch'}).waitFor({timeout:12000});
+  const panel=await verifyBatchHandoff(editor,beforeBatch);
   assert.equal(await panel.locator('article').count(),2);
   assert.equal(await panel.getByRole('link',{name:'View retailer'}).first().getAttribute('href'),vendor);
   assert.equal(await panel.getByRole('link',{name:'View retailer'}).last().getAttribute('href'),vendorTwo);
@@ -201,11 +223,10 @@ try {
   await page.bringToFront();
   sessionId=await openPopup(page);
   assert.equal(await popupResult(sessionId,"document.querySelector('#queue-count').textContent"),'2');
-  const repeatPromise=context.waitForEvent('page');
+  const beforeRepeat=fixtureNavigationCount,repeatPromise=context.waitForEvent('page');
   await popupClick(sessionId,'#queue-open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
   const repeat=await repeatPromise;
-  const again=repeat.locator('#capture-batch');
-  await again.getByRole('heading',{name:'Review capture batch'}).waitFor();
+  const again=await verifyBatchHandoff(repeat,beforeRepeat);
   await repeat.locator('#workspace').waitFor();
   await again.locator('select').first().selectOption('fashion');
   await again.getByRole('button',{name:'Save selected as drafts'}).click();
