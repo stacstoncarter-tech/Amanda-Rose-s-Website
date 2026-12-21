@@ -136,7 +136,7 @@ try {
    return targetInfos.find(t=>t.url.startsWith('chrome-extension://')&&t.url.endsWith('/popup.html'));
   },'native action popup');
   const {sessionId}=await send('Target.attachToTarget',{targetId:popup.targetId,flatten:true});
-  await until(()=>popupResult(sessionId,"!!document.querySelector('#capture')"),'Capture button');
+  await until(()=>popupResult(sessionId,"document.readyState === 'complete' && typeof document.querySelector('#capture')?.onclick === 'function' && (!document.querySelector('#queue-count') || typeof document.querySelector('#queue-add')?.onclick === 'function')"),'native popup scripts initialized and persisted queue restored');
   return sessionId;
  }
  async function closePopup(){
