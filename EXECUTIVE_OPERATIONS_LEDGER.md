@@ -30,3 +30,7 @@ Use an already-authorized trusted management SQL connection. Do not create anoth
 ## Release and recovery
 
 Both migrations add new private objects only; they do not alter existing public tables or change product records or auth policy. Check the private grants and existing campaign state after deployment. Roll back code on its dedicated branch if needed. Do not drop the operational schema or delete its event history as an automatic rollback once real commands exist; pause execution and preserve records for review. No frontend or production website deployment is required for these backend-only routines.
+
+## Specialist department assignments
+
+A participating specialist conversation or worker can claim only its assigned workstream with `select rose_ops.claim_scoped('unique-worker-run','workstream-id') as claim;`. The executive continues to use `rose_ops.claim(worker)` for global priority. Both use the same global exclusion lock, pause and dependency checks; never change unrelated priorities just to get a department assignment. A null result means wait or do read-only inspection. Other chats cannot be triggered by this function. Use the normal checkpoint, finish and read-back protocol. Apply `database/executive_operations_scoped_claim.sql` after the foundation migration; `database/tests/executive_operations_scoped_claim.sql` is a rollback-only test for isolated fixtures.

@@ -39,3 +39,5 @@ Report: files changed, commit, tests executed and results, deployment target/sta
 ## Executive coordination
 - For Amanda Rose executive assignments, follow EXECUTIVE_OPERATIONS_LEDGER.md. Check the private operations ledger and current assignment before shared source or deployment writes; submit/claim work using its management connection, not public issue text. Read-only inspection may proceed without claiming. If the coordinator is unavailable, do not imply coordination or bypass a known active assignment; report the blocker and preserve other work.
 - All cooperating workstreams must release assignments with verified evidence or a precise blocker and read back the report. Never commit private commands, tokens, account evidence, private media or operational notes to this public repository. Direct cross-chat communication is not established by the ledger.
+
+- Specialists use `rose_ops.claim_scoped(unique_worker_id, department_id)` instead of reprioritizing the global queue. The executive uses `rose_ops.claim(unique_worker_id)`. Both enforce the same exclusive assignment; do not begin shared writes if the claim returns null.
