@@ -490,3 +490,11 @@ Live Supabase checks required before release, in order:
 8. Take the test campaign down. Time how long the file's address keeps working, and correct the five-minute statement if needed.
 9. Confirm that a scheduled worker run succeeds afterwards and leaves `rose_exec_worker_failures` empty.
 10. Check one published product page on a preview deployment, in Safari and on an iPhone.
+
+## Release-order rehearsal over existing rows (tests only)
+
+- IMPLEMENTED: `tests/db/rehearsal.sh`, run by `tests/db/run.sh`. No migration, rollback or feature file changed.
+- TESTED locally (PostgreSQL 16, Supabase stub, synthetic rows): worker pause and resume around the gate and release files; a held lock, an error before commit and a killed connection in each of the four SQL files; row readback through apply and rollback; dump and restore of the pre-release database.
+- Behaviour confirmed, not changed: reapplying only the gate file leaves a live campaign public while new publishing fails. Rolling back the gate before the release file is accepted; it hides the campaign, leaves the release marked live, and reapplying the gate makes it public again without a new Publish. Keep the documented order: release rollback first.
+- NOT TESTED: hosted Supabase, the live schema, pg_cron, hosted Storage, a production backup or restore.
+- DEPLOYED: no. VISUALLY VERIFIED: not applicable.
