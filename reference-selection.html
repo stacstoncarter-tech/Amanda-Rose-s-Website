@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Choose Reference Photos | Amanda Rose</title><link rel="stylesheet" href="rose-executive.css"><link rel="stylesheet" href="rose-reference-selection.css"></head>
+<body><header class="exec-top"><a href="executive-creative.html">← Creative Production</a><a href="executive.html">Executive Command Center</a></header>
+<main><div class="mast"><div><div class="brand">AMANDA <em>ROSE</em></div><h1>Choose Reference Photos</h1><p>Pick the photos to use for a piece of artwork. They stay on this device.</p></div></div>
+<section class="panel"><h2>Photos on this device</h2>
+<p class="muted">Open your shared album yourself and save the photos you need to this device, then choose them here. Only use photos Amanda has authorized for creative use.</p>
+<p class="muted">Nothing is uploaded or saved by this page. The list is cleared when you reload or leave it, so attach the selected photos to your creative tool yourself.</p>
+<label>Photos<input id="photos" type="file" multiple autocomplete="off" accept="image/*,.heic,.heif"></label>
+<p id="status" role="status" aria-live="polite"></p></section>
+<section class="panel"><h2>This list</h2><p id="summary">No photos chosen.</p>
+<div class="actions"><button id="clear" type="button" class="secondary" disabled>Clear list</button></div>
+<ul id="list"></ul></section>
+<section class="panel" id="chosen" hidden><h2>Selected references</h2><ol id="selected"></ol></section>
+<noscript><p>Turn on JavaScript to choose photos.</p></noscript>
+</main><script src="rose-reference-selection.js"></script></body></html>

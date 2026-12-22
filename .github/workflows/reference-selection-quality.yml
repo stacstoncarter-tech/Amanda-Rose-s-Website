@@ -1,0 +1,34 @@
+name: Reference selection checks
+on:
+  pull_request:
+    paths:
+      - 'reference-selection.html'
+      - 'rose-reference-selection.*'
+      - 'rose-executive.css'
+      - 'tests/reference-selection*'
+      - 'tests/executive-browser-support.cjs'
+      - '.github/workflows/reference-selection-quality.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'reference-selection.html'
+      - 'rose-reference-selection.*'
+      - 'rose-executive.css'
+      - 'tests/reference-selection*'
+      - 'tests/executive-browser-support.cjs'
+      - '.github/workflows/reference-selection-quality.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - run: node --test tests/reference-selection.test.cjs
+      - run: node tests/reference-selection-browser.cjs

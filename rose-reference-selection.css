@@ -1,0 +1,9 @@
+#list{list-style:none;margin:12px 0 0;padding:0}
+.reference{display:flex;gap:12px;align-items:center;border-top:1px solid var(--line);padding:10px 0}
+.reference img,.no-preview{width:88px;height:88px;flex:none;object-fit:cover}
+.no-preview{display:flex;align-items:center;text-align:center;font-size:12px;border:1px solid var(--line)}
+.reference div{min-width:0;overflow-wrap:anywhere}
+.reference .exec-check{margin:0}
+#selected{overflow-wrap:anywhere}
+input[type=file]{min-width:0;max-width:100%}
+@media(max-width:540px){button,.reference .exec-check{min-height:44px}}

@@ -427,3 +427,13 @@ Before release, all of these are required:
 2. On the live project, the migration owner can UPDATE `storage.objects` and bypasses row-level security. Also check the live Storage version (see F1).
 3. One real upload, delete and rollback has been done, and the page has been checked in Safari and on an iPhone.
 4. The owner has chosen where originals are stored: website storage or Google Drive.
+
+## Reference selection replaces original intake — 2026-12-22
+
+This supersedes the bulk upload entries above for this candidate. The private image upload page, its storage and ZIP modules, `database/private_image_intake.sql` with its rollback, their tests and their workflow are removed. Do not apply or release that intake with this candidate. It stays on `claude/bulk-image-uploader`.
+
+- IMPLEMENTED: `reference-selection.html` lets a person choose photos on their device, preview them and tick the ones to use. It holds them in page memory only, has no link or text field, and its content security policy blocks network connections. Linked from Creative Production. There is no automated handoff: the person attaches the selected photos to the creative tool.
+- TESTED locally with synthetic images: Chromium at 390 and 1440 CSS pixels (no requests or browser storage after load, clear, reload, 100-photo cap), 59 node tests, site checker, banner, executive, publish payload and importer browser tests. The database tests were not rerun locally; no database file they use changed.
+- NOT TESTED: Safari, a physical iPhone, real HEIC files.
+- DEPLOYED: no.
+- NOT CHANGED: the Creative Production "Private reference library" still uploads a chosen reference image to private website storage, and campaign artwork import depends on a reference saved there. Use of the new page does not satisfy that step. Owner decision needed on whether that library should also stop storing originals.
