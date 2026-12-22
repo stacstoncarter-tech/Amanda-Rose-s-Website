@@ -61,7 +61,7 @@
   for(const item of selected){
    status.textContent='Checking '+item.capture.name+'…';
    try{const result=await window.RoseOfferEditor.saveCapturedDraft(item.capture,item.category);item.state=result.status;item.message=result.status==='saved'?'Draft saved and verified.':'Already in catalog. Existing product kept unchanged.';item.selected=false;if(result.status==='saved')saved++;else existing++}
-   catch(e){item.state='failed';item.message=e.message||'Save failed. Retry this item.';failed++}
+   catch(e){item.state='failed';item.message=e.message||'Save failed. Retry this item.';failed++;if(e.stopped){persist();render();break}}
    persist();render()
   }
   busy=false;render();

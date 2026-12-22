@@ -3,26 +3,85 @@
 const $=id=>document.getElementById(id),cfg=window.ROSE_SUPABASE,session=window.RoseAdminSession;
 const bucket='rose-executive-assets', allowed={'image/jpeg':'jpeg','image/png':'png','image/webp':'webp'};
 let token='',campaigns=[],assets=[],tasks=[],busy=false,view=null,viewUrl=null,viewRevision=0;
-const say=s=>{$('status').textContent=s}, el=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value||'';if(cls)n.className=cls;return n};
+const el=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value||'';if(cls)n.className=cls;return n};
 const chosen=()=>campaigns.find(c=>c.id===$('campaign').value), pathFor=p=>p.split('/').map(encodeURIComponent).join('/');
-async function request(path,method='GET',body,contentType){
- if(!token)throw Error('Administrator session required');
- const r=await fetch(cfg.url+path,{method,cache:'no-store',headers:{apikey:cfg.key,Authorization:'Bearer '+token,...(contentType?{'Content-Type':contentType}:{}),...(contentType&&contentType!=='application/json'?{'x-upsert':'false'}:{})},body});
- if(!r.ok){const d=await r.json().catch(()=>null);throw Error(d?.message||d?.error||'Request failed ('+r.status+')')}
- return r;
+const stale=(a,c)=>Date.parse(a.source_revision)!==Date.parse(c.product?.source_updated_at),taskFor=(c,kind)=>tasks.find(t=>t.campaign_id===c.id&&t.kind===kind),attached=(a,c)=>{const t=taskFor(c,'image');return t?.status==='done'&&t.output?.asset_id===a.id};
+// No status means the network failed; 5xx may still have been applied. Either can be retried safely.
+const uncertain=e=>!e.stopped&&(!e.status||e.status>=500||e.status===408||e.status===429);
+// The token was refused, so nothing is known to be wrong with the file or its details.
+const tokenRefused=e=>e.status===401||/jwt|claim timestamp/i.test(e.message);
+const locked=()=>session.problem()||'Sign in required';
+const steps=[['creative','Creative brief'],['copy','Draft caption'],['affiliate','ShopMy link'],['image','Reviewed artwork'],['quality','Combined quality review'],['distribution','Publication']];
+const nextStep={creative:'Waiting for the scheduled worker to draft the creative brief.',copy:'Waiting for the scheduled worker to draft the caption.',affiliate:'Record the verified ShopMy link in ShopMy attribution below.',image:'Import finished artwork, view it, then attach the reviewed image.',quality:'Ready for the separate combined quality review. This page cannot approve it.',distribution:'Preparation recorded. Nothing has been published from this page; publication is a separate, verified step.'};
+let pendingUpload=null,leftovers=[];
+// Every lock or sign-out starts a new epoch: running requests are aborted and late replies are ignored.
+let epoch=0,live=new AbortController(),owner='',signOutMark=session.mark(),selected={},draftReview=null,gone=null;
+const stopped=()=>Object.assign(Error('Stopped'),{stopped:true}),alive=mine=>{if(mine!==epoch)throw stopped()};
+// #status is the only announced message. #note repeats it visually next to the control that was used.
+const note=el('p','','note');note.id='note';note.setAttribute('aria-hidden','true');note.hidden=true;
+function spot(anchor){note.hidden=!anchor;$('status').classList.toggle('visually-hidden',!!anchor);if(anchor)anchor.after(note)}
+function say(message){
+ $('status').textContent=message;note.textContent=message;
+ if(!note.hidden&&!note.offsetParent)spot(null);
+ if(message&&message!=='Working…')(note.hidden?$('status'):note).scrollIntoView({block:'nearest'});
 }
-const rest=async path=>(await request('/rest/v1/'+path)).json();
-const rpc=async(name,body)=>(await request('/rest/v1/rpc/rose_exec_'+name,'POST',JSON.stringify(body),'application/json'));
-async function authorize(){const s=await session.ensure();token=s?.access_token||'';$('auth').hidden=!!s;$('workspace').hidden=!s;$('mode').textContent=s?'Private workspace':'Sign in required';if(!s)clearView();return !!s}
-function clearView(){viewRevision++;if(viewUrl)URL.revokeObjectURL(viewUrl);viewUrl=null;view=null;$('preview').removeAttribute('src');$('viewer').hidden=true;$('attach-form').hidden=true;$('attach-form').reset()}
+async function request(path,method='GET',body,contentType){
+ const mine=epoch;
+ if(!token)throw Error('Administrator session required');
+ const abort=new AbortController(),stop=()=>abort.abort(),timer=setTimeout(stop,body instanceof Blob?300000:30000);
+ live.signal.addEventListener('abort',stop);
+ try{
+  const r=await fetch(cfg.url+path,{method,cache:'no-store',signal:abort.signal,headers:{apikey:cfg.key,Authorization:'Bearer '+token,...(contentType?{'Content-Type':contentType}:{}),...(contentType&&contentType!=='application/json'?{'x-upsert':'false'}:{})},body});
+  if(!r.ok){const d=await r.json().catch(()=>null);const e=Error(d?.message||d?.error||'Request failed ('+r.status+')');e.status=Number(d?.statusCode)||r.status;e.duplicate=e.status===409||d?.error==='Duplicate';throw e}
+  // Read the body inside the timeout so a stalled reply cannot hang the page.
+  const data=await (r.headers.get('content-type')?.includes('json')?r.json():r.blob());alive(mine);return data;
+ }catch(e){alive(mine);throw e}
+ finally{clearTimeout(timer);live.signal.removeEventListener('abort',stop)}
+}
+const rest=path=>request('/rest/v1/'+path);
+const rpc=(name,body)=>request('/rest/v1/rpc/rose_exec_'+name,'POST',JSON.stringify(body),'application/json');
+function clearLists(){for(const id of ['campaign','likeness','brief','handoff','references','artwork'])$(id).replaceChildren();$('next-step').textContent=''}
+function resetForms(){for(const id of ['reference-form','image-form','affiliate-form'])$(id).reset();draftReview=null;gone=null;selected={};pendingUpload=null;leftovers=[]}
+// Private data leaves the page on every lock. Typed entries survive an outage or expiry, not a sign-out.
+function lock(){
+ epoch++;live.abort();live=new AbortController();busy=false;token='';
+ if(campaigns.length)selected={campaign:$('campaign').value,name:chosen()?.product?.name,likeness:$('likeness').value};
+ clearView();campaigns=[];assets=[];tasks=[];clearLists();spot(null);
+ const signedOut=session.mark()!==signOutMark;
+ if(signedOut){signOutMark=session.mark();owner='';resetForms()}
+ $('workspace').hidden=true;$('auth').hidden=false;$('retry').hidden=!session.read();$('mode').textContent='Sign in required';
+ return signedOut;
+}
+function unlock(s){
+ if(owner&&owner!==s.user_id){lock();resetForms()}
+ owner=s.user_id;signOutMark=session.mark();token=s.access_token;
+ $('auth').hidden=true;$('workspace').hidden=false;$('retry').hidden=true;$('mode').textContent='Private workspace';
+}
+// True: verified. False: locked. Null: the page was locked or signed out meanwhile, so this answer is void.
+async function authorize(){const mine=epoch;let s=null;try{s=await session.ensure()}catch{}if(mine!==epoch)return null;if(!s||session.read()?.access_token!==s.access_token){lock();return false}unlock(s);return true}
+async function enter(){let ok;do ok=await authorize();while(ok===null);if(!ok)throw Error(locked())}
+// Another tab changed the session, or the page came back from the background.
+async function recheck(){
+ if(!session.read()){if(token)say(lock()?'Signed out.':'Session ended. Sign in again; your entries are kept.');return}
+ // Signed out and replaced before this page noticed: hide the old view before checking the new session.
+ if(token&&session.mark()!==signOutMark){lock();say('Signed out in another tab.')}
+ const mine=epoch,before=token,previousOwner=owner,s=await session.ensure().catch(()=>null);if(mine!==epoch)return;
+ if(!s){if(!session.read()&&token)say(lock()?'Signed out.':'Session ended. Sign in again; your entries are kept.');return}
+ if(session.read()?.access_token!==s.access_token)return;
+ unlock(s);if(!before||previousOwner!==owner)await refresh().then(notice=>say('Signed in.'+notice),e=>{if(!e.stopped)say(e.message)});
+}
+function clearView(){viewRevision++;if(viewUrl)URL.revokeObjectURL(viewUrl);viewUrl=null;view=null;$('preview').removeAttribute('src');$('preview-note').textContent='';$('viewer').hidden=true;$('attach-form').hidden=true;$('attach-form').reset()}
+function showReview(){
+ const c=chosen(),a=view?.asset;$('attach-form').hidden=!(a?.kind==='campaign_image'&&c?.id===a.campaign_id&&!stale(a,c)&&!attached(a,c));
+}
 function fileDownload(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
-function assetCard(a){const row=el('article','','item');row.append(el('strong',a.kind.replaceAll('_',' ')),el('p',a.source_note,'muted'),el('p',new Date(a.created_at).toLocaleString(),'muted'));const b=el('button','View private image','secondary');b.type='button';b.onclick=()=>perform(()=>openAsset(a),false);row.append(b);return row}
+function assetCard(a){const row=el('article','','item');row.append(el('strong',a.kind.replaceAll('_',' ')),el('p',a.source_note,'muted'),el('p',new Date(a.created_at).toLocaleString(),'muted'));const b=el('button','View private image','secondary');b.type='button';b.onclick=()=>perform(()=>openAsset(a),b,false);row.append(b);return row}
 function render(){
  const c=chosen(),refs=assets.filter(a=>a.kind!=='campaign_image');
  $('references').replaceChildren(...refs.map(assetCard));if(!refs.length)$('references').append(el('p','No authorized references saved.','muted'));
- const previous=$('likeness').value;const likeness=refs.filter(a=>a.kind==='likeness');
+ const previous=$('likeness').value||selected.likeness;const likeness=refs.filter(a=>a.kind==='likeness');
  $('likeness').replaceChildren(new Option(likeness.length?'Choose authorized likeness':'No likeness references saved',''),...likeness.map(a=>new Option(a.source_note.slice(0,85),a.id)));if(likeness.some(a=>a.id===previous))$('likeness').value=previous;
- $('brief').replaceChildren();$('artwork').replaceChildren();
+ showReview();$('brief').replaceChildren();$('handoff').replaceChildren();$('next-step').textContent='';$('artwork').replaceChildren();
  for(const id of ['packet','image-form','affiliate-form']){const n=$(id);if(n.tagName==='FORM')for(const b of n.querySelectorAll('button'))b.disabled=!c;else n.disabled=!c}
  $('image-form').querySelector('button').disabled=!c||!likeness.length;
  if(!c){$('brief').append(el('p','No active campaign selected. Assign a product in Executive Command Center.','muted'));return}
@@ -30,48 +89,136 @@ function render(){
  const affiliate=tasks.find(t=>t.campaign_id===c.id&&t.kind==='affiliate');
  const image=tasks.find(t=>t.campaign_id===c.id&&t.kind==='image');
  $('brief').append(el('strong',c.product?.name||c.id),el('p','Image: '+(image?.status||'pending')+' · ShopMy: '+(affiliate?.status||'pending'),'muted'));
- if(c.product?.url?.startsWith('https://')){const a=el('a','Open exact product');a.href=c.product.url;a.target='_blank';a.rel='noopener noreferrer';$('brief').append(a)}
- if(creative?.output?.shots){const ul=el('ul');creative.output.shots.forEach(s=>ul.append(el('li',s)));$('brief').append(ul)}
- const outputs=assets.filter(a=>a.campaign_id===c.id);for(const a of outputs){const row=assetCard(a);if(Date.parse(a.source_revision)!==Date.parse(c.product?.source_updated_at))row.append(el('p','Stale product revision — cannot attach.','muted'));$('artwork').append(row)}
+ if(String(c.product?.url||'').startsWith('https://')){const a=el('a','Open exact product');a.href=c.product.url;a.target='_blank';a.rel='noopener noreferrer';$('brief').append(a)}
+ for(const [kind,label] of steps){const t=taskFor(c,kind),done=t?.status==='done',li=el('li'),head=el('div','','itemhead');head.append(el('strong',label),el('span',done?(kind==='distribution'?'Recorded':'Done'):t?.status==='blocked'?'Blocked':'Waiting','pill '+(done?'good':'warning')));li.append(head);if(!done&&t?.reason)li.append(el('p',t.reason,'muted'));$('handoff').append(li)}
+ $('next-step').textContent='Next: '+nextStep[steps.find(([kind])=>taskFor(c,kind)?.status!=='done')?.[0]||'distribution'];
+ if(Array.isArray(creative?.output?.shots)){const ul=el('ul');creative.output.shots.forEach(s=>ul.append(el('li',String(s))));$('brief').append(ul)}
+ const outputs=assets.filter(a=>a.campaign_id===c.id);for(const a of outputs){const row=assetCard(a);if(stale(a,c))row.append(el('p','Stale product revision — cannot attach. Import artwork made for the current product.','muted'));else if(attached(a,c))row.append(el('span','Reviewed and attached','pill good'));else row.append(el('span','Awaiting review','pill warning'));$('artwork').append(row)}
  if(!outputs.length)$('artwork').append(el('p','No imported artwork yet.','muted'));
 }
 async function refresh(){
- const previous=$('campaign').value;[campaigns,assets]=await Promise.all([rest('rose_exec_campaigns?select=*&status=neq.archived&order=created_at.desc&limit=100'),rest('rose_exec_assets?select=*&order=created_at.desc&limit=500')]);
- const ids=campaigns.map(c=>c.id);tasks=ids.length?await rest('rose_exec_tasks?select=*&campaign_id=in.('+ids.join(',')+')&limit=600'):[];
+ const mine=epoch;
+ const [nextCampaigns,nextAssets]=await Promise.all([rest('rose_exec_campaigns?select=*&status=neq.archived&order=created_at.desc&limit=100'),rest('rose_exec_assets?select=*&order=created_at.desc&limit=500')]);
+ const ids=nextCampaigns.map(c=>c.id),nextTasks=ids.length?await rest('rose_exec_tasks?select=*&campaign_id=in.('+ids.join(',')+')&limit=600'):[];
+ alive(mine);const previous=$('campaign').value||selected.campaign;const name=chosen()?.product?.name||selected.name;campaigns=nextCampaigns;assets=nextAssets;tasks=nextTasks;
+ const has=id=>campaigns.some(c=>c.id===id),lost=previous&&!has(previous),entries=['image-note','affiliate-url','affiliate-note'].some(id=>$(id).value)||$('image-file').files.length||$('affiliate-confirm').checked;
  $('campaign').replaceChildren(new Option(campaigns.length?'Choose campaign':'No active campaigns',''),...campaigns.map(c=>new Option(c.product?.name||c.id,c.id)));
- $('campaign').value=campaigns.some(c=>c.id===previous)?previous:(campaigns[0]?.id||'');render();
+ // Never move typed entries to a different campaign when the selected one has gone.
+ $('campaign').value=previous?(lost?'':previous):gone?(has(gone.id)?gone.id:''):(campaigns[0]?.id||'');
+ if(lost&&entries)gone={id:previous,name:name||'The selected campaign'};else if($('campaign').value)gone=null;
+ render();selected={campaign:$('campaign').value};
+ return lost&&entries?' “'+gone.name+'” is no longer available. What you entered for it is still in the forms; copy anything you need, because choosing another campaign clears it.':'';
 }
-async function perform(fn,reload=true){if(busy)return;busy=true;say('Working…');try{if(!await authorize())throw Error('Sign in required');await fn();if(reload)await refresh();if($('status').textContent==='Working…')say('Saved and verified.')}catch(e){say(e.message)}finally{busy=false}}
-async function upload(file,kind,campaign,reference,note){
- if(!file||!allowed[file.type]||file.size===0||file.size>10485760)throw Error('Choose a JPEG, PNG or WebP image up to 10 MB');
+async function perform(fn,anchor=null,reload=true){
+ if(busy)return;busy=true;spot(anchor);say('Working…');const admin=owner,ok=await authorize();
+ if(ok===null)return;if(!ok){say(locked());return}
+ if(admin&&admin!==owner){await refresh().catch(()=>{});say('A different administrator is now signed in. Nothing was saved.');return}
+ const mine=epoch;
+ try{
+  await fn();alive(mine);if($('status').textContent==='Working…')say('Done.');
+  if(reload)try{const notice=await refresh();if(notice)say($('status').textContent+notice)}catch(e){alive(mine);say($('status').textContent+' The list could not be refreshed: '+e.message)}
+ }catch(e){
+  if(mine!==epoch)return;
+  const notice=e.refresh?await refresh().catch(()=>''):'';
+  if(mine===epoch)say(e.message+notice);
+ }finally{if(mine===epoch)busy=false}
+}
+const documented=(value,what)=>{const text=value.trim();if(text.length<20)throw Error('Write at least 20 characters describing '+what+'.');return text};
+// Clears a form after saving only if it still holds what was submitted.
+const formState=form=>JSON.stringify([...form.elements].filter(n=>n.type!=='file').map(n=>n.type==='checkbox'?n.checked:n.value)),fileIn=form=>form.querySelector('input[type=file]')?.files[0];
+const settle=form=>{const before=formState(form),file=fileIn(form);return ()=>{if(formState(form)===before&&fileIn(form)===file)form.reset()}};
+async function isType(file){
+ const b=new Uint8Array(await file.slice(0,12).arrayBuffer()),text=(from,to)=>String.fromCharCode(...b.slice(from,to));
+ return file.type==='image/png'?text(0,8)==='\x89PNG\r\n\x1a\n':file.type==='image/jpeg'?text(0,3)==='\xff\xd8\xff':text(0,4)==='RIFF'&&text(8,12)==='WEBP';
+}
+// Storage policy only permits deleting an object that no registered asset uses.
+async function removeUnregistered(){
+ for(const path of [...leftovers]){
+  try{await request('/storage/v1/object/'+bucket+'/'+pathFor(path),'DELETE')}
+  catch(e){if(e.stopped)throw e;if(uncertain(e)||tokenRefused(e))continue}
+  leftovers=leftovers.filter(p=>p!==path);
+ }
+ return leftovers.length?' An unregistered private file could not be removed yet: '+leftovers.join(', ')+'. It will be retried with the next save.':'';
+}
+async function upload(file,kind,campaign,reference,sourceNote,done){
+ if(!file)throw Error('Choose an image first');
+ const mine=epoch,bad=reason=>Error('“'+file.name+'” was not saved: '+reason);
+ if(!allowed[file.type])throw bad('only JPEG, PNG or WebP is accepted here.');
+ if(file.size===0)throw bad('the file is empty.');
+ if(file.size>10485760)throw bad('it is '+(file.size/1048576).toFixed(1)+' MB; the limit is 10 MB.');
  // A file extension or MIME alone is not proof of valid image content.
- const decoded=await createImageBitmap(file);decoded.close();
- const base=campaign?'campaigns/'+campaign:'references',path=base+'/'+crypto.randomUUID()+'.'+allowed[file.type];
- await request('/storage/v1/object/'+bucket+'/'+pathFor(path),'POST',file,file.type);
- const body={p_path:path,p_kind:kind,p_campaign:campaign,p_reference:reference,p_note:note};
- try{const r=await rpc('register_asset',body);return await r.json()}
- catch(e){ // Retry the same path to recover a lost response; never upload duplicate bytes.
-  try{const r=await rpc('register_asset',body);return await r.json()}
-  catch(e2){throw Error('Private file uploaded but registration could not be confirmed. Administrator recovery path: '+path+'. '+e2.message)}
+ try{if(!await isType(file))throw 0;(await createImageBitmap(file)).close()}catch{alive(mine);throw bad('the image is damaged or is not really a '+allowed[file.type].toUpperCase()+'.')}
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
+ alive(mine);
+ // Saving the same image again after an unconfirmed attempt resumes that upload, so bytes are never stored twice.
+ const key=[hash,kind,campaign,reference].join('|');
+ if(pendingUpload?.key!==key){
+  if(pendingUpload)leftovers.push(pendingUpload.path);
+  pendingUpload={key,stored:false,path:(campaign?'campaigns/'+campaign:'references')+'/'+crypto.randomUUID()+'.'+allowed[file.type]};
+ }
+ const job=pendingUpload,expired=()=>bad('the sign-in was no longer accepted. Your entries are kept; save again to resume.');
+ const put=()=>request('/storage/v1/object/'+bucket+'/'+pathFor(job.path),'POST',file,file.type).catch(e=>{if(!e.duplicate)throw e});
+ if(!job.stored){
+  try{await put().catch(e=>{if(uncertain(e))return put();throw e})}
+  catch(e){
+   if(e.stopped)throw e;if(tokenRefused(e))throw expired();
+   if(uncertain(e))throw bad('the upload was not confirmed. Your entries are kept; press save again to resume.');
+   pendingUpload=null;throw bad(e.message);
+  }
+  job.stored=true;
+ }
+ const register=()=>rpc('register_asset',{p_path:job.path,p_kind:kind,p_campaign:campaign,p_reference:reference,p_note:sourceNote});
+ const unconfirmed=()=>bad('it is stored privately but not yet registered. Your entries are kept; press save again to finish.');
+ try{await register().catch(e=>{if(uncertain(e))return register();throw e})}
+ catch(e){
+  if(e.stopped)throw e;if(tokenRefused(e))throw expired();if(uncertain(e))throw unconfirmed();
+  // An earlier attempt may have registered it although its reply was lost. Check before calling this a failure.
+  let known;try{known=(await rest('rose_exec_assets?select=id,object_path&object_path=eq.'+encodeURIComponent(job.path))).some(a=>a.object_path===job.path)}catch(e2){if(e2.stopped)throw e2;throw unconfirmed()}
+  pendingUpload=null;
+  if(known)return 'Saved. An earlier attempt had already registered this image, with the note entered at that time.'+await removeUnregistered();
+  leftovers.push(job.path);const left=await removeUnregistered();
+  throw Object.assign(bad(e.message+(left?'.'+left:'. The unregistered upload was removed.')),{refresh:true});
+ }
+ pendingUpload=null;return done+await removeUnregistered();
+}
+// A lost reply is not a failure: read the task back before deciding.
+async function recordEvidence(name,body,kind,confirmed){
+ try{await rpc(name,body)}
+ catch(e){
+  if(e.stopped)throw e;
+  if(tokenRefused(e))throw Error('The sign-in was no longer accepted, so nothing was saved. Your entries are kept; try again.');
+  if(!uncertain(e))throw Object.assign(Error(/revision changed|Current campaign image not found/i.test(e.message)?'The product changed after this was prepared, so nothing was attached. Refresh the campaign and review again.':e.message),{refresh:true});
+  let task;try{[task]=await rest('rose_exec_tasks?select=status,output&campaign_id=eq.'+body.p_campaign+'&kind=eq.'+kind)}catch{}
+  if(!(task?.status==='done'&&confirmed(task.output||{})))throw Error('This was not confirmed as saved. Your entries are kept; try again.');
  }
 }
 async function openAsset(a){
  clearView();const rev=viewRevision;
- const r=await request('/storage/v1/object/authenticated/'+bucket+'/'+pathFor(a.object_path));const blob=await r.blob();
- if(rev!==viewRevision)return;if(!allowed[blob.type])throw Error('Stored file is not an approved image format');
+ const blob=await request('/storage/v1/object/authenticated/'+bucket+'/'+pathFor(a.object_path));
+ if(rev!==viewRevision)return;if(!allowed[blob?.type])throw Error('Stored file is not an approved image format');
  view={asset:a,blob};viewUrl=URL.createObjectURL(blob);$('preview').src=viewUrl;$('preview-note').textContent=a.source_note;$('viewer').hidden=false;
- const c=chosen();$('attach-form').hidden=!(a.kind==='campaign_image'&&c?.id===a.campaign_id&&Date.parse(a.source_revision)===Date.parse(c.product?.source_updated_at));say('Private image loaded.');$('viewer').scrollIntoView({behavior:'smooth',block:'start'});
+ if(draftReview?.asset===a.id)$('image-evidence').value=draftReview.text;
+ showReview();$('viewer').scrollIntoView({behavior:'smooth',block:'start'});$('viewer-title').focus({preventScroll:true});$('status').textContent='Private image loaded.';note.hidden=true;
 }
-$('login').onsubmit=async e=>{e.preventDefault();try{await session.signIn($('email').value,$('password').value);$('password').value='';await authorize();await refresh();say('Signed in.')}catch(e){say(e.message)}};
-$('logout').onclick=async()=>{if(busy)return;clearView();await session.signOut();token='';assets=[];campaigns=[];tasks=[];$('references').replaceChildren();$('artwork').replaceChildren();$('reference-form').reset();$('image-form').reset();$('affiliate-form').reset();await authorize();say('Signed out.')};
-$('campaign').onchange=()=>{clearView();$('affiliate-form').reset();$('image-form').reset();render()};
-$('refresh').onclick=()=>perform(async()=>clearView());
-$('reference-form').onsubmit=e=>{e.preventDefault();perform(async()=>{if(!$('reference-confirm').checked)throw Error('Verify source and authorized use');await upload($('reference-file').files[0],$('reference-type').value,null,null,$('reference-note').value);$('reference-form').reset();say('Reference saved privately.')})};
-$('image-form').onsubmit=e=>{e.preventDefault();perform(async()=>{const c=chosen();if(!c||!$('likeness').value)throw Error('Choose campaign and authorized reference');await upload($('image-file').files[0],'campaign_image',c.id,$('likeness').value,$('image-note').value);$('image-form').reset();say('Image stored privately. View it to review and attach.')})};
-$('attach-form').onsubmit=e=>{e.preventDefault();perform(async()=>{if(!view||!chosen()||!$('image-confirm').checked||view.asset.campaign_id!==chosen().id)throw Error('Review the selected campaign image first');await rpc('attach_asset',{p_campaign:chosen().id,p_asset:view.asset.id,p_evidence:$('image-evidence').value});clearView();say('Reviewed image attached. Combined quality and publication are still separate.')})};
-$('affiliate-form').onsubmit=e=>{e.preventDefault();perform(async()=>{if(!chosen()||!$('affiliate-confirm').checked)throw Error('Verify account attribution first');await rpc('attach_affiliate',{p_campaign:chosen().id,p_url:$('affiliate-url').value.trim(),p_evidence:$('affiliate-note').value});$('affiliate-form').reset();say('Account attribution evidence recorded. No publication performed.')})};
-$('download').onclick=()=>{if(view)fileDownload(view.blob,view.asset.object_path.split('/').pop())};
+$('email-login').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;spot(button);try{await session.sendLink($('link-email').value);say('If your account can sign in, check your email. Open the link in this browser.')}catch(e){say(e.message)}finally{button.disabled=false}};
+$('login').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;spot(button);say('Signing in…');try{await session.signIn($('email').value,$('password').value);$('password').value='';await enter();spot(null);const notice=await refresh();say('Signed in.'+notice)}catch(e){if(!e.stopped)say(e.message)}finally{button.disabled=false}};
+$('retry').onclick=async()=>{const button=$('retry');button.disabled=true;spot(button);say('Checking access…');try{await enter();spot(null);const notice=await refresh();say('Access restored. Your entries were kept.'+notice)}catch(e){if(!e.stopped)say(e.message)}finally{button.disabled=false}};
+$('logout').onclick=()=>{session.signOut();lock();say('Signed out.')};
+$('campaign').onchange=()=>{const next=$('campaign').value,cleared=gone&&next&&next!==gone.id?gone.name:'';clearView();if(selected.campaign||cleared){$('affiliate-form').reset();$('image-form').reset()}if(next)gone=null;selected={campaign:next};render();if(cleared){spot(null);say('Entries made for “'+cleared+'” were cleared.')}};
+$('refresh').onclick=()=>perform(async()=>clearView(),$('refresh'));
+$('reference-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('reference-file').files[0],kind=$('reference-type').value,text=$('reference-note').value,confirmed=$('reference-confirm').checked,finish=settle(form);perform(async()=>{if(!confirmed)throw Error('Verify source and authorized use');const saved=await upload(file,kind,null,null,documented(text,'the source and authorized use'),'Reference saved privately.');finish();say(saved)},form.querySelector('button'))};
+$('image-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('image-file').files[0],campaign=chosen()?.id,likeness=$('likeness').value,text=$('image-note').value,finish=settle(form);perform(async()=>{if(!campaign||!likeness)throw Error('Choose campaign and authorized reference');const saved=await upload(file,'campaign_image',campaign,likeness,documented(text,'how the image was made'),'Image stored privately. View it to review and attach.');finish();say(saved)},form.querySelector('button'))};
+$('image-evidence').oninput=()=>{if(view)draftReview={asset:view.asset.id,text:$('image-evidence').value}};
+$('attach-form').onsubmit=e=>{e.preventDefault();const asset=view?.asset,campaign=chosen()?.id,confirmed=$('image-confirm').checked,text=$('image-evidence').value;perform(async()=>{if(!asset||!confirmed||asset.campaign_id!==campaign)throw Error('Review the selected campaign image first');await recordEvidence('attach_asset',{p_campaign:campaign,p_asset:asset.id,p_evidence:documented(text,'your image review')},'image',o=>o.asset_id===asset.id);draftReview=null;if(view?.asset.id===asset.id)clearView();spot($('artwork-title'));say('Reviewed image attached. Combined quality and publication are still separate.')},e.currentTarget.querySelector('button'))};
+$('affiliate-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,campaign=chosen()?.id,confirmed=$('affiliate-confirm').checked,url=$('affiliate-url').value.trim(),text=$('affiliate-note').value,finish=settle(form);perform(async()=>{if(!campaign||!confirmed)throw Error('Verify account attribution first');const evidence=documented(text,'the creator-account record');await recordEvidence('attach_affiliate',{p_campaign:campaign,p_url:url,p_evidence:evidence},'affiliate',o=>o.url===url&&o.evidence===evidence);finish();say('Account attribution evidence recorded. No publication performed.')},form.querySelector('button'))};
+// Access is confirmed again before private bytes leave the page.
+$('download').onclick=()=>{const wanted=view;if(wanted)perform(async()=>{if(view!==wanted)throw Error('Open the image again to download it');fileDownload(wanted.blob,wanted.asset.object_path.split('/').pop());say('Download started.')},$('close-preview'),false)};
 $('close-preview').onclick=clearView;
-$('packet').onclick=()=>{const c=chosen();if(!c)return;const packet={campaign_id:c.id,product:c.product,creative_brief:tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative')?.output||null,caption:tasks.find(t=>t.campaign_id===c.id&&t.kind==='copy')?.output||null,authorized_reference_ids:assets.filter(a=>a.kind==='likeness').map(a=>a.id),instructions:'Use only an authorized reference. Preserve exact product design. Label AI imagery; do not imply Amanda actually used the product. Import the real result for review.'};fileDownload(new Blob([JSON.stringify(packet,null,2)],{type:'application/json'}),'campaign-'+c.id+'.json')};
-(async()=>{try{if(await authorize())await refresh()}catch(e){say(e.message)}})();
+$('packet').onclick=()=>perform(async()=>{const c=chosen();if(!c)return;const packet={campaign_id:c.id,product:c.product,creative_brief:tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative')?.output||null,caption:tasks.find(t=>t.campaign_id===c.id&&t.kind==='copy')?.output||null,authorized_reference_ids:assets.filter(a=>a.kind==='likeness').map(a=>a.id),instructions:'Use only an authorized reference. Preserve exact product design. Label AI imagery; do not imply Amanda actually used the product. Import the real result for review.'};fileDownload(new Blob([JSON.stringify(packet,null,2)],{type:'application/json'}),'campaign-'+c.id+'.json');say('Production brief downloaded.')},$('packet'),false);
+session.watch(recheck);
+(async()=>{
+ let linkError='';try{await session.completeLink()}catch(e){linkError=e.message;say(linkError)}
+ try{if(await authorize())await refresh();else if(session.problem())say([linkError,session.problem()].filter(Boolean).join(' '))}
+ catch(e){if(!e.stopped)say([linkError,e.message].filter(Boolean).join(' '))}
+})();
 })();

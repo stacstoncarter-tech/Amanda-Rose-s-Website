@@ -74,7 +74,7 @@ form.elements.image.addEventListener('change',()=>{try{const d=normalize({versio
 form.onsubmit=async e=>{
  e.preventDefault();if(busy||!pending)return;busy=true;$('save').disabled=true;say('Saving draft and assigning campaign…');
  try{
-  const s=await session.ensure();if(!s)throw Error('Session expired; sign in again before saving');token=s.access_token;
+  const s=await session.ensure();if(!s)throw Error(session.problem()||'Session expired; sign in again before saving');token=s.access_token;
   const input=Object.fromEntries(new FormData(form)),category=input.category;
   if(!['fashion','beauty','mom'].includes(category))throw Error('Choose a category.');
   const clean=normalize({...input,version:1,captured_at:pending.data.captured_at});
