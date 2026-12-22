@@ -316,10 +316,10 @@ The user approved public release of the shopping highlights and circular photogr
 - IMPLEMENTED, stale actions: an action submitted before a sign-out does not continue after signing back in. This covers every action in Creative Production, Shop Manager (including the capture batch) and Content Studio. A late product import no longer fills the Shop Manager form after a sign-out or for another administrator.
 - IMPLEMENTED, vanished campaigns: entries typed for a campaign that is no longer available are kept and announced, return with it if it reappears, and are cleared with a message when another campaign is chosen.
 - TESTED, synthetic data and mocked API only: 35 new checks in `tests/executive-session-browser.cjs` (71 in total, all pass) covering clocks from two hours slow to two hours fast, clock changes mid-session, short-lived tokens, sessions stored by the previous version and two tabs. All 58 Node tests, `scripts/check-site.py` and the other four browser suites pass.
-- FOLLOW-UPS, not fixed: Executive, Banner Studio, Publishing Calendar, Analytics and feature artwork show no message during an outage. Executive, Banner Studio, Catalog, Calendar and Analytics keep private data visible after a sign-out in another tab (same on main). A private file orphaned by a sign-out during an upload is not cleaned up.
+- FOLLOW-UPS, not fixed: Executive, Banner Studio, Publishing Calendar, Analytics and feature artwork show no message during an outage. Banner Studio, Catalog, Calendar and Analytics keep private data visible after a sign-out in another tab (same on main); Executive did too until the integration entry at the end of this file. A private file orphaned by a sign-out during an upload is not cleaned up.
 - INDEPENDENT QA of 3598f06: pass with minors; fit to be a release candidate pending live checks. The one minor fixed afterwards: Creative Production, Shop Manager and Content Studio now hide the workspace and clear typed entries at once when a tab learns late, for example after sleeping, that it was signed out and the session replaced. The 390 px outage message reported earlier is not a defect; it is fully readable (0.09 px rounding).
 - TESTED for that fix, by the developer with synthetic data and mocked API only: 20 further checks (91 in total, all pass), including that entries survive a renewal and an expiry for the same administrator. Node, site and other browser suites rerun and pass.
-- TEST HARNESS: `tests/native-importer-browser.mjs` failed in CI when an extension-opened tab started loading before Playwright's route applied and reached the live page read-only. The fixture now intercepts at browser level, which covers a tab's first request, and the live hosts are blocked by DNS rule in fixture runs. Local evidence: 17 of 17 batch runs passed (5 under CPU load), as did two runs that forced a missed Playwright route; with the fixture disabled the test refuses to sign in or save. App and extension package unchanged.
+- TEST HARNESS: `tests/native-importer-browser.mjs` failed in CI when an extension-opened tab started loading before Playwright's route applied and reached the live page read-only. The fixture now intercepts at browser level, which covers a tab's first request, and fixture runs also carry a DNS rule against the live hosts. CORRECTION: behind a proxy that rule alone blocks nothing, because the proxy resolves names; fixture runs now also pass `--no-proxy-server`. Interception is the actual safeguard. Local evidence: 17 of 17 batch runs passed (5 under CPU load), as did two runs that forced a missed Playwright route; with the fixture disabled the test refuses to sign in or save. App and extension package unchanged.
 - NOT TESTED: independent QA of the late sign-out fix, GitHub CI, real sign-in email, live Supabase, Safari and physical devices. DEPLOYED: no. VISUALLY VERIFIED: no new visual review.
 
 ### Publication evidence gate — candidate milestone
@@ -380,7 +380,7 @@ The user approved public release of the shopping highlights and circular photogr
 - F2: applying the migration clears quality results and ready labels that no valid review supports. Their previous values, including people's notes, are first copied to the administrator-only activity log as `review_gate_reset`. The rollback restores functions, grants and triggers. It does NOT restore those values (they can be put back by hand from the log), evidence cleared by later product refreshes, or the worker failure list.
 - The command center now shows "Assign to executive again" on a campaign whose product changed or that was closed, and says that artwork and ShopMy evidence must be added again. TESTED with a mocked API at 390 and 1440 pixels.
 - FOLLOW-UPS, NOT DONE:
-  1. Creative page: uploading artwork before reassigning a changed product leaves an unregistered file in private storage.
+  1. RESOLVED on the integration branch: when the database refuses artwork, for example because the product changed first, the Creative page removes the unregistered upload. A sign-out during an upload can still leave one private, unregistered file.
   2. Any price edit requires new artwork, ShopMy evidence and review.
   3. The activity log can grow when a failing product's error text varies between runs.
   4. A product with `updated_at = infinity` is refreshed on every run.
@@ -427,3 +427,25 @@ Before release, all of these are required:
 2. On the live project, the migration owner can UPDATE `storage.objects` and bypasses row-level security. Also check the live Storage version (see F1).
 3. One real upload, delete and rollback has been done, and the page has been checked in Safari and on an iPhone.
 4. The owner has chosen where originals are stored: website storage or Google Drive.
+
+## Christmas integration, combined QA and fixes — 2026-12-22
+
+Branch `claude/christmas-integration`: Creative Agent access, publication gate and bulk uploader merged together. Not deployed; no SQL applied to any live project.
+
+- **Combined QA of `64577c1`: not fit for release until D1 is fixed.** Findings:
+  - **D1, major:** after one administrator signed out and another signed in from a second tab, the Executive page still showed the first one's review, and pressing Approve recorded it under the second one's name.
+  - **D2:** that page kept private data and artwork on screen after a sign-out elsewhere.
+  - **D3:** after a product edit, Creative Production showed the combined review as Done and preparation as recorded, although live status was not ready.
+  - **D4 to D6:** the DNS claim above, two missing CI triggers, and screenshots written to the repository root.
+- **D1 and D2, implemented:** the Executive page watches the session. A sign-out or account change, even one noticed late, removes campaign data, typed entries and loaded artwork at once. Every action (approve, reject, assign, assign again, register, retire or reactivate, pause, run) is refused if the verified administrator is not the one the page was drawn for, and one submitted before a sign-out never continues under a later sign-in. Sign out works during a stalled request. Sessions saved by the version on main, which leave no sign-out marker or user id, are recognised by the account in their token. A typed review survives a token renewal, an expiry or an outage for the same administrator while the page stays open and the evidence is unchanged; artwork must be loaded again before approving if the page was hidden.
+- **D3, implemented:** Creative Production asks `rose_exec_publication_queue`. Review and publication count as done only when that live answer agrees; otherwise they read "Not current", or "Unverified" when the function is missing or fails.
+- **Tested** with synthetic data and a mocked API at 390 and 1440 px: 70 new checks in `tests/executive-session-browser.cjs` (161 in total). Node tests, site check, all browser suites, both database suites on local PostgreSQL, and the native importer (three runs of each mode) pass. A copy of combined QA's session script, adjusted because the old review can no longer be clicked, no longer reproduces D1 or D2 against a real local database.
+- **Open:** the bulk upload page keeps its list and note when the same administrator signs out and back in elsewhere before that tab notices. Mobile capture stays visible after an account change in another tab.
+- **Not tested:** independent QA of these fixes, GitHub CI, live Supabase, real sign-in email, Safari and physical devices.
+
+Release order, compiled by the developer from combined QA's logs and the requirements above; QA should confirm it:
+
+1. Complete the pre-release checks for the publication gate, then apply `database/executive_publication_gate.sql`. In QA's run the current live pages kept working with it, but they have no approval form until step 2.
+2. Release the merged frontend. In QA's run it also worked before the gate was applied, showing readiness as unverified, but the old database then accepted evidence for a changed product, so the database goes first.
+3. Apply `database/private_image_intake.sql` only after the owner chooses where originals are stored. It can go before or after the gate; the bulk upload page saves nothing until then and is not linked from any page.
+4. Complete one real administrator sign-in, one combined review and one scheduled worker run before any campaign is announced as ready.

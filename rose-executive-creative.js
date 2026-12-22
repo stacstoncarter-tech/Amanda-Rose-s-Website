@@ -2,7 +2,7 @@
 'use strict';
 const $=id=>document.getElementById(id),cfg=window.ROSE_SUPABASE,session=window.RoseAdminSession;
 const bucket='rose-executive-assets', allowed={'image/jpeg':'jpeg','image/png':'png','image/webp':'webp'};
-let token='',campaigns=[],assets=[],tasks=[],busy=false,view=null,viewUrl=null,viewRevision=0;
+let token='',campaigns=[],assets=[],tasks=[],gates=null,busy=false,view=null,viewUrl=null,viewRevision=0;
 const el=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value||'';if(cls)n.className=cls;return n};
 const chosen=()=>campaigns.find(c=>c.id===$('campaign').value), pathFor=p=>p.split('/').map(encodeURIComponent).join('/');
 const stale=(a,c)=>Date.parse(a.source_revision)!==Date.parse(c.product?.source_updated_at),taskFor=(c,kind)=>tasks.find(t=>t.campaign_id===c.id&&t.kind===kind),attached=(a,c)=>{const t=taskFor(c,'image');return t?.status==='done'&&t.output?.asset_id===a.id};
@@ -13,6 +13,17 @@ const tokenRefused=e=>e.status===401||/jwt|claim timestamp/i.test(e.message);
 const locked=()=>session.problem()||'Sign in required';
 const steps=[['creative','Creative brief'],['copy','Draft caption'],['affiliate','ShopMy link'],['image','Reviewed artwork'],['quality','Combined quality review'],['distribution','Publication']];
 const nextStep={creative:'Waiting for the scheduled worker to draft the creative brief.',copy:'Waiting for the scheduled worker to draft the caption.',affiliate:'Record the verified ShopMy link in ShopMy attribution below.',image:'Import finished artwork, view it, then attach the reviewed image.',quality:'Ready for the separate combined quality review. This page cannot approve it.',distribution:'Preparation recorded. Nothing has been published from this page; publication is a separate, verified step.'};
+// Stored task results can outlive the evidence they were based on. Only the live database answer counts as
+// reviewed or ready; without one (an older database or a failed check) the result is shown as unverified.
+const gateFor=c=>gates?.get(c.id),changed=g=>!!g?.missing?.some(m=>m==='product'||m==='campaign');
+const confirmed=(kind,c)=>kind==='quality'?gateFor(c)?.approved===true:kind==='distribution'?gateFor(c)?.ready===true:true;
+const unverifiedNote=c=>{const g=gateFor(c);return !g||g.state==='unknown'?'Live readiness could not be verified, so the stored result is not shown as done.':changed(g)?'The product changed or the campaign was closed after this was recorded.':g.state==='on_hold'?'Approved, but an administrator is holding this campaign.':'The stored result does not match the current evidence. A new combined review is needed.'};
+function nextFor(c){
+ const g=gateFor(c),kind=steps.find(([k])=>taskFor(c,k)?.status!=='done'||!confirmed(k,c))?.[0]||'distribution';
+ if(changed(g))return 'The product changed or the campaign was closed. Press “Assign to executive again” in Executive Command Center, then add the artwork and ShopMy link again.';
+ if(taskFor(c,kind)?.status==='done'&&!confirmed(kind,c))return unverifiedNote(c)+' Check it in Executive Command Center.';
+ return nextStep[kind];
+}
 let pendingUpload=null,leftovers=[];
 // Every lock or sign-out starts a new epoch: running requests are aborted and late replies are ignored.
 let epoch=0,live=new AbortController(),owner='',signOutMark=session.mark(),selected={},draftReview=null,gone=null;
@@ -46,7 +57,7 @@ function resetForms(){for(const id of ['reference-form','image-form','affiliate-
 function lock(){
  epoch++;live.abort();live=new AbortController();busy=false;token='';
  if(campaigns.length)selected={campaign:$('campaign').value,name:chosen()?.product?.name,likeness:$('likeness').value};
- clearView();campaigns=[];assets=[];tasks=[];clearLists();spot(null);
+ clearView();campaigns=[];assets=[];tasks=[];gates=null;clearLists();spot(null);
  const signedOut=session.mark()!==signOutMark;
  if(signedOut){signOutMark=session.mark();owner='';resetForms()}
  $('workspace').hidden=true;$('auth').hidden=false;$('retry').hidden=!session.read();$('mode').textContent='Sign in required';
@@ -90,8 +101,8 @@ function render(){
  const image=tasks.find(t=>t.campaign_id===c.id&&t.kind==='image');
  $('brief').append(el('strong',c.product?.name||c.id),el('p','Image: '+(image?.status||'pending')+' · ShopMy: '+(affiliate?.status||'pending'),'muted'));
  if(String(c.product?.url||'').startsWith('https://')){const a=el('a','Open exact product');a.href=c.product.url;a.target='_blank';a.rel='noopener noreferrer';$('brief').append(a)}
- for(const [kind,label] of steps){const t=taskFor(c,kind),done=t?.status==='done',li=el('li'),head=el('div','','itemhead');head.append(el('strong',label),el('span',done?(kind==='distribution'?'Recorded':'Done'):t?.status==='blocked'?'Blocked':'Waiting','pill '+(done?'good':'warning')));li.append(head);if(!done&&t?.reason)li.append(el('p',t.reason,'muted'));$('handoff').append(li)}
- $('next-step').textContent='Next: '+nextStep[steps.find(([kind])=>taskFor(c,kind)?.status!=='done')?.[0]||'distribution'];
+ for(const [kind,label] of steps){const t=taskFor(c,kind),recorded=t?.status==='done',done=recorded&&confirmed(kind,c),li=el('li'),head=el('div','','itemhead');head.append(el('strong',label),el('span',done?(kind==='distribution'?'Recorded':'Done'):recorded?(gateFor(c)&&gateFor(c).state!=='unknown'?'Not current':'Unverified'):t?.status==='blocked'?'Blocked':'Waiting','pill '+(done?'good':'warning')));li.append(head);if(recorded&&!done)li.append(el('p',unverifiedNote(c),'muted'));else if(!done&&t?.reason)li.append(el('p',t.reason,'muted'));$('handoff').append(li)}
+ $('next-step').textContent='Next: '+nextFor(c);
  if(Array.isArray(creative?.output?.shots)){const ul=el('ul');creative.output.shots.forEach(s=>ul.append(el('li',String(s))));$('brief').append(ul)}
  const outputs=assets.filter(a=>a.campaign_id===c.id);for(const a of outputs){const row=assetCard(a);if(stale(a,c))row.append(el('p','Stale product revision — cannot attach. Import artwork made for the current product.','muted'));else if(attached(a,c))row.append(el('span','Reviewed and attached','pill good'));else row.append(el('span','Awaiting review','pill warning'));$('artwork').append(row)}
  if(!outputs.length)$('artwork').append(el('p','No imported artwork yet.','muted'));
@@ -100,7 +111,8 @@ async function refresh(){
  const mine=epoch;
  const [nextCampaigns,nextAssets]=await Promise.all([rest('rose_exec_campaigns?select=*&status=neq.archived&order=created_at.desc&limit=100'),rest('rose_exec_assets?select=*&order=created_at.desc&limit=500')]);
  const ids=nextCampaigns.map(c=>c.id),nextTasks=ids.length?await rest('rose_exec_tasks?select=*&campaign_id=in.('+ids.join(',')+')&limit=600'):[];
- alive(mine);const previous=$('campaign').value||selected.campaign;const name=chosen()?.product?.name||selected.name;campaigns=nextCampaigns;assets=nextAssets;tasks=nextTasks;
+ const nextGates=ids.length?await rpc('publication_queue',{p_campaigns:ids}).then(rows=>new Map((rows||[]).map(g=>[g.campaign_id,g])),e=>{if(e.stopped)throw e;return null}):null;
+ alive(mine);const previous=$('campaign').value||selected.campaign;const name=chosen()?.product?.name||selected.name;campaigns=nextCampaigns;assets=nextAssets;tasks=nextTasks;gates=nextGates;
  const has=id=>campaigns.some(c=>c.id===id),lost=previous&&!has(previous),entries=['image-note','affiliate-url','affiliate-note'].some(id=>$(id).value)||$('image-file').files.length||$('affiliate-confirm').checked;
  $('campaign').replaceChildren(new Option(campaigns.length?'Choose campaign':'No active campaigns',''),...campaigns.map(c=>new Option(c.product?.name||c.id,c.id)));
  // Never move typed entries to a different campaign when the selected one has gone.

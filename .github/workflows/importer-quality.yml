@@ -4,6 +4,7 @@ on:
     paths:
       - 'extension/product-importer/**'
       - 'offer-editor.html'
+      - 'rose-admin-session.js'
       - 'rose-product-import*.js'
       - 'rose-batch-import*.js'
       - 'tests/importer-batch-browser.cjs'
@@ -16,6 +17,7 @@ on:
     paths:
       - 'extension/product-importer/**'
       - 'offer-editor.html'
+      - 'rose-admin-session.js'
       - 'rose-product-import*.js'
       - 'rose-batch-import*.js'
       - 'tests/importer-batch-browser.cjs'

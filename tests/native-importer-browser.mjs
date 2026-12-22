@@ -26,8 +26,9 @@ const chrome=spawn(chromium.executablePath(),[
  '--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',
  '--user-data-dir='+profile,'--disable-extensions-except='+extension,
  '--load-extension='+extension,
- // Backstop: if the fixture ever misses a request, it fails instead of reaching production.
- ...(liveVendor?[]:['--host-resolver-rules=MAP '+new URL(origin).hostname+' ~NOTFOUND, MAP *.supabase.co ~NOTFOUND']),
+ // Backstop: if the fixture ever misses a request, it fails instead of reaching production. Chrome lets a
+ // proxy resolve hosts, so the DNS rule only counts without one.
+ ...(liveVendor?[]:['--no-proxy-server','--host-resolver-rules=MAP '+new URL(origin).hostname+' ~NOTFOUND, MAP *.supabase.co ~NOTFOUND']),
  'about:blank'
 ],{stdio:['ignore','ignore','pipe']});
 let chromeLog='';

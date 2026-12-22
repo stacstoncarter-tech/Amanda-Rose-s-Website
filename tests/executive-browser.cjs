@@ -1,4 +1,5 @@
 const {launch}=require('./executive-browser-support.cjs');const http=require('node:http');const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');
+const shots=process.env.SHOT_DIR||fs.mkdtempSync(path.join(require('node:os').tmpdir(),'rose-exec-'));
 const root=path.resolve(__dirname,'..'), mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/executive.html';const browser=await launch();try{
@@ -63,7 +64,7 @@ for(const width of [390,1440]){
  await page.locator('#pause').click();await page.waitForFunction(()=>document.querySelector('#mode').textContent==='Autopilot active');
  await page.locator('#register').evaluate(form=>form.parentElement.open=true);await page.locator('#agent-id').fill('qa-specialist');await page.locator('#agent-title').fill('QA Specialist');await page.locator('#agent-mission').fill('Evaluate approved drafts.');await page.locator('#register button').click();await page.getByText('QA Specialist',{exact:true}).waitFor();
  const overflow=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));assert.equal(overflow.scroll,overflow.client);assert.deepEqual(errors,[]);
- await page.screenshot({path:path.join(root,'exec-'+width+'.png'),fullPage:true});
+ await page.screenshot({path:path.join(shots,'exec-'+width+'.png'),fullPage:true});
  await page.locator('#logout').click();await page.locator('#auth').waitFor({state:'visible'});assert.equal(await page.locator('#workspace').isVisible(),false);
  console.log('PASS '+width+'px: login, queue/campaign, task evidence, fail-closed readiness, separate releasable flag, reassign after product edit, artwork-gated review, approve/outdated/reject, pause/resume, register, logout, no overflow.');await ctx.close()
 }

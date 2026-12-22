@@ -18,6 +18,7 @@ for(const width of [390,1440]){
   if(p.endsWith('/shop_admins'))return ok([{user_id:id}]);
   if(p.endsWith('/rose_exec_campaigns'))return ok(campaigns);
   if(p.endsWith('/rose_exec_tasks')){const kind=new URL(req.url()).searchParams.get('kind');return ok(tasks.filter(t=>!kind||'eq.'+t.kind===kind))}
+  if(p.endsWith('/rose_exec_publication_queue')){assert.deepEqual(req.postDataJSON(),{p_campaigns:[cid]});return ok([{campaign_id:cid,ready:false,approved:false,state:'incomplete',missing:[]}])}
   if(p.endsWith('/rose_exec_assets'))return ok(assets);
   if(p.startsWith('/storage/v1/object/rose-executive-assets/')&&method==='DELETE'){const name=decodeURIComponent(p.split('/rose-executive-assets/')[1]);assert(!assets.some(a=>a.object_path===name));objects.delete(name);calls.push('orphan-delete');return ok({message:'Successfully deleted'})}
   if(p.startsWith('/storage/v1/object/rose-executive-assets/')&&method==='POST'){
