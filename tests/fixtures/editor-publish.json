@@ -1,0 +1,204 @@
+{
+ "drafts": {
+  "mobile": {
+   "brand_logo": "",
+   "code": null,
+   "promo_genre": null,
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "status": "draft",
+   "name": "EDITOR mobile",
+   "category": "fashion",
+   "url": "https://shop.example.com/a?v=1",
+   "image": "",
+   "description": "",
+   "catalog": {
+    "capture_channel": "safari_share",
+    "imported_price": "10.00",
+    "imported_currency": "USD",
+    "import_price_checked_at": "2026-12-20T01:02:03.000Z",
+    "brand": "B"
+   }
+  },
+  "batch": {
+   "brand_logo": "",
+   "code": "",
+   "promo_genre": null,
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "status": "draft",
+   "name": "EDITOR batch",
+   "category": "fashion",
+   "url": "https://shop.example.com/b?aff=1",
+   "image": "https://example.com/b.png",
+   "description": "d",
+   "catalog": {
+    "brand": "B",
+    "imported_price": "5",
+    "imported_currency": "USD",
+    "import_price_checked_at": "2026-12-20T01:02:03.000Z"
+   }
+  },
+  "legacy": {
+   "brand_logo": null,
+   "code": null,
+   "promo_genre": null,
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "status": "draft",
+   "name": "EDITOR legacy",
+   "category": "fashion",
+   "url": "https://shop.example.com/c",
+   "image": null,
+   "description": null,
+   "catalog": null
+  },
+  "undated": {
+   "brand_logo": null,
+   "code": null,
+   "promo_genre": null,
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "status": "draft",
+   "name": "EDITOR undated",
+   "category": "beauty",
+   "url": "https://shop.example.com/d",
+   "image": "https://example.com/d.png",
+   "description": " two\r\nlines ",
+   "catalog": {
+    "imported_price": "7.50",
+    "imported_currency": "USD",
+    "collections": []
+   }
+  },
+  "manual": {
+   "brand_logo": "",
+   "code": "",
+   "promo_genre": null,
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "status": "draft",
+   "name": "EDITOR manual",
+   "category": "fashion",
+   "url": "https://shop.example.com/m",
+   "image": "",
+   "description": "",
+   "catalog": {
+    "imported_price": null,
+    "imported_currency": null,
+    "import_price_checked_at": null
+   }
+  }
+ },
+ "publish": {
+  "mobile": {
+   "name": "EDITOR mobile",
+   "category": "fashion",
+   "url": "https://shop.example.com/a?v=1",
+   "image": "",
+   "brand_logo": "",
+   "code": "",
+   "description": "",
+   "status": "published",
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "catalog": {
+    "capture_channel": "safari_share",
+    "imported_price": "10.00",
+    "imported_currency": "USD",
+    "import_price_checked_at": "2026-12-20T01:02:03.000Z",
+    "brand": "B"
+   }
+  },
+  "batch": {
+   "name": "EDITOR batch",
+   "category": "fashion",
+   "url": "https://shop.example.com/b?aff=1",
+   "image": "https://example.com/b.png",
+   "brand_logo": "",
+   "code": "",
+   "description": "d",
+   "status": "published",
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "catalog": {
+    "brand": "B",
+    "imported_price": "5",
+    "imported_currency": "USD",
+    "import_price_checked_at": "2026-12-20T01:02:03.000Z"
+   }
+  },
+  "legacy": {
+   "name": "EDITOR legacy",
+   "category": "fashion",
+   "url": "https://shop.example.com/c",
+   "image": "",
+   "brand_logo": "",
+   "code": "",
+   "description": "",
+   "status": "published",
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "catalog": {
+    "imported_price": null,
+    "imported_currency": null,
+    "import_price_checked_at": null
+   }
+  },
+  "undated": {
+   "name": "EDITOR undated",
+   "category": "beauty",
+   "url": "https://shop.example.com/d",
+   "image": "https://example.com/d.png",
+   "brand_logo": "",
+   "code": "",
+   "description": "two\nlines",
+   "status": "published",
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "catalog": {
+    "imported_price": "7.50",
+    "imported_currency": "USD",
+    "collections": [],
+    "import_price_checked_at": "<saved now>"
+   }
+  },
+  "manual": {
+   "name": "EDITOR manual",
+   "category": "fashion",
+   "url": "https://shop.example.com/m",
+   "image": "",
+   "brand_logo": "",
+   "code": "",
+   "description": "",
+   "status": "published",
+   "featured": false,
+   "expires": null,
+   "publish_at": null,
+   "unpublish_at": null,
+   "catalog": {
+    "imported_price": null,
+    "imported_currency": null,
+    "import_price_checked_at": null
+   }
+  }
+ }
+}

@@ -24,10 +24,20 @@ begin
  exception when raise_exception then null;
  end;
  perform public.rose_exec_record_output(camp,'affiliate','https://go.shopmy.us/p/TEST-FIXTURE','Non-live transaction test; no real affiliate verification');
- perform public.rose_exec_record_output(camp,'image','https://example.com/image.jpg','Non-live transaction test; no real image verification');
- perform public.rose_exec_record_output(camp,'quality',null,'Non-live transaction test; quality shape only');
+ -- Since executive_publication_gate.sql: image URLs and free-text quality are refused, so this path never reaches ready.
+ -- The approved path is covered by executive-publication-gate.sql.
+ begin
+  perform public.rose_exec_record_output(camp,'image','https://example.com/image.jpg','Non-live transaction test; no real image verification');
+  raise exception 'Unregistered image accepted' using errcode='P0002';
+ exception when raise_exception then null;
+ end;
+ begin
+  perform public.rose_exec_record_output(camp,'quality',null,'Non-live transaction test; quality shape only');
+  raise exception 'Free-text quality accepted' using errcode='P0002';
+ exception when raise_exception then null;
+ end;
  perform public.rose_exec_tick();
- if (select status from public.rose_exec_campaigns where id=camp)<>'ready' then raise exception 'Readiness failed'; end if;
+ if (select status from public.rose_exec_campaigns where id=camp)<>'blocked' then raise exception 'Unreviewed campaign was not blocked'; end if;
  if (select status from public.shopping_offers where id=prod)<>'draft' then raise exception 'Unexpected public publish'; end if;
  if (select count(*) from public.shopping_offers)<>before_count+1 then raise exception 'Unexpected offer changes'; end if;
  update public.shopping_offers set description='Changed QA only',updated_at=clock_timestamp() where id=prod;
