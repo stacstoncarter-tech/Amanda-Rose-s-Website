@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),{webcrypto,createHash}=require('node:crypto');
+const source=fs.readFileSync('rose-admin-session.js','utf8');
+const storage=()=>{const map=new Map;return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}};
+const localStorage=storage(),sessionStorage=storage();let url='https://example.invalid/executive-creative.html',allow=true,refreshes=0,requests=[];
+const me={id:'admin',email:'fixture@example.invalid'};
+const session={access_token:'access',refresh_token:'refresh',expires_in:3600};
+const context={window:{ROSE_SUPABASE:{url:'https://supabase.invalid',key:'fixture'},isSecureContext:true},localStorage,sessionStorage,navigator:{locks:{request:async(k,f)=>f()}},crypto:webcrypto,TextEncoder,btoa,URL,location:{origin:'https://example.invalid',get href(){return url}},history:{state:null,replaceState:(state,title,path)=>{url='https://example.invalid'+path;}},fetch:async(path,options)=>{const p=new URL(path);const body=options.body&&JSON.parse(options.body);requests.push({p,body});let d={};if(p.pathname==='/auth/v1/token'){if(p.searchParams.get('grant_type')==='refresh_token')refreshes++;d=session;}if(p.pathname==='/auth/v1/user')d=me;if(p.pathname==='/rest/v1/shop_admins')d=allow?[{user_id:me.id}]:[];return {ok:true,json:async()=>d};}};
+vm.runInNewContext(source,context);const auth=context.window.RoseAdminSession;
+(async()=>{
+ assert.equal(await auth.ensure(),null);
+ await auth.sendLink('fixture@example.invalid');
+ const otp=requests.at(-1);const pending=JSON.parse(localStorage.getItem('rose_admin_pkce_v1'));
+ assert.equal(otp.p.pathname,'/auth/v1/otp');assert.equal(otp.p.searchParams.get('redirect_to'),'https://example.invalid/executive-creative.html');assert.equal(otp.body.create_user,false);assert.equal(otp.body.code_challenge_method,'s256');assert.equal(otp.body.code_challenge,createHash('sha256').update(pending.verifier).digest('base64url'));assert.equal(auth.read(),null);
+ url+='?code=fixture-code&keep=1';assert.equal(await auth.completeLink(),true);assert.equal(url,'https://example.invalid/executive-creative.html?keep=1');assert.equal(localStorage.getItem('rose_admin_pkce_v1'),null);assert.equal(auth.read().email,me.email);assert.equal(requests.find(x=>x.p.searchParams.get('grant_type')==='pkce').body.code_verifier,pending.verifier);
+ vm.runInNewContext(source,context);assert.equal((await context.window.RoseAdminSession.ensure()).access_token,'access');
+ auth.save({...session,expires_at:Date.now()-1});await Promise.all([auth.ensure(),auth.ensure(),auth.ensure()]);assert.equal(refreshes,1);
+ await auth.signOut();assert.equal(auth.read(),null);
+ url='https://example.invalid/executive-creative.html?code=unsolicited';await assert.rejects(auth.completeLink(),/expired or opened/);assert(!url.includes('code'));assert.equal(auth.read(),null);
+ allow=false;await auth.sendLink(me.email);url='https://example.invalid/executive-creative.html?code=fixture-nonadmin';await assert.rejects(auth.completeLink(),/administrator access/);assert.equal(auth.read(),null);
+ await assert.rejects(auth.signIn(me.email,'fixture'),/Administrator access/);assert.equal(auth.read(),null);
+ allow=true;await auth.signIn(me.email,'fixture');assert(auth.read().access_token);allow=false;assert.equal(await auth.ensure(),null);assert.equal(auth.read(),null);
+ await auth.sendLink(me.email);const expired=JSON.parse(localStorage.getItem('rose_admin_pkce_v1'));expired.created-=7200000;localStorage.setItem('rose_admin_pkce_v1',JSON.stringify(expired));url='https://example.invalid/executive-creative.html?code=fixture-expired';await assert.rejects(auth.completeLink(),/expired/);
+ const html=fs.readFileSync('executive-creative.html','utf8'),creative=fs.readFileSync('rose-executive-creative.js','utf8');
+ assert(html.includes('id="email-login"'));assert(html.includes('id="login"'));assert(creative.includes('await session.completeLink()'));assert(creative.includes('await session.ensure()'));assert(/id="workspace"[^>]*hidden/.test(html));
+ console.log('PASS: passwordless PKCE challenge, no auto-creation, callback scrubbing, approved-admin gate, session reuse/refresh deduplication, unauthorized/expired/unsolicited rejection, password fallback, hidden workspace.');
+})().catch(e=>{console.error(e);process.exitCode=1});
