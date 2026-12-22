@@ -1,7 +1,7 @@
 // Drives the real Shop Manager form and records exactly what it saves when a draft is published.
 // tests/db uses the recorded fixture, so this fails if the form and the database test drift apart.
 // Refresh after an intended form change: node tests/editor-publish-payload.cjs --update
-const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),file=path.join(root,'tests/fixtures/editor-publish.json');
 const {draftPayload}=require(path.join(root,'rose-batch-import.js')),{normalize}=require(path.join(root,'rose-product-import.js'));
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'},at='2026-12-20T01:02:03.000Z',base={brand_logo:null,code:null,promo_genre:null,featured:false,expires:null,publish_at:null,unpublish_at:null,status:'draft'};
@@ -13,9 +13,9 @@ const drafts={
  undated:{...base,name:'EDITOR undated',category:'beauty',url:'https://shop.example.com/d',image:'https://example.com/d.png',description:' two\r\nlines ',catalog:{imported_price:'7.50',imported_currency:'USD',collections:[]}}
 };
 const server=http.createServer((q,r)=>{const f=path.join(root,new URL(q.url,'http://x').pathname);if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){r.writeHead(404);return r.end()}r.setHeader('content-type',mime[path.extname(f)]||'application/octet-stream');r.end(fs.readFileSync(f))});
-(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({args:['--no-sandbox']});try{
+(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await launch();try{
  const page=await browser.newPage(),ids={},rows=Object.entries(drafts).map(([k,d],i)=>(ids[k]='00000000-0000-4000-8000-00000000e00'+i,{id:ids[k],created_at:at,updated_at:at,...d})),saves=[];
- await page.route('https://ufymqixqdtoaoljfnrca.supabase.co/**',async route=>{const q=route.request(),u=new URL(q.url()),ok=j=>route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'*','content-range':'0-9/'+rows.length},body:JSON.stringify(j)});
+ await page.route('https://project.supabase.invalid/**',async route=>{const q=route.request(),u=new URL(q.url()),ok=j=>route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'*','content-range':'0-9/'+rows.length},body:JSON.stringify(j)});
   if(q.method()==='OPTIONS')return ok(null);if(u.pathname.endsWith('/user'))return ok({id:'1'});if(u.pathname.endsWith('/token'))return ok({access_token:'t',refresh_token:'r',expires_in:3600,email:'qa@example.com'});if(u.pathname.endsWith('/shop_admins'))return ok([{user_id:'1'}]);if(u.pathname.includes('/rpc/'))return ok([]);
   const id=(u.searchParams.get('id')||'').replace('eq.','');
   if(q.method()==='POST'){const body=q.postDataJSON();saves.push(body);const row={...base,id:'00000000-0000-4000-8000-00000000e009',created_at:at,updated_at:at,...body};rows.push(row);return ok([row])}
