@@ -16,10 +16,10 @@ async function setup({locks=true,viewport,skew=0,life=3600}={}){
  b.count=name=>b.log.filter(x=>x.name===name).length;
  await context.route(isApi,async route=>{
   const req=route.request(),u=new URL(req.url()),p=u.pathname,method=req.method(),headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'*','content-range':'*/0'};
-  const send=(v,status=200)=>route.fulfill({status,headers,contentType:'application/json',body:JSON.stringify(v)}).catch(()=>{});
+  const send=(v,status=200)=>route.fulfill({status,headers,contentType:'application/json',body:JSON.stringify(v)}).catch(()=>{}).then(()=>held?.());let held;
   if(method==='OPTIONS')return send(null);
   const name=p.endsWith('/token')?u.searchParams.get('grant_type'):p.includes('/storage/')?{POST:'put',DELETE:'delete',GET:'get'}[method]:p.split('/').pop(),token=(req.headers().authorization||'').replace('Bearer ',''),uid=b.ends[token]>Date.now()?b.access[token]:undefined;
-  b.log.push({name,token,method,uid});if(b.hold[name])await b.hold[name];
+  b.log.push({name,token,method,uid});if(b.hold[name]){const h=b.hold[name];h.caught();await h.until;held=h.replied}
   const queue=b.fault[name],fault=Array.isArray(queue)?queue.shift():queue;
   if(fault==='hang')return;if(fault==='offline')return route.abort('failed');if(typeof fault==='number')return send({message:'fault '+fault},fault);if(fault?.message)return send(fault,400);
   const ok=async(v,status)=>{if(b.delay[name])await sleep(b.delay[name]);if(fault==='lost')return route.abort('failed');return send(v,status)},body=()=>req.postDataJSON();
@@ -170,7 +170,8 @@ const executive=async(b,artworkLoaded=true)=>{
  for(const box of await page.locator(card+'.exec-check input').all())await box.check();await page.fill(card+'textarea',TYPED);return page;
 };
 const execClean=page=>page.evaluate(()=>{const text=document.querySelector('#workspace').textContent+[...document.querySelectorAll('#workspace input,#workspace textarea')].map(n=>n.value).join(' ');return {open:!document.querySelector('#workspace').hidden,left:['PRIVATE','QA Dress','typed'].filter(x=>text.includes(x)),images:document.querySelectorAll('#workspace img').length,status:document.querySelector('#status').textContent}});
-const hold=(b,name)=>{let free;b.hold[name]=new Promise(r=>free=r);return ()=>{delete b.hold[name];free()}};
+// The returned function lets the held request be answered and resolves once the reply has been delivered.
+const hold=(b,name)=>{let free,replied,caught;const until=new Promise(r=>free=r),done=new Promise(r=>replied=r),reached=new Promise(r=>caught=r);b.hold[name]={until,replied,caught};return Object.assign(()=>{delete b.hold[name];free();return done},{reached})};
 // Storage writes made by a page raise no event in it, so this is a change the page has not noticed.
 const quietly=(page,value,marked)=>page.evaluate(([k,v,marked])=>{if(marked)localStorage.setItem('rose_admin_signout_v1','elsewhere-'+Math.random());if(v)localStorage.setItem(k,v);else localStorage.removeItem(k)},[KEY,value,marked]);
 const actions={
@@ -190,8 +191,10 @@ for(const width of [390,1440]){
    assert.deepEqual(writes(b),[]);assert.deepEqual((await execClean(page)).left.filter(x=>x==='typed'),[]);
   });
   check('Executive '+width+'px: '+name+' submitted before sign-out never runs after signing back in',at,async b=>{
-   const page=await executive(b),free=hold(b,'user'),asked=page.waitForRequest(r=>r.url().endsWith('/auth/v1/user'));await act(page);await asked;
-   await page.click('#logout');await shut(page);free();await signIn(page);await open(page);await says(page,'Signed in.');
+   const page=await executive(b),free=hold(b,'user');await act(page);await free.reached;
+   // Only the old check stays stalled. It answers after the new sign-in, when its action could still run.
+   delete b.hold.user;await page.click('#logout');await shut(page);await signIn(page);await open(page);await says(page,'Signed in.');
+   await free();
    await page.click('#refresh');await says(page,'Updated and verified.');assert.deepEqual(writes(b),[]);
   });
  }
@@ -214,13 +217,13 @@ for(const width of [390,1440]){
   await page.click('#retry');await says(page,'Access restored');assert.equal(await page.inputValue(card+'textarea'),TYPED);assert(await approve(page).isDisabled());assert.deepEqual(writes(b),[]);
  });
  check('Executive '+width+'px: sign out works while a request is stalled, and its late reply is ignored',at,async b=>{
-  const page=await executive(b),free=hold(b,'rose_exec_enqueue'),asked=page.waitForRequest(r=>r.url().endsWith('/rose_exec_enqueue'));await actions.assign(page);await asked;
+  const page=await executive(b),free=hold(b,'rose_exec_enqueue');await actions.assign(page);await free.reached;
   await page.click('#logout');await shut(page);await says(page,'Signed out.');assert.deepEqual((await execClean(page)).left,[]);free();
   await signIn(page,'two@x.test');await open(page);await says(page,'Signed in.');await page.click('#refresh');await says(page,'Updated and verified.');
   assert.deepEqual(writes(b),['rose_exec_enqueue by one']);
  });
  check('Executive '+width+'px: artwork still loading at sign-out is never shown',at,async b=>{
-  const page=await executive(b,false),free=hold(b,'get'),asked=page.waitForRequest(r=>r.url().includes('campaigns/art.png'));await page.locator(card).getByRole('button',{name:'Load private artwork'}).click();await asked;
+  const page=await executive(b,false),free=hold(b,'get');await page.locator(card).getByRole('button',{name:'Load private artwork'}).click();await free.reached;
   await signOutElsewhere(b);await shut(page);free();await signIn(page);await open(page);await says(page,'Signed in.');assert.equal(await page.locator('#campaigns img[src]').count(),0);
  });
  // Stored results against the live database answer (D3)
