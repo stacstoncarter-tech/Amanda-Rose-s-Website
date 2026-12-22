@@ -2,7 +2,7 @@
 # Full rehearsal of the release order in EXECUTIVE_PUBLICATION_RUNBOOK.md on a disposable local database:
 # back up, check, pause, apply both files, verify, resume, use, reverse, apply again. After every step each
 # row of every existing table is compared with the step before.
-# PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres bash tests/db/rehearsal.sh
+# PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres bash tests/db/rehearsal-release.sh
 set -uo pipefail
 source "$(dirname "$0")/rehearsal-lib.sh"
 d=${pre}_main; make "$d"; base "$d" $CORE $LEDGER
