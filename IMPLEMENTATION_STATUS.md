@@ -490,3 +490,13 @@ Live Supabase checks required before release, in order:
 8. Take the test campaign down. Time how long the file's address keeps working, and correct the five-minute statement if needed.
 9. Confirm that a scheduled worker run succeeds afterwards and leaves `rose_exec_worker_failures` empty.
 10. Check one published product page on a preview deployment, in Safari and on an iPhone.
+
+## Standalone affiliate matching logic (2026-12-22)
+
+Branch `claude/youthful-sagan-ulwm09`, on top of `2e793bd`.
+
+- **IMPLEMENTED:** `rose-affiliate-match.js`, two-way matching between captured products and recorded ShopMy links. It needs the same product page, brand, name and variant, and provenance on the link record; anything incomplete, ambiguous or conflicting returns no link. Not loaded by any page, stored anywhere or connected to the publication gate.
+- **TESTED:** `node --test tests/affiliate-match.test.cjs`, synthetic fixtures only. Not part of any CI workflow.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable.
+- **NOT TESTED:** real captures, real ShopMy links or account, browser loading.
+- Limits: the product importer does not emit a separate `variant` field (`rose-product-import.js` also drops `canonical_url`), so a caller must supply `variant` or rely on the variant being in the page address or name. A link recorded without a variant matches only a capture without one.
