@@ -5,8 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 case "${PGHOST:-127.0.0.1}" in 127.0.0.1|localhost|/*) ;; *) echo 'Refusing a non-local database host' >&2; exit 2;; esac
 unset PGSERVICE PGSERVICEFILE PGHOSTADDR; export PGHOST="${PGHOST:-127.0.0.1}" PGUSER="${PGUSER:-postgres}" PGOPTIONS='-c client_min_messages=warning'
-db="rose_exec_test_$$"; led="${db}_ledger"
-trap 'dropdb --if-exists "$db"; dropdb --if-exists "$led"' EXIT
+db="rose_exec_test_$$"; led="${db}_ledger"; con="${db}_lock"
+trap 'dropdb --if-exists "$db"; dropdb --if-exists "$led"; dropdb --if-exists "$con"' EXIT
 q(){ psql -X -q -At -v ON_ERROR_STOP=1 -d "$db" "$@"; }
 shape(){ q -c "select md5(coalesce(string_agg(d,E'\n' order by d),'')) from (select pg_get_functiondef(oid)||coalesce(array_to_string(proacl,','),'') d from pg_proc where pronamespace='public'::regnamespace and proname like 'rose_exec%' union all select tgname||tgrelid::regclass from pg_trigger where not tgisinternal) x"; }
 probe(){ local got; got=$(q -f tests/db/legacy-ready-probe.sql); [ "$got" = "legacy path $1" ] || { echo "FAIL probe $2: $got"; exit 1; }; echo "PASS $2: $got"; }
@@ -27,6 +27,9 @@ probe CLOSED 'after gate'
 runtest tests/executive-assets.sql
 runtest tests/executive-mobile-capture.sql
 runtest tests/executive-publication-gate.sql
+q -f tests/executive-publication-hardening.sql | grep -E '^(PASS|FAIL)'
+runtest tests/db/temp-type-exploit.sql
+createdb -T "$db" "$con"; bash tests/db/gate-concurrency.sh "$con"
 [ "$(q -c 'select (select count(*) from shopping_offers)||$$/$$||(select count(*) from rose_exec_campaigns)||$$/$$||(select count(*) from rose_exec_reviews)')" = 1/0/0 ] || { echo 'FAIL fixtures survived'; exit 1; }
 echo 'PASS no fixtures survived rollback'
 q -f database/executive_publication_gate_rollback.sql

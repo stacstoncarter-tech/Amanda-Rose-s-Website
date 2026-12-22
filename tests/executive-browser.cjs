@@ -32,11 +32,12 @@ for(const width of [390,1440]){
  await page.goto(url);await page.locator('#auth').waitFor({state:'visible'});assert.equal(await page.locator('#workspace').isVisible(),false);
  await page.locator('#email').fill('qa@example.com');await page.locator('#password').fill('test-only');await page.locator('#login button').click();await page.locator('#workspace').waitFor({state:'visible'});await page.locator('#product option').filter({hasText:'QA Blazer Dress'}).waitFor({state:'attached'});
  await page.selectOption('#product',id);await page.locator('#enqueue button').click();await page.locator('#campaigns h3').filter({hasText:'QA Blazer Dress'}).waitFor();assert.equal(await page.locator('#count-campaigns').innerText(),'1');
- 
+
  // A database without the gate, even one labelled ready, must not look ready.
  const campaign=page.locator('#campaigns article'),badge=campaign.locator('.itemhead .pill').first(),panel=campaign.locator('.gate'),badgeIs=text=>page.waitForFunction(x=>document.querySelector('#campaigns article .itemhead .pill')?.textContent===x,text),reload=async()=>{await page.locator('#refresh').click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Updated and verified.')};
  assert.match(await panel.innerText(),/gate unavailable/);backend.campaigns[0].status='ready';await reload();assert.equal(await badge.innerText(),'unverified');assert.equal(await panel.locator('form').count(),0);
  gate='incomplete';backend.campaigns[0].status='blocked';await reload();assert.match(await panel.innerText(),/Reviewed private artwork/);assert.equal(await panel.locator('form').count(),0);
+ gate='on_hold';backend.campaigns[0].status='ready';await reload();assert.equal(await badge.innerText(),'unverified');assert.match(await panel.innerText(),/held by an administrator/);backend.campaigns[0].status='blocked';
  gate='review_required';await reload();await panel.locator('summary').click();const approve=panel.getByRole('button',{name:'Approve campaign'}),note='Synthetic combined review for test only';
  assert(await approve.isDisabled());await panel.getByRole('button',{name:'Load private artwork'}).click();await page.waitForFunction(()=>/could not be loaded/.test(document.querySelector('#status').textContent));assert(await approve.isDisabled());
  await panel.getByRole('button',{name:'Load private artwork'}).click();await panel.locator('img').waitFor();
