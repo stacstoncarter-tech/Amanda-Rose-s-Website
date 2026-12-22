@@ -62,6 +62,7 @@ async function openAsset(a){
  view={asset:a,blob};viewUrl=URL.createObjectURL(blob);$('preview').src=viewUrl;$('preview-note').textContent=a.source_note;$('viewer').hidden=false;
  const c=chosen();$('attach-form').hidden=!(a.kind==='campaign_image'&&c?.id===a.campaign_id&&Date.parse(a.source_revision)===Date.parse(c.product?.source_updated_at));say('Private image loaded.');$('viewer').scrollIntoView({behavior:'smooth',block:'start'});
 }
+$('email-login').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;try{await session.sendLink($('link-email').value);say('If your account can sign in, check your email. Open the link in this browser.')}catch(e){say(e.message)}finally{button.disabled=false}};
 $('login').onsubmit=async e=>{e.preventDefault();try{await session.signIn($('email').value,$('password').value);$('password').value='';await authorize();await refresh();say('Signed in.')}catch(e){say(e.message)}};
 $('logout').onclick=async()=>{if(busy)return;clearView();await session.signOut();token='';assets=[];campaigns=[];tasks=[];$('references').replaceChildren();$('artwork').replaceChildren();$('reference-form').reset();$('image-form').reset();$('affiliate-form').reset();await authorize();say('Signed out.')};
 $('campaign').onchange=()=>{clearView();$('affiliate-form').reset();$('image-form').reset();render()};
@@ -73,5 +74,5 @@ $('affiliate-form').onsubmit=e=>{e.preventDefault();perform(async()=>{if(!chosen
 $('download').onclick=()=>{if(view)fileDownload(view.blob,view.asset.object_path.split('/').pop())};
 $('close-preview').onclick=clearView;
 $('packet').onclick=()=>{const c=chosen();if(!c)return;const packet={campaign_id:c.id,product:c.product,creative_brief:tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative')?.output||null,caption:tasks.find(t=>t.campaign_id===c.id&&t.kind==='copy')?.output||null,authorized_reference_ids:assets.filter(a=>a.kind==='likeness').map(a=>a.id),instructions:'Use only an authorized reference. Preserve exact product design. Label AI imagery; do not imply Amanda actually used the product. Import the real result for review.'};fileDownload(new Blob([JSON.stringify(packet,null,2)],{type:'application/json'}),'campaign-'+c.id+'.json')};
-(async()=>{try{if(await authorize())await refresh()}catch(e){say(e.message)}})();
+(async()=>{try{await session.completeLink()}catch(e){say(e.message)}try{if(await authorize())await refresh()}catch(e){say(e.message)}})();
 })();
