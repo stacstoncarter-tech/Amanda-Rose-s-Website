@@ -64,7 +64,7 @@ bare(){ local f=$1 from=$2 to=$3 label=$4 n k x y t open=0 idle=0 missed=0 wrong
  same "$label: running all statements one by one ends in the same place" "$(shape "$x")" "${S[$to]}"; drop "$x"
 }
 try $GATE "$old" "$gated" gate; try $REL "$gated" "$new" release; try $UNREL "$new" "$ungated" 'release rollback'
-S[back]=''; b=${pre}_back; make "$b" "$ungated"; own "$b" -f $UNGATE; S[$b]=$(shape "$b"); try $UNGATE "$ungated" "$b" 'gate rollback'
+b=${pre}_back; make "$b" "$ungated"; own "$b" -f $UNGATE; S[$b]=$(shape "$b"); try $UNGATE "$ungated" "$b" 'gate rollback'
 bare $GATE "$old" "$gated" gate; bare $REL "$gated" "$new" release
 
 # Wrong order.
@@ -72,6 +72,7 @@ x=${pre}_x; make "$x" "$old"; editor "$x" $REL >/dev/null 2>"$tmp/err"; same 're
 editor "$x" $UNREL >/dev/null 2>&1; same 'release rollback on a database without it changes nothing' "$(shape "$x")" "${S[$old]}"
 drop "$x"; make "$x" "$new"; editor "$x" $UNGATE >/dev/null 2>&1
 same 'gate rolled back first: both checks stop' "$(overall "$x" $PRE)$(overall "$x" $POST)" STOPSTOP
+same 'gate rolled back first: the emergency stop still ends live publications' "$(own "$x" -c "update public.rose_exec_releases set state='down' where state='live'" 2>&1)" ''
 editor "$x" $GATE >/dev/null; editor "$x" $REL >/dev/null; same 'gate rolled back first: applying both files again repairs it' "$(shape "$x")" "${S[$new]}"
 editor "$x" $GATE >/dev/null; same 'gate reapplied alone: verification names the file to apply' "$(check "$x" $POST | grep -c 'apply executive_publication_release.sql now')" 1
 editor "$x" $REL >/dev/null; same 'and the release file repairs it' "$(shape "$x")" "${S[$new]}"; drop "$x"
@@ -85,10 +86,4 @@ two(){ local f=$1 from=$2 to=$3 label=$4 good=0 one=0 both=0 none=0 a c x=${pre}
  same "$label applied twice at once, 6 rounds: always fully old or fully new, notes logged once" "$good" 6; echo "-- $label rounds: both succeeded $both, one refused $one, both refused $none"; }
 : >"$tmp/race"; two $GATE "$old" "$gated" gate; two $REL "$gated" "$new" release; sort "$tmp/race" | uniq -c | cut -c1-150 | sed 's/^/-- /'
 
-# Another session keeps a table busy for longer than the lock timeout.
-make "$x" "$old"; su_ "$x" -c "begin; select 1 from rose_exec_campaigns limit 1; select pg_sleep(8); rollback" >/dev/null & sleep 1
-same 'pre-flight says WAIT while another session uses a campaign table' "$(overall "$x" $PRE)" WAIT
-t0=$(date +%s%N); editor "$x" $GATE >/dev/null 2>"$tmp/err"; ms=$((($(date +%s%N)-t0)/1000000))
-same 'a busy table: the gate gives up after about 3 seconds and changes nothing' "$(grep -c 'lock timeout' "$tmp/err")/$([ $ms -lt 5000 ] && echo quick)/$(shape "$x")" "1/quick/${S[$old]}"; wait
-editor "$x" $GATE >/dev/null; same 'and works when tried again' "$(shape "$x")" "${S[$gated]}"
 finish

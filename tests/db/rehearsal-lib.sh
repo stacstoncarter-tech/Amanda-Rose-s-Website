@@ -12,7 +12,7 @@ trap cleanup EXIT
 # When "postgres" is not the superuser the files run as "postgres" itself, as on a hosted project.
 # Otherwise they run as a non-superuser stand-in.
 if [ "$(psql -X -At -d template1 -c "select count(*) from pg_roles where rolname='postgres' and not rolsuper")" = 1 ]; then OWNER=postgres; else OWNER=rose_test_owner; fi
-make(){ dbs+=("$1"); if [ -n "${2:-}" ]; then createdb -T "$2" "$1"; else createdb "$1"; fi; }
+make(){ dbs+=("$1"); if [ -n "${2:-}" ]; then createdb -T "$2" "$1" && su_ "$1" -c 'update cron.job set database=current_database()'; else createdb "$1"; fi; }
 drop(){ dropdb --if-exists --force "$1"; }
 su_(){ local d="$1"; shift; psql -X -q -At -v ON_ERROR_STOP=1 -d "$d" "$@"; }
 own(){ local d="$1"; shift; if [ "$OWNER" = postgres ]; then PGUSER=postgres su_ "$d" "$@"; else PGOPTIONS="$PGOPTIONS -c role=$OWNER" su_ "$d" "$@"; fi; }

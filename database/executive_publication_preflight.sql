@@ -80,6 +80,7 @@ checks(n,item,result,detail) as (
   coalesce('Different from the repository: '||string_agg(sig,', ')||'. Applying would replace a version nobody has compared, and the rollback would not bring it back','The rollback restores what is live now') from fn join have on have.oid=to_regprocedure('public.'||sig) where got<>want
  union all select 11,'Release not applied yet',case when count(*)=0 then 'PASS' else 'STOP' end,
   case when count(*)=0 then 'None of its functions exist' else count(*)||' unknown or newer functions exist'||case when bool_or(proname='rose_public_campaign') and bool_or(proname='rose_exec_publication_status') then ' (both files look applied: use executive_publication_verify.sql)'
+   when bool_or(proname='rose_public_campaign') then ' (the gate was rolled back before the release file: set every live publication to down before applying, see the runbook)'
    when bool_or(proname='rose_exec_publication_status') then ' (the gate file looks applied without the release file)' else '' end||': '||left(string_agg(have.oid::regprocedure::text,', '),300) end
   from have where not exists(select 1 from fn where to_regprocedure('public.'||sig)=have.oid)
  union all select 12,'Leftover tables',case when count(*) filter(where bad)>0 then 'STOP' when count(*)>0 then 'NOTE' else 'PASS' end,
