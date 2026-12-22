@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><title>Private Image Upload | Amanda Rose</title><link rel="stylesheet" href="rose-executive.css"><link rel="stylesheet" href="rose-bulk-upload.css"></head>
+<body><header class="exec-top"><a href="executive.html">← Executive Command Center</a><a href="offer-editor.html">Shop Manager</a></header>
+<main><div class="mast"><div><div class="brand">AMANDA <em>ROSE</em></div><h1>Private Image Upload</h1><p>Add original photos to the private library. Nothing here is published.</p></div><div class="mast-right"><span class="pill" id="mode">Checking access</span></div></div>
+<p role="status" aria-live="polite" id="status"></p>
+<section class="panel" id="auth" hidden><h2>Administrator access</h2><form class="login" id="login"><label>Email<input type="email" id="email" required autocomplete="username"></label><label>Password<input type="password" id="password" required autocomplete="current-password"></label><button>Sign in</button></form></section>
+<div id="workspace" hidden>
+<section class="panel"><div class="section-head"><h2>Choose images</h2><button id="logout" class="secondary" type="button">Sign out</button></div>
+<p class="muted" id="usage"></p>
+<div class="pickers"><label>Photos (JPEG, PNG, WebP, HEIC)<input id="photos" type="file" multiple accept="image/heic,image/heif,.heic,.heif,image/jpeg,image/png,image/webp"></label>
+<label>ZIP of photos<input id="archive" type="file" accept=".zip,application/zip"></label></div>
+<p class="muted">Up to 50 MB per image and 500 images per batch. Files are uploaded unchanged, including any location or camera details they contain.</p>
+<details><summary>Keeping iPhone originals</summary><p>iPhone may convert HEIC photos to JPEG before this page receives them. In the photo picker, open Options and choose Current if it is offered. You can also save the photos to Files and choose them there. The format received is shown beside each image, so check it before uploading. Keep this page open and the screen on until the upload finishes.</p></details>
+<label>Batch note (optional)<input id="note" maxlength="500" placeholder="Event, photographer or permission details"></label></section>
+<section class="panel"><h2>This batch</h2><p id="summary" aria-live="polite"></p><progress id="progress" max="1" value="0" aria-label="Upload progress"></progress>
+<div class="actions"><button id="start" type="button" disabled>Upload</button><button id="retry" type="button" class="secondary" hidden>Retry failed</button><button id="clear" type="button" class="secondary" disabled>Clear list</button></div>
+<div id="list"></div></section>
+</div></main><script src="rose-supabase.js"></script><script src="rose-admin-session.js"></script><script src="rose-image-intake.js"></script><script src="rose-image-storage.js"></script><script src="rose-bulk-upload.js"></script></body></html>
