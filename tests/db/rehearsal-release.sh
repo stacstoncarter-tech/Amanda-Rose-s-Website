@@ -104,5 +104,6 @@ if [ -n "$dump" ]; then
 r=${pre}_restored; make "$r"; pg_restore -d "$r" "$tmp/backup" 2>"$tmp/err"; [ -s "$tmp/err" ] && sed 's/^/   /' "$tmp/err" | head -5
 same 'the backup restores to the starting functions, grants and rules' "$(shape "$r")" "$old"
 su_ "$r" -c "select rehearsal.take('restored')" >/dev/null; same 'every restored row equals the row at the start' "$(diff_ "$r" start restored)$(su_ "$r" -c "select count(*)>0 from rehearsal.snap where step='start'")" "$(su_ "$r" -c "select count(*)>0 from rehearsal.snap where step='restored'")"
+same 'the RECORD rows of the pre-flight match on the restored copy' "$(check "$r" $PRE | grep ^RECORD)" "$(cat "$tmp/before")"
 else echo 'SKIPPED restore: pg_dump is older than the server'; fi
 finish

@@ -498,3 +498,14 @@ Live Supabase checks required before release, in order:
 - Behaviour confirmed, not changed: reapplying only the gate file leaves a live campaign public while new publishing fails. Rolling back the gate before the release file is accepted; it hides the campaign, leaves the release marked live, and reapplying the gate makes it public again without a new Publish. Keep the documented order: release rollback first.
 - NOT TESTED: hosted Supabase, the live schema, pg_cron, hosted Storage, a production backup or restore.
 - DEPLOYED: no. VISUALLY VERIFIED: not applicable.
+
+## Publication migration: full rehearsal, pre-flight and runbook — 2026-12-22
+
+Branch `claude/migration-rehearsal`, from `2e793bd`, including the PR #35 rehearsal above. No candidate SQL or feature file changed.
+
+- **IMPLEMENTED:** `database/executive_publication_preflight.sql` and `database/executive_publication_verify.sql` (read-only, one statement each), `EXECUTIVE_PUBLICATION_RUNBOOK.md`, and `tests/db/rehearsal-{release,checks,worker,failures}.sh`. The runbook replaces the release order recorded above.
+- **TESTED** locally on PostgreSQL 16 with the Supabase stub and synthetic rows: every row compared around every step; an error and a lost connection after each statement of all four files; each statement outside a transaction; two people applying at once; seven starting states plus PR #20; the worker running, starting or firing on a real pg_cron schedule during the migration; rollback after real use and applying again; and a bad state for each kind of STOP and WAIT the check files report.
+- **FOUND, not changed:** nothing enforces the rollback order. With the gate rolled back first, a live campaign is hidden, and applying the gate again shows it without a new Publish. Proposed fix, tested on a copy: after `set local lock_timeout` in `executive_publication_gate_rollback.sql`, add `do $$ begin if to_regprocedure('public.rose_exec_release_guard()') is not null then raise exception 'Roll back executive_publication_release.sql first'; end if; end $$;`
+- **CORRECTED:** the PR #35 test failed on CI because its `pg_dump` (16) is older than the server (17). The workflow now installs version 17, and the dump check is skipped if it is still older.
+- **NOT TESTED:** the live schema, hosted Supabase, the SQL editor, PostgreSQL 17 (CI only), any real backup or restore.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable.

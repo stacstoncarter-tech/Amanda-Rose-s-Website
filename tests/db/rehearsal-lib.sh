@@ -10,12 +10,13 @@ pre="rose_exec_test_$$"; dbs=(); fails=0; passes=0; tmp=$(mktemp -d)
 cleanup(){ wait; for d in "${dbs[@]}"; do dropdb --if-exists --force "$d"; done; rm -rf "$tmp"; }
 trap cleanup EXIT
 # When "postgres" is not the superuser the files run as "postgres" itself, as on a hosted project.
-# Otherwise they run as a non-superuser stand-in.
+# Otherwise they run as a non-superuser stand-in, which must also claim to be an administrator: the new guards
+# trust only the names postgres and supabase_admin, so the gate file refuses to clear rows for any other owner.
 if [ "$(psql -X -At -d template1 -c "select count(*) from pg_roles where rolname='postgres' and not rolsuper")" = 1 ]; then OWNER=postgres; else OWNER=rose_test_owner; fi
 make(){ dbs+=("$1"); if [ -n "${2:-}" ]; then createdb -T "$2" "$1" && su_ "$1" -c 'update cron.job set database=current_database()'; else createdb "$1"; fi; }
 drop(){ dropdb --if-exists --force "$1"; }
 su_(){ local d="$1"; shift; psql -X -q -At -v ON_ERROR_STOP=1 -d "$d" "$@"; }
-own(){ local d="$1"; shift; if [ "$OWNER" = postgres ]; then PGUSER=postgres su_ "$d" "$@"; else PGOPTIONS="$PGOPTIONS -c role=$OWNER" su_ "$d" "$@"; fi; }
+own(){ local d="$1"; shift; if [ "$OWNER" = postgres ]; then PGUSER=postgres su_ "$d" "$@"; else PGOPTIONS="$PGOPTIONS -c role=$OWNER -c request.jwt.claim.sub=00000000-0000-4000-8000-00000000ad01" su_ "$d" "$@"; fi; }
 # The SQL editor sends the whole text as one simple query; psql -c does the same.
 editor(){ own "$1" -c "$(cat "$2")"; }
 worker(){ psql -X -q -At -v ON_ERROR_STOP=1 -U postgres -d "$1" -c 'select public.rose_exec_tick()'; }
@@ -29,10 +30,10 @@ finish(){ echo "$passes passed, $fails failed"; [ "$fails" = 0 ]; }
 # Everything the four files can create, as one fingerprint: functions with grants, tables, columns,
 # constraints, indexes, triggers, policies, row security.
 SHAPE="select md5(string_agg(d,E'\n' order by d)) from (
- select p.oid::regprocedure||pg_get_functiondef(p.oid)||coalesce(p.proacl::text,'')||p.proowner::regrole d from pg_proc p where pronamespace='public'::regnamespace and proname like 'rose_%'
+ select p.oid::regprocedure||pg_get_functiondef(p.oid)||coalesce((select string_agg(a::text,',' order by a::text) from unnest(coalesce(p.proacl,'{}'::aclitem[])) a),'')||p.proowner::regrole d from pg_proc p where pronamespace='public'::regnamespace and proname like 'rose_%'
  union all select tgname||tgrelid::regclass||tgenabled::text||pg_get_triggerdef(oid) from pg_trigger where not tgisinternal
  union all select polname||polrelid::regclass||polcmd::text||coalesce(pg_get_expr(polqual,polrelid),'')||coalesce(pg_get_expr(polwithcheck,polrelid),'') from pg_policy
- union all select c.oid::regclass||c.relkind::text||c.relrowsecurity||coalesce(c.relacl::text,'') from pg_class c where relnamespace in ('public'::regnamespace,'storage'::regnamespace)
+ union all select c.oid::regclass||c.relkind::text||c.relrowsecurity||coalesce((select string_agg(a::text,',' order by a::text) from unnest(coalesce(c.relacl,'{}'::aclitem[])) a),'') from pg_class c where relnamespace in ('public'::regnamespace,'storage'::regnamespace)
  union all select a.attrelid::regclass||a.attname||format_type(a.atttypid,a.atttypmod)||a.attnotnull from pg_attribute a join pg_class c on c.oid=a.attrelid where c.relnamespace='public'::regnamespace and a.attnum>0 and not a.attisdropped
  union all select conname||conrelid::regclass||pg_get_constraintdef(oid) from pg_constraint where connamespace='public'::regnamespace) x"
 # Never comparable when the query itself fails, so two failures cannot look equal.
