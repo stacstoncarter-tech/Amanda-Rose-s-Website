@@ -18,7 +18,7 @@ function backend(){
   if(rpc&&s.failRpc[rpc]>0){s.failRpc[rpc]--;return json({message:'busy'},503)}
   if(rpc&&s.drop[rpc]>0){s.drop[rpc]--;const r=s.rows.get(b.p_sha256);if(rpc==='complete')r.status='pending';res.writeHead(200,{'content-type':'application/json','content-length':'50'});res.write('{');return setTimeout(()=>req.socket.destroy(),20)} // Cut off mid-reply: browsers resend silently after a clean reset.
   const by=rpc&&JSON.parse(Buffer.from(req.headers.authorization.split('.')[1],'base64url')).sub,loose=()=>[...s.objects].filter(([k])=>!s.rows.has(k.split('/')[2]?.split('.')[0]));
-  if(rpc==='leftovers')return json(loose().map(([object_path])=>({object_path})));
+  if(rpc==='leftovers')return json(loose().filter(([k])=>/^originals\/[0-9a-f]{2}\/[0-9a-f]{64}\.\w+$/.test(k)).map(([object_path])=>({object_path})));
   if(rpc==='usage')return json({leftover_files:loose().length,leftover_bytes:loose().reduce((n,[,o])=>n+o.body.length,0),enabled:true,max_total_bytes:524288000,used_bytes:[...s.rows.values()].reduce((n,r)=>n+r.size,0),unfinished:[...s.rows.values()].filter(r=>r.status==='uploading').length});
   if(rpc==='lookup')return json(b.p_hashes.filter(h=>s.rows.has(h)).map(h=>({sha256:h,status:s.rows.get(h).status,stored:[...s.objects.keys()].some(k=>k.includes(h))})));
   if(rpc==='release'){const r=s.rows.get(b.p_sha256),k=[...s.objects.keys()].find(k=>k.includes(b.p_sha256));if(k)return json({status:'uploading',object_path:k});s.rows.delete(b.p_sha256);return json({status:'released'})}
@@ -27,7 +27,13 @@ function backend(){
   if(rpc==='complete'){const r=s.rows.get(b.p_sha256),o=[...s.objects].find(([k])=>k.includes(b.p_sha256))?.[1];if(!o)return json({message:'Private upload not found'},400);if(o.body.length!==r.size||o.type!==r.type)return json({message:'Stored file does not match the reservation'},400);r.status='pending';return json({status:'pending'})}
   if(p.startsWith('/storage/v1/object/rose-private-originals/')){
    const name=p.split('/rose-private-originals/')[1];
-   if(req.method==='DELETE'){s.objects.delete(name);return json({})}
+   if(req.method==='DELETE'){
+    const r=s.rows.get(name.split('/')[2]?.split('.')[0]);
+    if(s.failDelete===name)return json({statusCode:'500',error:'InternalError',message:'internal'},400);
+    if(!s.objects.has(name))return json({statusCode:'404',error:'not_found',message:'Object not found'},400);
+    if(r&&r.status!=='uploading')return json({statusCode:'403',error:'Unauthorized',message:'Access denied'},400);
+    s.objects.delete(name);return json({});
+   }
    s.puts++;assert.equal(req.headers['x-upsert'],'false');
    if(s.fail503>0){s.fail503--;return json({statusCode:'503',code:'LockTimeout',error:'acquiring_lock_timeout',message:'acquiring lock timeout'},400)}
    if(s.expire){s.expire=false;return json({statusCode:'403',code:'AccessDenied',error:'Unauthorized',message:'"exp" claim timestamp check failed'},400)}
@@ -84,7 +90,18 @@ async function edges(browser){
 
  // Files without a record can be deleted from the page; recorded originals stay.
  const kept=s.objects.size,lone='originals/ab/ab'+'0'.repeat(62)+'.png';s.objects.set(lone,{body:Buffer.alloc(3000),type:'image/png'});await click('clear');await page.getByText('3 KB of that is 1 file with no record.').waitFor();
- page.once('dialog',d=>d.dismiss());await click('sweep');await new Promise(r=>setTimeout(r,200));assert(s.objects.has(lone));page.once('dialog',d=>d.accept());await click('sweep');await status('Leftover files deleted.');assert(!s.objects.has(lone));assert.equal(s.objects.size,kept);assert.equal(await page.locator('#leftover').isVisible(),false);
+ page.once('dialog',d=>d.dismiss());await click('sweep');await new Promise(r=>setTimeout(r,200));assert(s.objects.has(lone));page.once('dialog',d=>d.accept());await click('sweep');await status('Deleted 1 file. No files without a record remain.');assert(!s.objects.has(lone));assert.equal(s.objects.size,kept);assert.equal(await page.locator('#leftover').isVisible(),false);
+ // One file gains a record and one disappears after the list was read: both are skipped, the rest go, and the report matches what is left.
+ {const at=c=>'originals/'+c+c+'/'+c.repeat(64)+'.png',[used,lost,free,bad]=['0','1','2','3'].map(at),put=k=>s.objects.set(k,{body:Buffer.alloc(3000),type:'image/png'});
+  const said=async t=>{await status(t);assert.equal(await page.locator('#status').textContent(),t)},sweep=async f=>{page.once('dialog',async d=>{f?.();await d.accept()});await click('sweep')};
+  [used,lost,free,'stray.txt'].forEach(put);await click('logout');await signIn();await page.getByText('is 4 files with no record.').waitFor();
+  await sweep(()=>{s.rows.set('0'.repeat(64),{by:'admin-b',status:'pending',size:3000,type:'image/png'});s.objects.delete(lost)});
+  await said('Deleted 1 file. Skipped 2 files now in use or already gone. 1 file without a record remains. 1 file not added by this page must be removed in the storage dashboard.');
+  assert(s.objects.has(used)&&!s.objects.has(free)&&s.objects.has('stray.txt'));assert(await page.getByText('is 1 file with no record.').isVisible());
+  // An unexpected failure stops the run but still reports what happened.
+  [free,bad].forEach(put);s.failDelete=bad;await sweep();
+  await said('Deleted 1 file. Stopped early: Could not delete a stored file (500). 2 files without a record remain. 1 file can be deleted by trying again. 1 file not added by this page must be removed in the storage dashboard.');
+  s.failDelete=null;for(const k of [used,bad,'stray.txt'])s.objects.delete(k);s.rows.delete('0'.repeat(64));await click('logout');await signIn()}
 
  // Sign-outs and account changes this page never hears about (a same-tab write fires no storage event).
  const names=()=>page.evaluate(()=>/priv\.png|hush/.test(document.body.innerHTML+[...document.querySelectorAll('input')].map(i=>i.value))),load=async()=>{const b=img();await pick(file('priv.png',b));await summary('1 ready');await page.locator('#note').fill('hush');return sha(b)};
@@ -92,7 +109,7 @@ async function edges(browser){
  for(const hear of [()=>page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))),()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange'))),()=>click('start')]){
   const h=await load(),n=s.puts;await page.evaluate(()=>localStorage.clear());await hear();await page.locator('#auth').waitFor();await status('Signed out.');assert(!await names(),'names left after a missed sign-out');assert.equal(s.puts,n);assert(!s.rows.has(h));await signIn();
  }
- {const h=await load();await asB();await click('start');await status('Another administrator signed in');assert(!await names());assert(!s.rows.has(h),'list uploaded under another account');await page.locator('#workspace').waitFor();await click('logout');await status('Signed out.');await signIn()}
+ {const h=await load();await asB();await click('start');await status('Another administrator signed in');assert.equal(await focus(),'photos','focus lost after an account change');assert(!await names());assert(!s.rows.has(h),'list uploaded under another account');await page.locator('#workspace').waitFor();await click('logout');await status('Signed out.');await signIn()}
  {const h=await load();let go;s.hold=new Promise(r=>{go=r});const n=s.puts;await click('start');await until(()=>s.puts>n);await asB();go();s.hold=null;await status('Another administrator signed in');assert(!await names());await new Promise(r=>setTimeout(r,200));assert.equal(s.rows.get(h).by,'admin-a');assert.equal(s.rows.get(h).status,'uploading','registered under another account');await click('logout');await status('Signed out.');await signIn()}
  {const h=await load(),tab=await ctx.newPage();await tab.goto(origin+'/bulk-upload.html');await tab.locator('#workspace').waitFor();await tab.evaluate(()=>RoseAdminSession.signIn('b@example.com','x'));await status('Another administrator signed in');assert(!await names());assert(!s.rows.has(h));await tab.close();await click('logout');await status('Signed out.');await signIn()}
 

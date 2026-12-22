@@ -25,7 +25,9 @@ function who(s){
 function guard(event){
  const s=session.read();if(!owner)return s;
  if(s&&who(s)!==owner){
-  lock();enter().then(ok=>say(ok?'Another administrator signed in. The earlier list was cleared.':'Signed out.')).catch(e=>say(e.message));return null;
+  lock();
+  // Hiding the workspace drops keyboard focus, so put it on the first control of whichever view comes next.
+  enter().then(ok=>{$(ok?'photos':'email').focus();say(ok?'Another administrator signed in. The earlier list was cleared.':'Signed out.')}).catch(e=>{$('email').focus();say(e.message)});return null;
  }
  if(!s&&(current||event?.type==='storage'||(session.mark&&session.mark()!==mark))){lock();say('Signed out.')}
  return s;
@@ -163,7 +165,7 @@ async function repair(i){
  }catch(e){if(!signal.aborted){say(e.message);i.fix.disabled=false}}
 }
 async function usage(){const signal=stop.signal,u=await store.usage(signal);if(signal.aborted)return;$('usage').textContent=store.name+': '+mb(u.used_bytes)+' of '+mb(u.max_total_bytes)+' used'+(u.unfinished?' · '+u.unfinished+' unfinished (select the same images again to finish)':'')+(u.enabled?'':' · Intake is disabled');
- $('leftover').hidden=!u.leftover_files;$('leftover-note').textContent=mb(u.leftover_bytes)+' of that is '+u.leftover_files+(u.leftover_files===1?' file':' files')+' with no record.'}
+ $('leftover').hidden=!u.leftover_files;$('leftover-note').textContent=mb(u.leftover_bytes)+' of that is '+u.leftover_files+(u.leftover_files===1?' file':' files')+' with no record.';return u}
 async function enter(){
  const signal=stop.signal,s=await verify();if(signal.aborted)return false;
  if(!s){showAccess(false);if(session.read())throw Error('Could not confirm your session. Reload to try again.');return false}
@@ -190,12 +192,27 @@ $('retry').onclick=async()=>{
  if(!signal.aborted)upload(again.filter(i=>i.started));
 };
 $('clear').onclick=()=>{reset();say('');usage().catch(e=>say(e.message))};
+// Deletes files without a record. One that has gained a record since it was listed is refused by Storage and
+// skipped. Any other failure stops the run. The result is reported from a fresh count, not from the replies alone.
+async function sweep(rows,signal){
+ const gone=[];let skipped=0,failure=null;
+ for(const {object_path:path} of rows){
+  try{if(await store.discard(path,signal))gone.push(path);else skipped++}
+  catch(e){if(signal.aborted)throw e;if(e.status===403)skipped++;else{failure=e;break}}
+ }
+ const u=await usage();if(!u)return;
+ const listed=new Set((await store.leftovers(signal)).map(r=>r.object_path)),deleted=gone.filter(p=>!listed.has(p)).length;
+ const files=n=>n+(n===1?' file':' files'),other=Math.max(0,u.leftover_files-listed.size);
+ say(['Deleted '+files(deleted)+'.',skipped&&'Skipped '+files(skipped)+' now in use or already gone.',failure&&'Stopped early: '+failure.message+'.',
+  u.leftover_files?files(u.leftover_files)+' without a record '+(u.leftover_files===1?'remains':'remain')+'.':'No files without a record remain.',
+  listed.size&&files(listed.size)+' can be deleted by trying again.',other&&files(other)+' not added by this page must be removed in the storage dashboard.'].filter(Boolean).join(' '));
+}
 $('sweep').onclick=async()=>{
  const signal=stop.signal,button=$('sweep');button.disabled=true;
  try{
   const rows=await store.leftovers(signal);
   if(!rows.length)say('The remaining files were not added by this page. Remove them in the storage dashboard.');
-  else if(confirm('Permanently delete '+rows.length+(rows.length===1?' file':' files')+' that no image record refers to?')){for(const r of rows)await store.discard(r.object_path,signal);await usage();say('Leftover files deleted.')}
+  else if(confirm('Permanently delete '+rows.length+(rows.length===1?' file':' files')+' that no image record refers to?'))await sweep(rows,signal);
  }catch(e){if(!signal.aborted)say(e.message)}finally{button.disabled=false}
 };
 addEventListener('storage',guard);addEventListener('pageshow',guard);

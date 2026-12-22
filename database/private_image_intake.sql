@@ -170,8 +170,11 @@ begin
  select * into i from public.rose_private_images x where x.sha256=p_sha256 for update;
  if not found then raise exception 'Reservation not found'; end if;
  if i.status='uploading' then
-  -- Storage locks an object before deleting it, so this waits for a delete in progress, and a later delete
-  -- waits for this and then sees a completed row. Needs UPDATE on storage.objects and BYPASSRLS for the function
+  -- Storage's single-file delete locks the object first, so this waits for a delete in progress, and a later
+  -- delete waits for this and then sees a completed row. By QA's source reading, the batch-delete endpoint in
+  -- tagged versions v1.11 to v1.33 may not lock first: a hand-made batch delete at the exact moment of
+  -- completion can then leave a record without its file. Lookup reports that, and choosing the file again
+  -- repairs it. Check the live Storage version before release. Needs UPDATE on storage.objects and BYPASSRLS for the function
   -- owner; Supabase's published setup gives postgres both. Not verified on a live project.
   perform 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=i.object_path for share;
   if not found then raise exception 'Private upload not found'; end if;

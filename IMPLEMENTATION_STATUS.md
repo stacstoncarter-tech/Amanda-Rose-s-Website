@@ -314,5 +314,20 @@ Still a candidate: not deployed, SQL not applied to any live project, no real Su
 - **Account change (N1):** the page compares the stored session's user with the one that built the list before every request that needs a token, and when told of a change. If another administrator signed in, active work stops and the list, names and note are cleared. A file already in transfer can leave an unfinished record under the first account; it is never registered under the second.
 - **Missed sign-out (N2):** the stored session is re-read on `pageshow`, `visibilitychange`, `storage` and before a cached token is used. This works with the session file on `main`.
 - **Files with no record (N3):** administrators can delete them, and the page shows how many there are, their size (50 MB assumed when Storage reports none) and a delete button with confirmation. The button handles only files at checksum paths; other names need the Storage dashboard. A completed or reviewed original cannot be deleted. Another administrator's unfinished upload is protected until idle for an hour, but two devices using the *same* account are not protected from each other. `release` now answers `none` or `leftover` when there was no record.
-- **Delete during completion (N4):** `complete` share-locks the Storage object row, so a file cannot disappear between the check and the status change. The function owner needs UPDATE on `storage.objects` and must bypass row-level security. Supabase's published setup scripts give `postgres` both, and the SQL test runs the functions as an equivalent non-superuser role. Confirm on the live project before applying.
+- **Delete during completion (N4):** `complete` share-locks the Storage object row, so a single-file delete cannot remove a file between the check and the status change (batch deletes: see the next section). The function owner needs UPDATE on `storage.objects` and must bypass row-level security. Supabase's published setup scripts give `postgres` both, and the SQL test runs the functions as an equivalent non-superuser role. Confirm on the live project before applying.
 - **Depends on PR #21's session file (N5):** with `main`'s `rose-admin-session.js`, a temporary sign-in service failure ends the session (the list is kept and upload resumes after signing in), and a list kept that way is not cleared by a later sign-out in another tab, because that file leaves no sign-out marker. Both work with PR #21's file. Merge PR #21 first, or accept this limit; there is no workaround here.
+
+## Bulk upload QA third pass — 2026-12-22
+
+Independent QA of commit `218dfdf`: **pass with minors**, fit to be a release candidate pending the live checks below. The minors are corrected in the commit that adds this section; that commit has not itself been through independent QA.
+
+- **Batch deletes (F1, comment and docs only):** by QA's source reading, Storage's single-file delete locks the object first, but the batch-delete endpoint in tagged versions v1.11 to v1.33 may not. A hand-made batch delete at the exact moment of completion could leave a record without its file. Lookup reports that, and choosing the file again repairs it. This page only uses the single-file endpoint.
+- **Deleting leftovers (F2, F3):** a file now in use or already gone is skipped and the rest are still deleted. Any other failure stops the run. The page then refreshes the count and reports how many were deleted, skipped and left, and why.
+- **Focus (F4):** after an account change, keyboard focus moves to the photo picker, or to the email field if sign-in is needed.
+
+Before release, all of these are required:
+
+1. PR #21's session file is merged first.
+2. On the live project, the migration owner can UPDATE `storage.objects` and bypasses row-level security. Also check the live Storage version (see F1).
+3. One real upload, delete and rollback has been done, and the page has been checked in Safari and on an iPhone.
+4. The owner has chosen where originals are stored: website storage or Google Drive.

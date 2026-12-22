@@ -64,9 +64,11 @@ function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
    // A policy refusal usually means another device just finished this file; a new reservation tells which.
    throw new StorageError(policy(r.d)?'Storage refused this file':'Upload failed ('+r.status+')',r.status,policy(r.d)||transient(r.status));
   },
+  // True if this call deleted the file, false if Storage found nothing it may delete there.
   async discard(path,signal){
    const {status}=await call(objectUrl(path),{method:'DELETE'},signal);
-   if(status>=400&&status!==404)throw new StorageError('Could not clear an incomplete upload',status,transient(status));
+   if(status>=400&&status!==404)throw new StorageError('Could not delete a stored file ('+status+')',status,transient(status));
+   return status!==404;
   }
  };
 }
