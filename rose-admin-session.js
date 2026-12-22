@@ -1,6 +1,6 @@
 /* One verified admin session shared across Amanda Rose's same-origin admin pages. */
 window.RoseAdminSession=(()=>{
-const key='rose_admin_session_v1',pendingKey='rose_admin_pkce_v1',markKey='rose_admin_signout_v1',cfg=window.ROSE_SUPABASE;
+const key='rose_admin_session_v1',pendingKey='rose_admin_pkce_v1',markKey='rose_admin_signout_v1',renewedKey='rose_admin_renewed_v1',cfg=window.ROSE_SUPABASE;
 let checking=null,checkingToken;
 const requestLimit=12000,lockLimit=8000,raceGrace=3000;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -9,7 +9,14 @@ const mark=()=>localStorage.getItem(markKey)||'';
 const jsonHeaders={'Content-Type':'application/json'};
 const read=()=>{try{return JSON.parse(localStorage.getItem(key)||sessionStorage.getItem(key)||'null')}catch{return null}};
 const clear=()=>{localStorage.removeItem(key);sessionStorage.removeItem(key)};
-const save=d=>{const s={access_token:d.access_token,refresh_token:d.refresh_token,expires_at:d.expires_at?(d.expires_at<1e12?d.expires_at*1000:d.expires_at):Date.now()+(d.expires_in||3600)*1000,email:d.email||read()?.email||''};localStorage.setItem(key,JSON.stringify(s));sessionStorage.removeItem(key);return s};
+// Expiry is counted on this device's clock from the token's lifetime, because the server's clock may
+// differ. A token that already looks expired when saved is trusted until the server refuses it.
+const save=d=>{
+ const now=Date.now(),server=d.expires_at?(d.expires_at<1e12?d.expires_at*1000:d.expires_at):0;
+ let lifetime=d.expires_in>0?d.expires_in*1000:server-now;if(!(lifetime>0))lifetime=3600000;
+ const s={access_token:d.access_token,refresh_token:d.refresh_token,expires_at:now+lifetime,lifetime,saved_at:now,email:d.email||read()?.email||''};
+ localStorage.setItem(key,JSON.stringify(s));sessionStorage.removeItem(key);return s;
+};
 let lastProblem='';
 const retryMessage='Could not reach the sign-in service. Your session was kept; check your connection and try again.';
 // Errors carry the HTTP status. Only a definitive rejection may discard a stored session.
@@ -25,18 +32,21 @@ async function request(path,token,options={}){
 const rejected=e=>!!e?.denied||[400,401,403,422].includes(e?.status);
 const denied=()=>Object.assign(Error('Administrator access required'),{denied:true});
 async function requireAdmin(token){
- const me=await request('/auth/v1/user',token);
+ // A refused token may only be out of date; the caller may refresh once before treating this as final.
+ const stale=codes=>e=>{throw codes.includes(e.status)?Object.assign(e,{stale:true}):e};
+ const me=await request('/auth/v1/user',token).catch(stale([401,403]));
  if(!me?.id)throw Error('Unexpected sign-in service response');
- const admins=await request('/rest/v1/shop_admins?select=user_id&user_id=eq.'+encodeURIComponent(me.id)+'&limit=1',token);
+ const admins=await request('/rest/v1/shop_admins?select=user_id&user_id=eq.'+encodeURIComponent(me.id)+'&limit=1',token).catch(stale([401]));
  if(!Array.isArray(admins))throw Error('Unexpected sign-in service response');
  if(!admins.length)throw denied();
  return me;
 }
-const expiring=s=>Date.now()>=s.expires_at-60000;
+// saved_at stops tabs renewing in turn: a token renewed in the last few seconds is always used first.
+const expiring=s=>Date.now()>=s.expires_at-Math.min(60000,(s.lifetime||3600000)/4)&&!(Math.abs(Date.now()-s.saved_at)<5000);
 // Refresh tokens work once, so only one tab may use one at a time.
-async function renew(){
+async function renew(refused){
  const s=read(),started=mark();
- if(!s?.access_token||!expiring(s))return;
+ if(!s?.access_token||!(refused?s.access_token===refused:expiring(s)))return;
  const changed=()=>read()?.access_token!==s.access_token;
  let d;
  try{d=await request('/auth/v1/token?grant_type=refresh_token',null,{method:'POST',headers:jsonHeaders,body:JSON.stringify({refresh_token:s.refresh_token})})}
@@ -50,31 +60,35 @@ async function renew(){
  // A sign-out wins over this renewal, and so does a newer session. An empty store without a
  // sign-out means a losing tab cleared it, and this token is the valid one.
  if(mark()!==started||(changed()&&read()))return;
+ // If the server refuses this replacement too, no tab may refresh again.
+ if(refused)localStorage.setItem(renewedKey,d.access_token);
  save({...d,email:s.email});
 }
-async function renewAlone(){
- if(!navigator.locks)return renew();
+async function renewAlone(refused){
+ if(!navigator.locks)return renew(refused);
  // A suspended tab can hold the lock indefinitely. Giving up is a temporary failure, never access.
  const wait=new AbortController(),timer=setTimeout(()=>wait.abort(),lockLimit);
- try{return await navigator.locks.request(key,{signal:wait.signal},()=>{clearTimeout(timer);return renew()})}
+ try{return await navigator.locks.request(key,{signal:wait.signal},()=>{clearTimeout(timer);return renew(refused)})}
  finally{clearTimeout(timer)}
 }
 // Returns a session only after shop_admins confirms it. A transient failure returns null
 // (pages stay locked) but keeps the stored session so the next attempt can recover.
 async function checkSession(){
- for(let attempt=0;attempt<3;attempt++){
+ let refused='';
+ for(let attempt=0;attempt<4;attempt++){
   let s=read();if(!s?.access_token)return {session:null,problem:''};
   try{
-   if(expiring(s)){
-    await renewAlone();
-    const next=read();if(!next?.access_token)return {session:null,problem:''};
-    s=next;if(expiring(s))throw Error('Session could not be renewed');
+   if(refused===s.access_token||expiring(s)){
+    await renewAlone(refused===s.access_token?refused:'');
+    s=read();if(!s?.access_token)return {session:null,problem:''};
    }
    const me=await requireAdmin(s.access_token);
+   if(localStorage.getItem(renewedKey)===s.access_token)localStorage.removeItem(renewedKey);
    if(read()?.access_token===s.access_token)return {session:{...s,user_id:me.id},problem:''};
   }catch(e){
-   if(read()?.access_token!==s.access_token)continue;
+   if(read()?.access_token!==s?.access_token)continue;
    if(!rejected(e))return {session:null,problem:retryMessage};
+   if(e.stale&&!refused&&localStorage.getItem(renewedKey)!==s.access_token){refused=s.access_token;continue}
    clear();return {session:null,problem:''};
   }
  }

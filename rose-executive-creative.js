@@ -15,7 +15,7 @@ const steps=[['creative','Creative brief'],['copy','Draft caption'],['affiliate'
 const nextStep={creative:'Waiting for the scheduled worker to draft the creative brief.',copy:'Waiting for the scheduled worker to draft the caption.',affiliate:'Record the verified ShopMy link in ShopMy attribution below.',image:'Import finished artwork, view it, then attach the reviewed image.',quality:'Ready for the separate combined quality review. This page cannot approve it.',distribution:'Preparation recorded. Nothing has been published from this page; publication is a separate, verified step.'};
 let pendingUpload=null,leftovers=[];
 // Every lock or sign-out starts a new epoch: running requests are aborted and late replies are ignored.
-let epoch=0,live=new AbortController(),owner='',signOutMark=session.mark(),selected={},draftReview=null;
+let epoch=0,live=new AbortController(),owner='',signOutMark=session.mark(),selected={},draftReview=null,gone=null;
 const stopped=()=>Object.assign(Error('Stopped'),{stopped:true}),alive=mine=>{if(mine!==epoch)throw stopped()};
 // #status is the only announced message. #note repeats it visually next to the control that was used.
 const note=el('p','','note');note.id='note';note.setAttribute('aria-hidden','true');note.hidden=true;
@@ -41,11 +41,11 @@ async function request(path,method='GET',body,contentType){
 const rest=path=>request('/rest/v1/'+path);
 const rpc=(name,body)=>request('/rest/v1/rpc/rose_exec_'+name,'POST',JSON.stringify(body),'application/json');
 function clearLists(){for(const id of ['campaign','likeness','brief','handoff','references','artwork'])$(id).replaceChildren();$('next-step').textContent=''}
-function resetForms(){for(const id of ['reference-form','image-form','affiliate-form'])$(id).reset();draftReview=null;selected={};pendingUpload=null;leftovers=[]}
+function resetForms(){for(const id of ['reference-form','image-form','affiliate-form'])$(id).reset();draftReview=null;gone=null;selected={};pendingUpload=null;leftovers=[]}
 // Private data leaves the page on every lock. Typed entries survive an outage or expiry, not a sign-out.
 function lock(){
  epoch++;live.abort();live=new AbortController();busy=false;token='';
- if(campaigns.length)selected={campaign:$('campaign').value,likeness:$('likeness').value};
+ if(campaigns.length)selected={campaign:$('campaign').value,name:chosen()?.product?.name,likeness:$('likeness').value};
  clearView();campaigns=[];assets=[];tasks=[];clearLists();spot(null);
  const signedOut=session.mark()!==signOutMark;
  if(signedOut){signOutMark=session.mark();owner='';resetForms()}
@@ -57,14 +57,16 @@ function unlock(s){
  owner=s.user_id;signOutMark=session.mark();token=s.access_token;
  $('auth').hidden=true;$('workspace').hidden=false;$('retry').hidden=true;$('mode').textContent='Private workspace';
 }
-async function authorize(){let s=null;try{s=await session.ensure()}catch{}if(!s||session.read()?.access_token!==s.access_token){lock();return false}unlock(s);return true}
+// True: verified. False: locked. Null: the page was locked or signed out meanwhile, so this answer is void.
+async function authorize(){const mine=epoch;let s=null;try{s=await session.ensure()}catch{}if(mine!==epoch)return null;if(!s||session.read()?.access_token!==s.access_token){lock();return false}unlock(s);return true}
+async function enter(){let ok;do ok=await authorize();while(ok===null);if(!ok)throw Error(locked())}
 // Another tab changed the session, or the page came back from the background.
 async function recheck(){
  if(!session.read()){if(token)say(lock()?'Signed out.':'Session ended. Sign in again; your entries are kept.');return}
- const before=token,previousOwner=owner,s=await session.ensure().catch(()=>null);
+ const mine=epoch,before=token,previousOwner=owner,s=await session.ensure().catch(()=>null);if(mine!==epoch)return;
  if(!s){if(!session.read()&&token)say(lock()?'Signed out.':'Session ended. Sign in again; your entries are kept.');return}
  if(session.read()?.access_token!==s.access_token)return;
- unlock(s);if(!before||previousOwner!==owner)await refresh().then(()=>say('Signed in.'),e=>{if(!e.stopped)say(e.message)});
+ unlock(s);if(!before||previousOwner!==owner)await refresh().then(notice=>say('Signed in.'+notice),e=>{if(!e.stopped)say(e.message)});
 }
 function clearView(){viewRevision++;if(viewUrl)URL.revokeObjectURL(viewUrl);viewUrl=null;view=null;$('preview').removeAttribute('src');$('preview-note').textContent='';$('viewer').hidden=true;$('attach-form').hidden=true;$('attach-form').reset()}
 function showReview(){
@@ -96,23 +98,27 @@ async function refresh(){
  const mine=epoch;
  const [nextCampaigns,nextAssets]=await Promise.all([rest('rose_exec_campaigns?select=*&status=neq.archived&order=created_at.desc&limit=100'),rest('rose_exec_assets?select=*&order=created_at.desc&limit=500')]);
  const ids=nextCampaigns.map(c=>c.id),nextTasks=ids.length?await rest('rose_exec_tasks?select=*&campaign_id=in.('+ids.join(',')+')&limit=600'):[];
- alive(mine);const previous=$('campaign').value||selected.campaign;campaigns=nextCampaigns;assets=nextAssets;tasks=nextTasks;
+ alive(mine);const previous=$('campaign').value||selected.campaign;const name=chosen()?.product?.name||selected.name;campaigns=nextCampaigns;assets=nextAssets;tasks=nextTasks;
+ const has=id=>campaigns.some(c=>c.id===id),lost=previous&&!has(previous),entries=['image-note','affiliate-url','affiliate-note'].some(id=>$(id).value)||$('image-file').files.length||$('affiliate-confirm').checked;
  $('campaign').replaceChildren(new Option(campaigns.length?'Choose campaign':'No active campaigns',''),...campaigns.map(c=>new Option(c.product?.name||c.id,c.id)));
  // Never move typed entries to a different campaign when the selected one has gone.
- $('campaign').value=previous?(campaigns.some(c=>c.id===previous)?previous:''):(campaigns[0]?.id||'');render();selected={campaign:$('campaign').value};
+ $('campaign').value=previous?(lost?'':previous):gone?(has(gone.id)?gone.id:''):(campaigns[0]?.id||'');
+ if(lost&&entries)gone={id:previous,name:name||'The selected campaign'};else if($('campaign').value)gone=null;
+ render();selected={campaign:$('campaign').value};
+ return lost&&entries?' “'+gone.name+'” is no longer available. What you entered for it is still in the forms; copy anything you need, because choosing another campaign clears it.':'';
 }
 async function perform(fn,anchor=null,reload=true){
- if(busy)return;busy=true;spot(anchor);say('Working…');const admin=owner;
- if(!await authorize()){say(locked());return}
+ if(busy)return;busy=true;spot(anchor);say('Working…');const admin=owner,ok=await authorize();
+ if(ok===null)return;if(!ok){say(locked());return}
  if(admin&&admin!==owner){await refresh().catch(()=>{});say('A different administrator is now signed in. Nothing was saved.');return}
  const mine=epoch;
  try{
   await fn();alive(mine);if($('status').textContent==='Working…')say('Done.');
-  if(reload)try{await refresh()}catch(e){alive(mine);say($('status').textContent+' The list could not be refreshed: '+e.message)}
+  if(reload)try{const notice=await refresh();if(notice)say($('status').textContent+notice)}catch(e){alive(mine);say($('status').textContent+' The list could not be refreshed: '+e.message)}
  }catch(e){
   if(mine!==epoch)return;
-  if(e.refresh)await refresh().catch(()=>{});
-  if(mine===epoch)say(e.message);
+  const notice=e.refresh?await refresh().catch(()=>''):'';
+  if(mine===epoch)say(e.message+notice);
  }finally{if(mine===epoch)busy=false}
 }
 const documented=(value,what)=>{const text=value.trim();if(text.length<20)throw Error('Write at least 20 characters describing '+what+'.');return text};
@@ -193,10 +199,10 @@ async function openAsset(a){
  showReview();$('viewer').scrollIntoView({behavior:'smooth',block:'start'});$('viewer-title').focus({preventScroll:true});$('status').textContent='Private image loaded.';note.hidden=true;
 }
 $('email-login').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;spot(button);try{await session.sendLink($('link-email').value);say('If your account can sign in, check your email. Open the link in this browser.')}catch(e){say(e.message)}finally{button.disabled=false}};
-$('login').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;spot(button);say('Signing in…');try{await session.signIn($('email').value,$('password').value);$('password').value='';if(!await authorize())throw Error(locked());spot(null);await refresh();say('Signed in.')}catch(e){if(!e.stopped)say(e.message)}finally{button.disabled=false}};
-$('retry').onclick=async()=>{const button=$('retry');button.disabled=true;spot(button);say('Checking access…');try{if(!await authorize())throw Error(locked());spot(null);await refresh();say('Access restored. Your entries were kept.')}catch(e){if(!e.stopped)say(e.message)}finally{button.disabled=false}};
+$('login').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;spot(button);say('Signing in…');try{await session.signIn($('email').value,$('password').value);$('password').value='';await enter();spot(null);const notice=await refresh();say('Signed in.'+notice)}catch(e){if(!e.stopped)say(e.message)}finally{button.disabled=false}};
+$('retry').onclick=async()=>{const button=$('retry');button.disabled=true;spot(button);say('Checking access…');try{await enter();spot(null);const notice=await refresh();say('Access restored. Your entries were kept.'+notice)}catch(e){if(!e.stopped)say(e.message)}finally{button.disabled=false}};
 $('logout').onclick=()=>{session.signOut();lock();say('Signed out.')};
-$('campaign').onchange=()=>{clearView();if(selected.campaign){$('affiliate-form').reset();$('image-form').reset()}selected={campaign:$('campaign').value};render()};
+$('campaign').onchange=()=>{const next=$('campaign').value,cleared=gone&&next&&next!==gone.id?gone.name:'';clearView();if(selected.campaign||cleared){$('affiliate-form').reset();$('image-form').reset()}if(next)gone=null;selected={campaign:next};render();if(cleared){spot(null);say('Entries made for “'+cleared+'” were cleared.')}};
 $('refresh').onclick=()=>perform(async()=>clearView(),$('refresh'));
 $('reference-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('reference-file').files[0],kind=$('reference-type').value,text=$('reference-note').value,confirmed=$('reference-confirm').checked,finish=settle(form);perform(async()=>{if(!confirmed)throw Error('Verify source and authorized use');const saved=await upload(file,kind,null,null,documented(text,'the source and authorized use'),'Reference saved privately.');finish();say(saved)},form.querySelector('button'))};
 $('image-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('image-file').files[0],campaign=chosen()?.id,likeness=$('likeness').value,text=$('image-note').value,finish=settle(form);perform(async()=>{if(!campaign||!likeness)throw Error('Choose campaign and authorized reference');const saved=await upload(file,'campaign_image',campaign,likeness,documented(text,'how the image was made'),'Image stored privately. View it to review and attach.');finish();say(saved)},form.querySelector('button'))};
