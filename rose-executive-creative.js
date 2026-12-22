@@ -63,6 +63,8 @@ async function enter(){let ok;do ok=await authorize();while(ok===null);if(!ok)th
 // Another tab changed the session, or the page came back from the background.
 async function recheck(){
  if(!session.read()){if(token)say(lock()?'Signed out.':'Session ended. Sign in again; your entries are kept.');return}
+ // Signed out and replaced before this page noticed: hide the old view before checking the new session.
+ if(token&&session.mark()!==signOutMark){lock();say('Signed out in another tab.')}
  const mine=epoch,before=token,previousOwner=owner,s=await session.ensure().catch(()=>null);if(mine!==epoch)return;
  if(!s){if(!session.read()&&token)say(lock()?'Signed out.':'Session ended. Sign in again; your entries are kept.');return}
  if(session.read()?.access_token!==s.access_token)return;

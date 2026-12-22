@@ -54,7 +54,7 @@ const signIn=async(page,email='one@x.test',password='pw')=>{const more=page.loca
 const file=(name,buffer=png,mimeType='image/png')=>({name,mimeType,buffer});
 const artwork=async(page,f=file('a.png'),note=NOTE)=>{await page.selectOption('#likeness','id1');await page.setInputFiles('#image-file',f);await page.fill('#image-note',note);await page.click('#image-form button')};
 const signOutElsewhere=async b=>{const page=await b.context.newPage();await page.goto(base+'rose-executive.css');await page.addScriptTag({url:base+'rose-supabase.js'});await page.addScriptTag({url:base+'rose-admin-session.js'});await page.evaluate(()=>window.RoseAdminSession.signOut());await page.close()};
-const noPrivateText=async page=>{const text=await page.evaluate(()=>document.body.textContent+[...document.querySelectorAll('#workspace input,#workspace textarea')].map(n=>n.type==='file'?'':n.value).join(' '));for(const secret of ['PRIVATE','QA Dress','Waiting on','typed'])assert(!text.includes(secret),'left in page: '+secret);assert.equal(await page.getAttribute('#preview','src'),null)};
+const noPrivateText=async page=>{const text=await page.evaluate(()=>document.body.textContent+[...document.querySelectorAll('#workspace input,#workspace textarea')].map(n=>n.type==='file'?'':n.value).join(' '));for(const secret of ['PRIVATE','QA Dress','Waiting on','typed'])assert(!text.includes(secret),'left in page: '+secret);assert.equal(await page.locator('#preview[src]').count(),0)};
 
 const checks=[],check=(name,options,run)=>checks.push({name,options:run?options:{},run:run||options});
 // Stalled tabs (M1)
@@ -128,6 +128,27 @@ check('entries return with a campaign that reappears',async b=>{const page=await
 // Late product import (N4)
 for(const [label,email] of [['the same administrator','one@x.test'],['a different administrator','two@x.test'],['nobody','']])check('a late product import never fills the form: '+label+' next',async b=>{const page=await b.page('offer-editor.html');await open(page);await sleep(300);b.delay.preview=1500;await page.fill('#import-url','https://example.com/p');await page.click('#import-product');await sleep(150);await signOutElsewhere(b);await shut(page);if(email){await signIn(page,email);await open(page)}await sleep(2000);assert.equal(await page.inputValue('#offer-form [name=name]'),'');assert(!await page.locator('#import-preview').isVisible());assert(await page.locator('#import-product').isEnabled())});
 check('a product import still fills the form when signed in',async b=>{const page=await b.page('offer-editor.html');await open(page);await page.fill('#import-url','https://example.com/p');await page.click('#import-product');await page.locator('#import-preview').waitFor();assert.equal(await page.inputValue('#offer-form [name=name]'),'typed late import')});
+
+// A sign-out this page did not see happen. The page's own storage writes raise no event, so the only
+// signal is the one dispatched here, and the result is read in the same task: no timing involved.
+const unseen=(page,session,event,signedOut,field)=>page.evaluate(([k,session,event,signedOut,field])=>{
+ if(signedOut)localStorage.setItem('rose_admin_signout_v1','elsewhere-'+Math.random());
+ if(session)localStorage.setItem(k,session);else localStorage.removeItem(k);
+ if(event==='woken')document.dispatchEvent(new Event('visibilitychange'));else window.dispatchEvent(new StorageEvent('storage',{key:k}));
+ return {open:!document.querySelector('#workspace').hidden,typed:document.querySelector(field).value,status:document.querySelector('#status').textContent};
+},[KEY,session,event,signedOut,field]);
+const session=(b,uid)=>JSON.stringify({...b.issue(uid),expires_at:Date.now()+H,email:uid+'@x.test'});
+for(const [name,field] of [['executive-creative.html','#reference-note'],['offer-editor.html','#offer-form [name=name]'],['content-editor.html','#content-form [name=title]']]){
+ const ready=async b=>{const page=await b.page(name);await open(page);await sleep(300);await page.fill(field,'typed entry');return page};
+ for(const event of ['woken','notified'])for(const uid of ['one','two'])check(name+' '+event+' after an unseen sign-out and sign-in by '+uid+': hidden and cleared at once',async b=>{
+  const page=await ready(b);b.fault.user='hang';const r=await unseen(page,session(b,uid),event,true,field);
+  assert.deepEqual([r.open,r.typed],[false,'']);assert.match(r.status,/^Signed out/);await noPrivateText(page);
+ });
+ check(name+': entries survive a renewal in another tab',async b=>{const page=await ready(b);for(const event of ['woken','notified']){const r=await unseen(page,session(b,'one'),event,false,field);assert.deepEqual([r.open,r.typed],[true,'typed entry'])}await sleep(500);assert(await page.locator('#workspace').isVisible());assert.equal(await page.inputValue(field),'typed entry')});
+ check(name+': entries survive an expiry when the same administrator returns',async b=>{const page=await ready(b);const r=await unseen(page,null,'woken',false,field);assert.deepEqual([r.open,r.typed],[false,'typed entry']);await signIn(page);await open(page);assert.equal(await page.inputValue(field),'typed entry')});
+}
+check('Creative Production opens for the new administrator after an unseen sign-out',async b=>{const page=await b.page();await open(page);await page.fill('#reference-note','typed entry');await unseen(page,session(b,'two'),'woken',true,'#reference-note');await open(page);await says(page,'Signed in.');assert.equal(await page.inputValue('#reference-note'),'')});
+check('Creative Production still says signed out after an ordinary sign-out elsewhere',async b=>{const page=await b.page();await open(page);const r=await unseen(page,null,'notified',true,'#reference-note');assert.equal(r.status,'Signed out.')});
 
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port+'/';browser=await launch();
