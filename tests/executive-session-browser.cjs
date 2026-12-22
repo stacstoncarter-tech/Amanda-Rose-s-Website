@@ -8,7 +8,7 @@ let browser,base,png,jpeg,failures=[],passed=0;
 
 async function setup({locks=true,viewport,skew=0,life=3600}={}){
  const context=await browser.newContext({viewport:viewport||{width:1280,height:900}});if(!locks)await context.addInitScript(()=>Object.defineProperty(navigator,'locks',{value:undefined}));
- const b={context,access:{},refresh:{},n:0,admins:new Set(['one','two']),fault:{},delay:{},log:[],objects:new Map(),assets:[],offers:[],
+ const b={context,access:{},refresh:{},n:0,hold:{},gates:null,reviews:[],settings:{id:true,paused:false,mission:'PRIVATE charter',additional_budget_cents:0},agents:[{id:'executive',title:'Executive',active:true,mission:'PRIVATE coordination'},{id:'helper',title:'Helper',active:true,mission:'PRIVATE help'}],admins:new Set(['one','two']),fault:{},delay:{},log:[],objects:new Map(),assets:[],offers:[],
   campaigns:[C1,C2].map((id,i)=>({id,status:'blocked',product:{name:i?'Second Coat':'QA Dress',url:'https://example.com/'+i,source_updated_at:REV}})),tasks:[]};
  for(const c of [C1,C2])for(const kind of ['creative','copy','affiliate','image','quality','distribution'])b.tasks.push({campaign_id:c,kind,status:'blocked',reason:'Waiting on '+kind,output:{}});
  b.life=life;b.ends={};b.issue=uid=>{const n=++b.n;b.access['A'+n]=uid;b.refresh['R'+n]=uid;b.ends['A'+n]=Date.now()+b.life*1000;return {access_token:'A'+n,refresh_token:'R'+n,expires_in:b.life,expires_at:Math.floor(Date.now()/1000)+b.life}};
@@ -16,10 +16,10 @@ async function setup({locks=true,viewport,skew=0,life=3600}={}){
  b.count=name=>b.log.filter(x=>x.name===name).length;
  await context.route(isApi,async route=>{
   const req=route.request(),u=new URL(req.url()),p=u.pathname,method=req.method(),headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'*','content-range':'*/0'};
-  const send=(v,status=200)=>route.fulfill({status,headers,contentType:'application/json',body:JSON.stringify(v)}).catch(()=>{});
+  const send=(v,status=200)=>route.fulfill({status,headers,contentType:'application/json',body:JSON.stringify(v)}).catch(()=>{}).then(()=>held?.());let held;
   if(method==='OPTIONS')return send(null);
   const name=p.endsWith('/token')?u.searchParams.get('grant_type'):p.includes('/storage/')?{POST:'put',DELETE:'delete',GET:'get'}[method]:p.split('/').pop(),token=(req.headers().authorization||'').replace('Bearer ',''),uid=b.ends[token]>Date.now()?b.access[token]:undefined;
-  b.log.push({name,token,method});
+  b.log.push({name,token,method,uid});if(b.hold[name]){const h=b.hold[name];h.caught();await h.until;held=h.replied}
   const queue=b.fault[name],fault=Array.isArray(queue)?queue.shift():queue;
   if(fault==='hang')return;if(fault==='offline')return route.abort('failed');if(typeof fault==='number')return send({message:'fault '+fault},fault);if(fault?.message)return send(fault,400);
   const ok=async(v,status)=>{if(b.delay[name])await sleep(b.delay[name]);if(fault==='lost')return route.abort('failed');return send(v,status)},body=()=>req.postDataJSON();
@@ -37,9 +37,16 @@ async function setup({locks=true,viewport,skew=0,life=3600}={}){
   if(name==='rose_exec_register_asset'){const j=body(),known=b.assets.find(a=>a.object_path===j.p_path);if(known)return ok(known.id);b.asset(j.p_kind,j.p_campaign,j.p_note,j.p_path);return ok('id')}
   if(name==='rose_exec_attach_asset'){const j=body();Object.assign(b.tasks.find(t=>t.campaign_id===j.p_campaign&&t.kind==='image'),{status:'done',output:{asset_id:j.p_asset}});return ok(null)}
   if(name==='rose_exec_campaigns')return ok(b.campaigns);if(name==='rose_exec_assets')return ok(b.assets);if(name==='rose_exec_tasks')return ok(b.tasks);
+  if(name==='rose_exec_publication_queue')return b.gates?ok(body().p_campaigns.map(id=>b.gates[id]||{campaign_id:id,ready:false,approved:false,state:'incomplete',missing:['image']})):ok({code:'PGRST202',message:'Could not find the function'},404);
+  if(name==='rose_exec_settings'){if(method==='PATCH')Object.assign(b.settings,body());return ok([b.settings])}
+  if(name==='rose_exec_agents'){if(method==='PATCH')Object.assign(b.agents[1],body());return ok(b.agents)}
+  if(name==='rose_exec_events')return ok([{event:'note',detail:'PRIVATE activity',created_at:REV}]);
+  if(name==='rose_exec_review_campaign'){b.reviews.push({uid,...body()});return ok({ready:true})}
+  if(name==='rose_exec_tick')return ok({status:'ran'});if(name==='rose_exec_enqueue')return ok(C1);if(name==='rose_exec_register')return ok('x');
+  if(name==='rose_offer_catalog')return ok([{id:'p1',name:'QA Dress catalog',status:'draft'}]);
   if(name==='rose_find_offer_url')return ok([]);
   if(name==='shopping_offers'){if(method==='POST'){const o={...body(),id:'o'+(b.offers.length+1)};b.offers.push(o);return ok([o])}const id=u.searchParams.get('id');return ok(id?b.offers.filter(o=>'eq.'+o.id===id):[])}
-  if(['rose_offer_catalog','creator_content'].includes(name))return ok([]);
+  if(name==='creator_content')return ok([]);
   return route.fallback();
  });
  await context.route('**/api/product-preview',async route=>{await sleep(b.delay.preview||0);await route.fulfill({json:{name:'typed late import',brand:'Brand'}}).catch(()=>{})});
@@ -118,7 +125,7 @@ for(const jump of [-2*H,2*H])check('clock moving '+jump/H+' h mid-session',{skew
 check('a token refused again after renewal ends the session',async b=>{const page=await b.page();await open(page);b.life=-1;b.expire();await page.click('#refresh');await shut(page);assert.equal(await stored(page),null);await storm(b,0,1500);assert.equal(b.count('refresh_token'),1)});
 // Actions submitted before a sign-out (N2)
 const again=async(b,page)=>{await page.click('#logout');await shut(page);b.delay={};await signIn(page);await open(page);await sleep(2200)};
-check('an affiliate save submitted before sign-out never runs',async b=>{const page=await b.page();await open(page);await page.fill('#affiliate-url','https://shopmy.us/p/1');await page.fill('#affiliate-note',NOTE);await page.check('#affiliate-confirm');b.delay.user=1500;await page.click('#affiliate-form button');await sleep(200);await again(b,page);assert(!b.log.some(x=>x.name.startsWith('rose_exec_')&&x.method==='POST'),'the save ran');assert(await page.locator('#refresh').isEnabled());await page.click('#refresh');await says(page,'Done.')});
+check('an affiliate save submitted before sign-out never runs',async b=>{const page=await b.page();await open(page);await page.fill('#affiliate-url','https://shopmy.us/p/1');await page.fill('#affiliate-note',NOTE);await page.check('#affiliate-confirm');b.delay.user=1500;await page.click('#affiliate-form button');await sleep(200);await again(b,page);assert(!b.log.some(x=>x.name==='rose_exec_attach_affiliate'),'the save ran');assert(await page.locator('#refresh').isEnabled());await page.click('#refresh');await says(page,'Done.')});
 check('an artwork upload submitted before sign-out never runs',async b=>{const page=await b.page();await open(page);await page.locator('#references article').waitFor();b.delay.user=1500;await artwork(page);await sleep(200);await again(b,page);assert.equal(b.count('put'),0)});
 for(const [name,fields,table] of [['offer-editor.html',{'#offer-form [name=name]':'typed product','#offer-form [name=url]':'https://example.com/p'},'shopping_offers'],['content-editor.html',{'#content-form [name=title]':'typed post','#content-form [name=media_url]':'https://example.com/p'},'creator_content']])for(const stage of ['user','rose_find_offer_url'])if(stage==='user'||table==='shopping_offers')check(name+': a save waiting on '+stage+' at sign-out never runs',async b=>{const page=await b.page(name);await open(page);await sleep(300);for(const [f,v] of Object.entries(fields))await page.fill(f,v);if(stage==='user')await page.evaluate(k=>{const s=JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify({...s,access_token:'A0'}))},KEY);b.access.A0='one';b.ends.A0=Date.now()+H;b.delay[stage]=1500;await page.click('#save');await sleep(200);await again(b,page);assert(!b.log.some(x=>x.name===table&&x.method==='POST'),'the save ran')});
 check('a batch import stops at sign-out instead of continuing under the next sign-in',async b=>{const page=await b.page('offer-editor.html');await open(page);await page.evaluate(()=>sessionStorage.setItem('rose-pending-batch-v1',JSON.stringify({received:Date.now(),items:['one','two','three'].map(n=>({capture:{version:1,name:'typed '+n,url:'https://example.com/'+n},category:'fashion',selected:true}))})));await page.reload();await open(page);await page.locator('#capture-batch').waitFor();b.delay.rose_find_offer_url=1500;await page.getByRole('button',{name:'Save selected as drafts'}).click();await sleep(300);assert.equal(b.count('rose_find_offer_url'),1);await again(b,page);await page.getByText('1 failed').waitFor({timeout:4000});assert(!b.log.some(x=>x.name==='shopping_offers'&&x.method==='POST'),'a save ran')});
@@ -149,6 +156,87 @@ for(const [name,field] of [['executive-creative.html','#reference-note'],['offer
 }
 check('Creative Production opens for the new administrator after an unseen sign-out',async b=>{const page=await b.page();await open(page);await page.fill('#reference-note','typed entry');await unseen(page,session(b,'two'),'woken',true,'#reference-note');await open(page);await says(page,'Signed in.');assert.equal(await page.inputValue('#reference-note'),'')});
 check('Creative Production still says signed out after an ordinary sign-out elsewhere',async b=>{const page=await b.page();await open(page);const r=await unseen(page,null,'notified',true,'#reference-note');assert.equal(r.status,'Signed out.')});
+
+// Executive Command Center: every action belongs to the administrator the page was drawn for.
+const WRITES=['rose_exec_review_campaign','rose_exec_enqueue','rose_exec_tick','rose_exec_register'],writes=b=>b.log.filter(x=>WRITES.includes(x.name)||x.method==='PATCH').map(x=>x.name+' by '+x.uid);
+const TYPED='typed evidence checked by the first administrator',card='#campaigns article:first-child ',approve=page=>page.locator(card).getByRole('button',{name:'Approve campaign'}),settled=page=>page.waitForFunction(()=>document.querySelector('#product option[value=p1]')&&!/Working/.test(document.querySelector('#status').textContent));
+const gate=(id,over={})=>({campaign_id:id,ready:false,approved:false,releasable:false,state:'review_required',fingerprint:'f'.repeat(64),missing:[],review:null,preview:{name:'QA Dress',retailer_url:'https://example.com/0',affiliate_url:'https://go.shopmy.us/p/PRIVATE',caption:'PRIVATE caption',artwork_path:'campaigns/art.png'},...over});
+const executive=async(b,artworkLoaded=true)=>{
+ b.gates={[C1]:gate(C1),[C2]:gate(C2,{missing:['product']})};for(const c of b.campaigns)c.product_id='p1';b.asset('campaign_image',C1,NOTE,'campaigns/art.png');
+ const page=await b.page('executive.html');await open(page);await settled(page);
+ await page.evaluate(()=>{window.revoked=[];const old=URL.revokeObjectURL;URL.revokeObjectURL=u=>{window.revoked.push(u);old.call(URL,u)}});
+ await page.locator(card+'summary',{hasText:'Review exact'}).click();
+ if(artworkLoaded){await page.locator(card).getByRole('button',{name:'Load private artwork'}).click();await page.waitForFunction(s=>!document.querySelector(s+'.review img').hidden,card)}
+ for(const box of await page.locator(card+'.exec-check input').all())await box.check();await page.fill(card+'textarea',TYPED);return page;
+};
+const execClean=page=>page.evaluate(()=>{const text=document.querySelector('#workspace').textContent+[...document.querySelectorAll('#workspace input,#workspace textarea')].map(n=>n.value).join(' ');return {open:!document.querySelector('#workspace').hidden,left:['PRIVATE','QA Dress','typed'].filter(x=>text.includes(x)),images:document.querySelectorAll('#workspace img').length,status:document.querySelector('#status').textContent}});
+// The returned function lets the held request be answered and resolves once the reply has been delivered.
+const hold=(b,name)=>{let free,replied,caught;const until=new Promise(r=>free=r),done=new Promise(r=>replied=r),reached=new Promise(r=>caught=r);b.hold[name]={until,replied,caught};return Object.assign(()=>{delete b.hold[name];free();return done},{reached})};
+// Storage writes made by a page raise no event in it, so this is a change the page has not noticed.
+const quietly=(page,value,marked)=>page.evaluate(([k,v,marked])=>{if(marked)localStorage.setItem('rose_admin_signout_v1','elsewhere-'+Math.random());if(v)localStorage.setItem(k,v);else localStorage.removeItem(k)},[KEY,value,marked]);
+const actions={
+ approve:page=>approve(page).click(),
+ reject:page=>page.locator(card).getByRole('button',{name:'Reject',exact:true}).click(),
+ reassign:page=>page.locator('#campaigns').getByRole('button',{name:'Assign to executive again'}).click(),
+ assign:async page=>{await page.selectOption('#product','p1');await page.locator('#enqueue button').click()},
+ register:async page=>{await page.locator('#register').evaluate(f=>f.parentElement.open=true);await page.fill('#agent-id','typed-agent');await page.fill('#agent-title','typed title');await page.fill('#agent-mission','typed mission');await page.locator('#register button').click()},
+ pause:page=>page.click('#pause'),run:page=>page.click('#run'),retire:page=>page.locator('#agents').getByRole('button',{name:'Retire'}).click(),
+};
+for(const width of [390,1440]){
+ const at={viewport:{width,height:844}};
+ for(const [name,act] of Object.entries(actions)){
+  check('Executive '+width+'px: '+name+' for one administrator is refused when another is signed in',at,async b=>{
+   const page=await executive(b);await quietly(page,session(b,'two'),name!=='approve');await act(page);
+   await says(page,'A different administrator is now signed in. Nothing was saved.');await page.locator('#campaigns h3').first().waitFor();
+   assert.deepEqual(writes(b),[]);assert.deepEqual((await execClean(page)).left.filter(x=>x==='typed'),[]);
+  });
+  check('Executive '+width+'px: '+name+' submitted before sign-out never runs after signing back in',at,async b=>{
+   const page=await executive(b),free=hold(b,'user');await act(page);await free.reached;
+   // Only the old check stays stalled. It answers after the new sign-in, when its action could still run.
+   delete b.hold.user;await page.click('#logout');await shut(page);await signIn(page);await open(page);await says(page,'Signed in.');
+   await free();
+   await page.click('#refresh');await says(page,'Updated and verified.');assert.deepEqual(writes(b),[]);
+  });
+ }
+ for(const event of ['woken','notified'])for(const [who,marked] of [['one',true],['two',true],['two',false],[null,true]])check('Executive '+width+'px '+event+', signed out'+(marked?'':' by an older page')+(who?' then in as '+who:'')+': everything private leaves at once',at,async b=>{
+  const page=await executive(b),url=await page.locator(card+'.review img').getAttribute('src');await page.locator('#register').evaluate(f=>f.parentElement.open=true);await page.fill('#agent-mission','typed mission');await page.fill('#search','typed search');
+  await settled(page);b.fault.user='hang';await unseen(page,who&&session(b,who),event,marked,'#agent-mission');const r=await execClean(page);
+  assert.deepEqual([r.open,r.left,r.images],[false,[],0]);assert((await page.evaluate(()=>window.revoked)).includes(url),'artwork URL not revoked');assert.match(r.status,/Signed out|Another administrator/);
+ });
+ check('Executive '+width+'px: a session with a readable token and no user id is recognised as another account',at,async b=>{
+  const page=await executive(b),jwt=sub=>'x.'+Buffer.from(JSON.stringify({sub})).toString('base64url')+'.x',as=(uid,sub)=>{const s=JSON.parse(session(b,uid)),t=jwt(sub);b.access[t]=uid;b.ends[t]=b.ends[s.access_token];return JSON.stringify({access_token:t,refresh_token:s.refresh_token,expires_at:s.expires_at,email:''})};
+  await unseen(page,as('one','one'),'notified',false,'#search');await says(page,'Signed in.');await settled(page);b.fault.user='hang';
+  const r=await unseen(page,as('two','two'),'notified',false,'#search');assert.equal(r.open,false);assert.deepEqual((await execClean(page)).left,[]);
+ });
+ check('Executive '+width+'px: the typed review survives a renewal, and is recorded by that administrator',at,async b=>{
+  const page=await executive(b);for(const event of ['woken','notified']){const seen=page.waitForResponse(r=>r.url().includes('/shop_admins'));const r=await unseen(page,session(b,'one'),event,false,card+'textarea');assert.deepEqual([r.open,r.typed],[true,TYPED]);await seen}
+  assert.equal(await page.inputValue(card+'textarea'),TYPED);await approve(page).click();await says(page,'Campaign approved');assert.deepEqual(b.reviews.map(r=>[r.uid,r.p_decision,r.p_evidence]),[['one','approved',TYPED]]);
+ });
+ check('Executive '+width+'px: an outage hides the page but the same administrator keeps the typed review',at,async b=>{
+  const page=await executive(b);b.fault.user=503;await approve(page).click();await says(page,'session was kept');assert(!await page.locator('#workspace').isVisible());b.fault={};
+  await page.click('#retry');await says(page,'Access restored');assert.equal(await page.inputValue(card+'textarea'),TYPED);assert(await approve(page).isDisabled());assert.deepEqual(writes(b),[]);
+ });
+ check('Executive '+width+'px: sign out works while a request is stalled, and its late reply is ignored',at,async b=>{
+  const page=await executive(b),free=hold(b,'rose_exec_enqueue');await actions.assign(page);await free.reached;
+  await page.click('#logout');await shut(page);await says(page,'Signed out.');assert.deepEqual((await execClean(page)).left,[]);free();
+  await signIn(page,'two@x.test');await open(page);await says(page,'Signed in.');await page.click('#refresh');await says(page,'Updated and verified.');
+  assert.deepEqual(writes(b),['rose_exec_enqueue by one']);
+ });
+ check('Executive '+width+'px: artwork still loading at sign-out is never shown',at,async b=>{
+  const page=await executive(b,false),free=hold(b,'get');await page.locator(card).getByRole('button',{name:'Load private artwork'}).click();await free.reached;
+  await signOutElsewhere(b);await shut(page);free();await signIn(page);await open(page);await says(page,'Signed in.');assert.equal(await page.locator('#campaigns img[src]').count(),0);
+ });
+ // Stored results against the live database answer (D3)
+ const done=b=>{for(const t of b.tasks)t.status='done'},step=(page,label)=>page.locator('#handoff li',{hasText:label}).locator('.pill').textContent();
+ for(const [label,gates,quality,publication,next] of [
+  ['after a product edit',{[C1]:gate(C1,{state:'incomplete',missing:['product']})},'Not current','Not current',/Assign to executive again/],
+  ['with outdated evidence',{[C1]:gate(C1,{state:'review_outdated'})},'Not current','Not current',/new combined review/],
+  ['on hold',{[C1]:gate(C1,{state:'on_hold',approved:true})},'Done','Not current',/holding this campaign/],
+  ['unreadable',{[C1]:gate(C1,{state:'unknown',missing:['evidence']})},'Unverified','Unverified',/could not be verified/],
+  ['on an older database',null,'Unverified','Unverified',/could not be verified/],
+  ['when really ready',{[C1]:gate(C1,{state:'ready',approved:true,ready:true})},'Done','Recorded',/Preparation recorded/],
+ ])check('Creative '+width+'px '+label+': review shows '+quality+', publication '+publication,at,async b=>{done(b);b.gates=gates;const page=await b.page();await open(page);await page.locator('#handoff li').nth(5).waitFor();assert.deepEqual([await step(page,'Combined quality review'),await step(page,'Publication')],[quality,publication]);const text=await page.locator('#next-step').textContent();assert.match(text,next);if(publication!=='Recorded')assert(!text.includes('Preparation recorded'));if(process.env.SHOT_DIR&&label==='after a product edit')await page.locator('#handoff').screenshot({path:path.join(process.env.SHOT_DIR,'handoff-'+width+'.png')});assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width)});
+}
 
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port+'/';browser=await launch();
