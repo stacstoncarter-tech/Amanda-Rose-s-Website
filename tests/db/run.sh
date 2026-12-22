@@ -44,3 +44,4 @@ q -f database/executive_publication_gate.sql; q -f database/executive_publicatio
 runtest tests/executive-publication-gate.sql
 echo 'PASS gate reapplies cleanly and repeatedly'
 db="$led" q -f database/executive_operations_ledger.sql -f database/tests/executive_operations_ledger.sql | grep PASS
+bash tests/db/release.sh
