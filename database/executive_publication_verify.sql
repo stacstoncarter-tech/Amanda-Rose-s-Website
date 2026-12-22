@@ -5,7 +5,7 @@
 --   WAIT = correct so far, do what it says and run this again. Expected until the worker is resumed and has run.
 --   RECORD = compare with the RECORD rows of executive_publication_preflight.sql.
 -- Function fingerprints cover the body, security mode and search path, without white space. After changing a
--- migration file, tests/db/rehearsal-checks.sh fails here; replace the list using the query in that script.
+-- migration file, tests/db/rehearsal-checks.sh fails here; its --fingerprints option prints the new list.
 with fn(sig,want,acl) as (values -- every function after this release; acl = anon, authenticated, service_role
   ('rose_exec_assert_admin()','cbf44186023a8b79cfd3269058ab8119','nyy'),
   ('rose_exec_attach_affiliate(uuid,text,text)','399b46141d368bcb96b523902f32ab7e','nyy'),
@@ -86,10 +86,10 @@ dyn(k,needs,q) as (values
  ('public bucket',array['storage.buckets.public'],$q$select case when public and file_size_limit=10485760 and allowed_mime_types=array['image/jpeg','image/png','image/webp'] then 'ok' else 'wrong settings' end from storage.buckets where id='rose-campaign-public'$q$)
 ),
 val as materialized (
- -- Each query runs only when every table and column it names exists, so a missing one is reported
+ -- Each query runs only when every table and column it names exists, and may be read, so a problem is reported
  -- instead of stopping this check. query_to_xml is only a way to run them without creating anything.
  select k,case when not exists(select 1 from unnest(needs) n where not exists(select 1 from pg_attribute a
-   where a.attrelid=to_regclass(split_part(n,'.',1)||'.'||split_part(n,'.',2)) and a.attname=split_part(n,'.',3) and not a.attisdropped))
+   where a.attrelid=to_regclass(split_part(n,'.',1)||'.'||split_part(n,'.',2)) and a.attname=split_part(n,'.',3) and not a.attisdropped and has_table_privilege(a.attrelid,'SELECT')))
   then substring(query_to_xml('select ('||q||') as v',false,true,'')::text from '<v>([^<]*)</v>') end as v from dyn
 ),
 checks(n,item,result,detail) as (

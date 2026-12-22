@@ -49,10 +49,10 @@ dyn(k,needs,q) as (values
  ('assigned',array['rose_ops.commands.status'],$q$select count(*) from rose_ops.commands where status='assigned'$q$)
 ),
 val as materialized (
- -- Each query runs only when every table and column it names exists, so a missing one is reported
+ -- Each query runs only when every table and column it names exists, and may be read, so a problem is reported
  -- instead of stopping this check. query_to_xml is only a way to run them without creating anything.
  select k,case when not exists(select 1 from unnest(needs) n where not exists(select 1 from pg_attribute a
-   where a.attrelid=to_regclass(split_part(n,'.',1)||'.'||split_part(n,'.',2)) and a.attname=split_part(n,'.',3) and not a.attisdropped))
+   where a.attrelid=to_regclass(split_part(n,'.',1)||'.'||split_part(n,'.',2)) and a.attname=split_part(n,'.',3) and not a.attisdropped and has_table_privilege(a.attrelid,'SELECT')))
   then substring(query_to_xml('select ('||q||') as v',false,true,'')::text from '<v>([^<]*)</v>') end as v from dyn
 ),
 checks(n,item,result,detail) as (
@@ -67,7 +67,7 @@ checks(n,item,result,detail) as (
   where not exists(select 1 from pg_attribute a where a.attrelid=to_regclass(split_part(x,'.',1)||'.'||split_part(x,'.',2)) and a.attname=split_part(x,'.',3) and not a.attisdropped)
  union all select 5,'Unexpected columns on shopping_offers',case when count(*)=0 then 'PASS' else 'STOP' end,
   coalesce(string_agg(col||' '||typ,', ')||'. Every extra column becomes part of an approval. Stop until someone confirms that none changes by itself, such as a view counter','None') from offer where col not in ('id','name','category','url','image','code','description','featured','status','expires','created_at','updated_at','brand_logo','promo_genre','publish_at','unpublish_at','catalog','catalog_brand_name','catalog_brand_slug','catalog_search_document')
- union all select 6,'Missing or different columns on shopping_offers',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce(string_agg(w.col||' should be '||w.typ||', is '||coalesce(o.typ,'missing'),'; '),'None')
+ union all select 6,'Missing or different columns on shopping_offers',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce(string_agg(w.col||case when o.col is null then ' is missing' else ' should be '||w.typ||', is '||o.typ end,'; '),'None')
   from (values('id','uuid'),('name','any'),('category','any'),('url','any'),('image','any'),('code','any'),('description','any'),('featured','any'),('status','any'),('expires','any'),('created_at','timestamp with time zone'),('updated_at','timestamp with time zone'),
    ('publish_at','timestamp with time zone'),('unpublish_at','timestamp with time zone'),('catalog','jsonb'),('brand_logo','any'),('promo_genre','any'),('catalog_brand_name','any'),('catalog_brand_slug','any'),('catalog_search_document','any')) w(col,typ) left join offer o using(col)
   where o.col is null or (w.typ<>'any' and w.typ<>o.typ)
