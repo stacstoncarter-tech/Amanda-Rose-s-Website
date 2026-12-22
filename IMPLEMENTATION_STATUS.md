@@ -457,3 +457,36 @@ Release order, compiled by the developer from combined QA's logs and the require
 - REMAINING CONFLICT: the existing reference library still stores uploaded reference photos in the private `rose-executive-assets` bucket, and artwork import and the publication gate require one saved likeness reference. A no-storage flow needs a database change and an owner decision. Not done.
 - Publication gate SQL and its rollback are unchanged. No merge, deploy, migration or production access.
 - The account-binding fix (D1 to D6 above) was merged with this removal afterwards. At `cfbaa7f` the candidate did not contain it, so green CI on that commit does not cover D1.
+
+## Website publication of approved campaigns — 2026-12-22
+
+Branch `claude/campaign-website-publishing`, on top of `47d59a8`. Owner decisions used: one authorized likeness may stay in private storage, approved artwork may be public, the shop button uses the ShopMy link, and the retailer link stays on record.
+
+- **IMPLEMENTED:** `database/executive_publication_release.sql` and its rollback, Publish to website / Take down / Public files to remove in Executive Command Center, the campaign view on the existing product page, and the file metadata check. How it works: EXECUTIVE_AGENT.md, Website publication. The gate SQL file is unchanged; the new migration replaces two of its functions, `rose_exec_guard_task` and `rose_exec_publication_status`. "Distribution" now means website only. Social posting is not built.
+- **TESTED** locally with synthetic data only:
+  - PostgreSQL 16 with the Supabase STUB, installed by a non-superuser owner: roles, fingerprint, checksum and overwrite protection, retries, 20 ways to lapse, takedown, replacement, leftover files, 6 two-session races, rollback, refused and successful reapply, and lookups against 10,000 products.
+  - Chromium at 390 and 1440 px with a mocked API: publish, double click, lost replies, partial failures, metadata refusals, takedown, failed deletion, lapse, missing migration, account changes. Nineteen ordinary, failing or malformed lookup answers produced exactly the page content of `47d59a8`; one ordinary page was also compared pixel for pixel.
+- **DEPLOYED:** no. No SQL applied to any live project.
+- **VISUALLY VERIFIED:** by the developer on local screenshots with placeholder images only. Not on a preview deployment, Safari or a phone.
+- **NOT TESTED:** hosted Supabase Storage, Auth or API, real artwork, a real ShopMy link, cache behaviour after deletion, GitHub CI, independent QA.
+
+Limits:
+
+- The metadata check runs in the administrator's browser and the database does not enforce it. It also refuses content credentials (C2PA), which some AI image tools add, so those files need a clean export before review. The review form warns when the artwork is loaded.
+- When an approval lapses, the page changes at once but the public file stays until someone takes it down. Nothing deletes it automatically.
+- The product page asks for the campaign together with the product and waits at most four seconds for it. If the lookup hangs, the page appears that much later.
+- The JSON returned by `rose_exec_review_campaign` still contains the gate file's old `owner_decisions` value. No page shows it.
+- A database owner can remove these guards deliberately.
+
+Live Supabase checks required before release, in order:
+
+1. Finish the publication gate checks and apply the gate first.
+2. `select rolname,rolsuper,rolbypassrls from pg_roles where rolname in ('postgres','authenticator');` The migration owner must bypass row security.
+3. `select has_table_privilege('postgres','storage.objects','UPDATE'),has_table_privilege('postgres','storage.buckets','UPDATE');` Both must be true. Also confirm the owner may create policies on `storage.objects`.
+4. `select policyname,cmd,roles,qual,with_check from pg_policies where schemaname='storage';` No existing policy may let other users list, upload to, change or delete from every bucket.
+5. `select name,metadata->>'eTag',metadata->>'size',metadata->>'mimetype' from storage.objects where bucket_id='rose-executive-assets';` The eTag must be 32 hexadecimal characters, optionally followed by a part count. Otherwise publishing refuses every file.
+6. After applying, publish one test campaign from the real page. This also proves that the API signs in as `authenticator` and that two uploads of the same file get the same eTag. Then confirm that the SQL editor, even when impersonating the administrator, is refused.
+7. Signed out, call `rose_public_campaign` and check that it returns two values only. Check that the public bucket cannot be listed and that the private artwork address does not open.
+8. Take the test campaign down. Time how long the file's address keeps working, and correct the five-minute statement if needed.
+9. Confirm that a scheduled worker run succeeds afterwards and leaves `rose_exec_worker_failures` empty.
+10. Check one published product page on a preview deployment, in Safari and on an iPhone.

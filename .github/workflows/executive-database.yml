@@ -22,7 +22,7 @@ jobs:
       - run: node tests/editor-publish-payload.cjs
   executive-database:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     services:
       postgres:
         image: postgres:17
