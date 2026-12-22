@@ -427,3 +427,10 @@ Before release, all of these are required:
 2. On the live project, the migration owner can UPDATE `storage.objects` and bypasses row-level security. Also check the live Storage version (see F1).
 3. One real upload, delete and rollback has been done, and the page has been checked in Safari and on an iPhone.
 4. The owner has chosen where originals are stored: website storage or Google Drive.
+
+## Launch candidate: Supabase original intake removed — 2026-12-22
+
+- Owner request (coordination #9 follow-up, approved in session): the original-intake path from PR #22 is removed from this candidate: bulk upload page and scripts, `database/private_image_intake*.sql`, their tests and workflow. PR #22 itself is unchanged. Do NOT apply that SQL. This supersedes the release requirements for it recorded above.
+- Creative page: manual photo selection guidance, a matching line in the production brief, and notes or evidence containing an iCloud link are refused by the page. The database does not enforce this.
+- REMAINING CONFLICT: the existing reference library still stores uploaded reference photos in the private `rose-executive-assets` bucket, and artwork import and the publication gate require one saved likeness reference. A no-storage flow needs a database change and an owner decision. Not done.
+- Publication gate SQL and its rollback are unchanged. No merge, deploy, migration or production access.
