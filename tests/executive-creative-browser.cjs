@@ -46,6 +46,8 @@ for(const width of [390,1440]){
  const file={name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
  const status=t=>page.waitForFunction(t=>document.querySelector('#status').textContent.includes(t),t,{timeout:8000}).catch(async()=>{throw Error('Expected status "'+t+'", saw "'+await page.locator('#status').textContent()+'"')});
  await page.locator('#reference-file').setInputFiles({name:'broken.png',mimeType:'image/png',buffer:Buffer.from('not an image')});await page.locator('#reference-note').fill('Synthetic image authorization for test only');await page.locator('#reference-confirm').check();await page.locator('#reference-form button').click();await status('“broken.png” was not saved: the image is damaged');assert.equal(calls.length,0);assert.equal(await page.locator('#reference-note').inputValue(),'Synthetic image authorization for test only');
+ // A shared-album link in a note is refused before anything is uploaded.
+ await page.locator('#reference-file').setInputFiles(file);await page.locator('#reference-note').fill('Synthetic note https://www.icloud.com/sharedalbum/#FAKE');await page.locator('#reference-confirm').check();await page.locator('#reference-form button').click();await status('Remove the iCloud link');assert.equal(objects.size,0);assert.equal(assets.length,0);
  // Lost upload reply and lost registration reply must still end as one object and one record.
  faults.put=['lost'];faults.register=['lost'];
  await page.locator('#reference-file').setInputFiles(file);await page.locator('#reference-note').fill('Synthetic image authorization for test only');await page.locator('#reference-confirm').check();await page.locator('#reference-form button').click();

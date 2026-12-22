@@ -135,7 +135,9 @@ async function perform(fn,anchor=null,reload=true){
   if(mine===epoch)say(e.message+notice);
  }finally{if(mine===epoch)busy=false}
 }
-const documented=(value,what)=>{const text=value.trim();if(text.length<20)throw Error('Write at least 20 characters describing '+what+'.');return text};
+// Shared-album links grant access to whoever holds them, so they are never saved.
+const albumLink=/icloud\.com|share\.icloud/i;
+const documented=(value,what)=>{const text=value.trim();if(albumLink.test(text))throw Error('Remove the iCloud link. Describe the photo instead; album links are never saved here.');if(text.length<20)throw Error('Write at least 20 characters describing '+what+'.');return text};
 // Clears a form after saving only if it still holds what was submitted.
 const formState=form=>JSON.stringify([...form.elements].filter(n=>n.type!=='file').map(n=>n.type==='checkbox'?n.checked:n.value)),fileIn=form=>form.querySelector('input[type=file]')?.files[0];
 const settle=form=>{const before=formState(form),file=fileIn(form);return ()=>{if(formState(form)===before&&fileIn(form)===file)form.reset()}};
@@ -226,7 +228,7 @@ $('affiliate-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,c
 // Access is confirmed again before private bytes leave the page.
 $('download').onclick=()=>{const wanted=view;if(wanted)perform(async()=>{if(view!==wanted)throw Error('Open the image again to download it');fileDownload(wanted.blob,wanted.asset.object_path.split('/').pop());say('Download started.')},$('close-preview'),false)};
 $('close-preview').onclick=clearView;
-$('packet').onclick=()=>perform(async()=>{const c=chosen();if(!c)return;const packet={campaign_id:c.id,product:c.product,creative_brief:tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative')?.output||null,caption:tasks.find(t=>t.campaign_id===c.id&&t.kind==='copy')?.output||null,authorized_reference_ids:assets.filter(a=>a.kind==='likeness').map(a=>a.id),instructions:'Use only an authorized reference. Preserve exact product design. Label AI imagery; do not imply Amanda actually used the product. Import the real result for review.'};fileDownload(new Blob([JSON.stringify(packet,null,2)],{type:'application/json'}),'campaign-'+c.id+'.json');say('Production brief downloaded.')},$('packet'),false);
+$('packet').onclick=()=>perform(async()=>{const c=chosen();if(!c)return;const packet={campaign_id:c.id,product:c.product,creative_brief:tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative')?.output||null,caption:tasks.find(t=>t.campaign_id===c.id&&t.kind==='copy')?.output||null,authorized_reference_ids:assets.filter(a=>a.kind==='likeness').map(a=>a.id),instructions:'Use only an authorized reference. If you pick one by hand from the private album, use it directly in the image tool and do not record the album link. Preserve exact product design. Label AI imagery; do not imply Amanda actually used the product. Import the real result for review.'};fileDownload(new Blob([JSON.stringify(packet,null,2)],{type:'application/json'}),'campaign-'+c.id+'.json');say('Production brief downloaded.')},$('packet'),false);
 session.watch(recheck);
 (async()=>{
  let linkError='';try{await session.completeLink()}catch(e){linkError=e.message;say(linkError)}

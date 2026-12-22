@@ -440,12 +440,20 @@ Branch `claude/christmas-integration`: Creative Agent access, publication gate a
 - **D1 and D2, implemented:** the Executive page watches the session. A sign-out or account change, even one noticed late, removes campaign data, typed entries and loaded artwork at once. Every action (approve, reject, assign, assign again, register, retire or reactivate, pause, run) is refused if the verified administrator is not the one the page was drawn for, and one submitted before a sign-out never continues under a later sign-in. Sign out works during a stalled request. Sessions saved by the version on main, which leave no sign-out marker or user id, are recognised by the account in their token. A typed review survives a token renewal, an expiry or an outage for the same administrator while the page stays open and the evidence is unchanged; artwork must be loaded again before approving if the page was hidden.
 - **D3, implemented:** Creative Production asks `rose_exec_publication_queue`. Review and publication count as done only when that live answer agrees; otherwise they read "Not current", or "Unverified" when the function is missing or fails.
 - **Tested** with synthetic data and a mocked API at 390 and 1440 px: 70 new checks in `tests/executive-session-browser.cjs` (161 in total). Node tests, site check, all browser suites, both database suites on local PostgreSQL, and the native importer (three runs of each mode) pass. A copy of combined QA's session script, adjusted because the old review can no longer be clicked, no longer reproduces D1 or D2 against a real local database.
-- **Open:** the bulk upload page keeps its list and note when the same administrator signs out and back in elsewhere before that tab notices. Mobile capture stays visible after an account change in another tab.
+- **Open:** Mobile capture stays visible after an account change in another tab.
 - **Not tested:** independent QA of these fixes, GitHub CI, live Supabase, real sign-in email, Safari and physical devices.
 
 Release order, compiled by the developer from combined QA's logs and the requirements above; QA should confirm it:
 
 1. Complete the pre-release checks for the publication gate, then apply `database/executive_publication_gate.sql`. In QA's run the current live pages kept working with it, but they have no approval form until step 2.
 2. Release the merged frontend. In QA's run it also worked before the gate was applied, showing readiness as unverified, but the old database then accepted evidence for a changed product, so the database goes first.
-3. Apply `database/private_image_intake.sql` only after the owner chooses where originals are stored. It can go before or after the gate; the bulk upload page saves nothing until then and is not linked from any page.
+3. Do not apply `database/private_image_intake.sql`. The original-image intake was removed from this candidate (next section).
 4. Complete one real administrator sign-in, one combined review and one scheduled worker run before any campaign is announced as ready.
+
+## Launch candidate: Supabase original intake removed — 2026-12-22
+
+- Owner request (coordination #9 follow-up, approved in session): the original-intake path from PR #22 is removed from this candidate: bulk upload page and scripts, `database/private_image_intake*.sql`, their tests and workflow. PR #22 itself is unchanged. Do NOT apply that SQL. This supersedes the release requirements for it recorded above.
+- Creative page: manual photo selection guidance, a matching line in the production brief, and notes or evidence containing an iCloud link are refused by the page. The database does not enforce this.
+- REMAINING CONFLICT: the existing reference library still stores uploaded reference photos in the private `rose-executive-assets` bucket, and artwork import and the publication gate require one saved likeness reference. A no-storage flow needs a database change and an owner decision. Not done.
+- Publication gate SQL and its rollback are unchanged. No merge, deploy, migration or production access.
+- The account-binding fix (D1 to D6 above) was merged with this removal afterwards. At `cfbaa7f` the candidate did not contain it, so green CI on that commit does not cover D1.
