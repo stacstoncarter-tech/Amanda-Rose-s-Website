@@ -493,10 +493,25 @@ Live Supabase checks required before release, in order:
 
 ## Standalone affiliate matching logic (2026-12-22)
 
-Branch `claude/youthful-sagan-ulwm09`, on top of `2e793bd`.
+Command `AR-AFFILIATE-MATCH-1222-12`. Branch `claude/affiliate-matching`, on top of `2e793bd`. It includes draft PR #30 (`5300fb4`) and the fixes from an independent review of it.
 
-- **IMPLEMENTED:** `rose-affiliate-match.js`, two-way matching between captured products and recorded ShopMy links. It needs the same product page, brand, name and variant, and provenance on the link record; anything incomplete, ambiguous or conflicting returns no link. Not loaded by any page, stored anywhere or connected to the publication gate.
-- **TESTED:** `node --test tests/affiliate-match.test.cjs`, synthetic fixtures only. Not part of any CI workflow.
-- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable.
-- **NOT TESTED:** real captures, real ShopMy links or account, browser loading.
-- Limits: the product importer does not emit a separate `variant` field (`rose-product-import.js` also drops `canonical_url`), so a caller must supply `variant` or rely on the variant being in the page address or name. A link recorded without a variant matches only a capture without one.
+- **IMPLEMENTED:** `rose-affiliate-match.js`, two-way matching between captured products and recorded ShopMy links. A match needs the same product page, brand, name and variant, plus usable provenance on the link record. Anything missing, ambiguous or conflicting returns a reason and no link. No page loads it, and it stores nothing.
+- **TESTED:** `node --test tests/affiliate-match.test.cjs`, 30 of 30 pass with synthetic data only. The existing `site-map-checks.yml` workflow also runs it, through `tests/*.test.cjs`.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable, nothing is visible.
+- **NOT TESTED:** real captures, real ShopMy links or a ShopMy account, and a real browser (script loading was checked in a Node sandbox only).
+
+A match means that someone recorded evidence for the link. It does not mean that the link was opened, works or earns commission.
+
+Limits:
+
+- The variant must be stated, selected by `?variant=` in the page address, or replaced by `single_variant: true`. Both sides must state it the same way. The importer emits neither field, so its captures match only on pages with a `?variant=` value.
+- Unknown address parameters and fragments are kept because they may select a variant. A retailer's own referral parameter, such as `affiliate=`, must therefore be the same on both sides.
+- Names and brands of 100 characters or more are refused, because the capture tool cuts them there.
+- A ShopMy storefront or collection link cannot be told apart from a product link by its address. The person recording it has to check that.
+
+Integration point: `RoseAffiliateMatch.createIndex(captures, links)`, then `linkFor(capture)` or `productFor(link)`. Load `rose-product-import.js` first. A later connection needs:
+
+1. A variant field in the capture and in the saved product, or an administrator's confirmation that there is only one variant.
+2. Stored link records with `affiliate_url`, `product_url`, `name`, `brand`, `variant` and `provenance` (`source`, `recorded_by`, `recorded_at`, `evidence`). The current affiliate task stores only the link, evidence, time and method.
+3. The complete set of products and link records on every build. A partial set can hide a conflict.
+4. A person's confirmation before a matched link is submitted through the existing attribution step. The database rules still decide what is published.
