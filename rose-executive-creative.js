@@ -11,17 +11,17 @@ const uncertain=e=>!e.stopped&&(!e.status||e.status>=500||e.status===408||e.stat
 // The token was refused, so nothing is known to be wrong with the file or its details.
 const tokenRefused=e=>e.status===401||/jwt|claim timestamp/i.test(e.message);
 const locked=()=>session.problem()||'Sign in required';
-const steps=[['creative','Creative brief'],['copy','Draft caption'],['affiliate','ShopMy link'],['image','Reviewed artwork'],['quality','Combined quality review'],['distribution','Publication']];
-const nextStep={creative:'Waiting for the scheduled worker to draft the creative brief.',copy:'Waiting for the scheduled worker to draft the caption.',affiliate:'Record the verified ShopMy link in ShopMy attribution below.',image:'Import finished artwork, view it, then attach the reviewed image.',quality:'Ready for the separate combined quality review. This page cannot approve it.',distribution:'Preparation recorded. Nothing has been published from this page; publication is a separate, verified step.'};
+const steps=[['creative','Creative brief'],['copy','Draft caption'],['affiliate','ShopMy link'],['image','Reviewed artwork'],['quality','Combined quality review'],['distribution','Website publication']];
+const nextStep={creative:'Waiting for the scheduled worker to draft the creative brief.',copy:'Waiting for the scheduled worker to draft the caption.',affiliate:'Record the verified ShopMy link in ShopMy attribution below.',image:'Import finished artwork, view it, then attach the reviewed image.',quality:'Ready for the separate combined quality review. This page cannot approve it.',distribution:'Approved campaigns are published to the website in Executive Command Center. Nothing is published from this page, and social posting is not built.'};
 // Stored task results can outlive the evidence they were based on. Only the live database answer counts as
 // reviewed or ready; without one (an older database or a failed check) the result is shown as unverified.
 const gateFor=c=>gates?.get(c.id),changed=g=>!!g?.missing?.some(m=>m==='product'||m==='campaign');
-const confirmed=(kind,c)=>kind==='quality'?gateFor(c)?.approved===true:kind==='distribution'?gateFor(c)?.ready===true:true;
-const unverifiedNote=c=>{const g=gateFor(c);return !g||g.state==='unknown'?'Live readiness could not be verified, so the stored result is not shown as done.':changed(g)?'The product changed or the campaign was closed after this was recorded.':g.state==='on_hold'?'Approved, but an administrator is holding this campaign.':'The stored result does not match the current evidence. A new combined review is needed.'};
+const confirmed=(kind,c)=>kind==='quality'?gateFor(c)?.approved===true:kind==='distribution'?gateFor(c)?.publication?.state==='live':true;
+const unverifiedNote=(c,kind)=>{const g=gateFor(c);return kind==='distribution'&&g?.ready===true?'It was published before, but it is not confirmed as showing on the website now.':!g||g.state==='unknown'?'Live readiness could not be verified, so the stored result is not shown as done.':changed(g)?'The product changed or the campaign was closed after this was recorded.':g.state==='on_hold'?'Approved, but an administrator is holding this campaign.':'The stored result does not match the current evidence. A new combined review is needed.'};
 function nextFor(c){
  const g=gateFor(c),kind=steps.find(([k])=>taskFor(c,k)?.status!=='done'||!confirmed(k,c))?.[0]||'distribution';
  if(changed(g))return 'The product changed or the campaign was closed. Press “Assign to executive again” in Executive Command Center, then add the artwork and ShopMy link again.';
- if(taskFor(c,kind)?.status==='done'&&!confirmed(kind,c))return unverifiedNote(c)+' Check it in Executive Command Center.';
+ if(taskFor(c,kind)?.status==='done'&&!confirmed(kind,c))return unverifiedNote(c,kind)+' Check it in Executive Command Center.';
  return nextStep[kind];
 }
 let pendingUpload=null,leftovers=[];
@@ -101,7 +101,7 @@ function render(){
  const image=tasks.find(t=>t.campaign_id===c.id&&t.kind==='image');
  $('brief').append(el('strong',c.product?.name||c.id),el('p','Image: '+(image?.status||'pending')+' · ShopMy: '+(affiliate?.status||'pending'),'muted'));
  if(String(c.product?.url||'').startsWith('https://')){const a=el('a','Open exact product');a.href=c.product.url;a.target='_blank';a.rel='noopener noreferrer';$('brief').append(a)}
- for(const [kind,label] of steps){const t=taskFor(c,kind),recorded=t?.status==='done',done=recorded&&confirmed(kind,c),li=el('li'),head=el('div','','itemhead');head.append(el('strong',label),el('span',done?(kind==='distribution'?'Recorded':'Done'):recorded?(gateFor(c)&&gateFor(c).state!=='unknown'?'Not current':'Unverified'):t?.status==='blocked'?'Blocked':'Waiting','pill '+(done?'good':'warning')));li.append(head);if(recorded&&!done)li.append(el('p',unverifiedNote(c),'muted'));else if(!done&&t?.reason)li.append(el('p',t.reason,'muted'));$('handoff').append(li)}
+ for(const [kind,label] of steps){const t=taskFor(c,kind),recorded=t?.status==='done',done=recorded&&confirmed(kind,c),li=el('li'),head=el('div','','itemhead');head.append(el('strong',label),el('span',done?(kind==='distribution'?'Live on website':'Done'):recorded?(gateFor(c)&&gateFor(c).state!=='unknown'?'Not current':'Unverified'):t?.status==='blocked'?'Blocked':'Waiting','pill '+(done?'good':'warning')));li.append(head);if(recorded&&!done)li.append(el('p',unverifiedNote(c,kind),'muted'));else if(!done&&t?.reason)li.append(el('p',t.reason,'muted'));$('handoff').append(li)}
  $('next-step').textContent='Next: '+nextFor(c);
  if(Array.isArray(creative?.output?.shots)){const ul=el('ul');creative.output.shots.forEach(s=>ul.append(el('li',String(s))));$('brief').append(ul)}
  const outputs=assets.filter(a=>a.campaign_id===c.id);for(const a of outputs){const row=assetCard(a);if(stale(a,c))row.append(el('p','Stale product revision — cannot attach. Import artwork made for the current product.','muted'));else if(attached(a,c))row.append(el('span','Reviewed and attached','pill good'));else row.append(el('span','Awaiting review','pill warning'));$('artwork').append(row)}

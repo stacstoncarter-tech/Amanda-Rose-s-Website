@@ -30,6 +30,10 @@ async function setup({locks=true,viewport,skew=0,life=3600}={}){
   if(name==='user')return ok({id:uid,email:uid+'@x.test'});
   if(name==='shop_admins')return ok(b.admins.has(uid)?[{user_id:uid}]:[]);
   if(!b.admins.has(uid))return ok([]);
+  if(p.includes('/rose-campaign-public/')){if(name==='delete')b.problems=[];return ok({})}
+  if(name==='rose_exec_release_problems')return ok({files:b.problems||[],next:null});
+  if(name==='rose_exec_release_prepare')return ok({release_id:'r1',state:'preparing',source_path:'campaigns/art.png',public_path:'d'.repeat(64)+'.png',size:png.length,mimetype:'image/png'});
+  if(name==='rose_exec_release_publish')return ok({state:'live',replaced:[]});if(name==='rose_exec_release_takedown')return ok({state:'down',public_path:'e'.repeat(64)+'.png'});
   if(p.includes('/storage/')){const key=decodeURIComponent(p.split('rose-executive-assets/')[1]);
    if(name==='put'){if(b.objects.has(key))return ok({statusCode:'409',error:'Duplicate',message:'exists'},400);b.objects.set(key,{body:req.postDataBuffer(),type:req.headers()['content-type']});return ok({})}
    if(name==='delete'){if(b.assets.some(a=>a.object_path===key))return ok({message:'Object not found'},400);b.objects.delete(key);return ok({})}
@@ -158,11 +162,11 @@ check('Creative Production opens for the new administrator after an unseen sign-
 check('Creative Production still says signed out after an ordinary sign-out elsewhere',async b=>{const page=await b.page();await open(page);const r=await unseen(page,null,'notified',true,'#reference-note');assert.equal(r.status,'Signed out.')});
 
 // Executive Command Center: every action belongs to the administrator the page was drawn for.
-const WRITES=['rose_exec_review_campaign','rose_exec_enqueue','rose_exec_tick','rose_exec_register'],writes=b=>b.log.filter(x=>WRITES.includes(x.name)||x.method==='PATCH').map(x=>x.name+' by '+x.uid);
+const WRITES=['put','delete','rose_exec_release_prepare','rose_exec_release_publish','rose_exec_release_takedown','rose_exec_review_campaign','rose_exec_enqueue','rose_exec_tick','rose_exec_register'],writes=b=>b.log.filter(x=>WRITES.includes(x.name)||x.method==='PATCH').map(x=>x.name+' by '+x.uid);
 const TYPED='typed evidence checked by the first administrator',card='#campaigns article:first-child ',approve=page=>page.locator(card).getByRole('button',{name:'Approve campaign'}),settled=page=>page.waitForFunction(()=>document.querySelector('#product option[value=p1]')&&!/Working/.test(document.querySelector('#status').textContent));
 const gate=(id,over={})=>({campaign_id:id,ready:false,approved:false,releasable:false,state:'review_required',fingerprint:'f'.repeat(64),missing:[],review:null,preview:{name:'QA Dress',retailer_url:'https://example.com/0',affiliate_url:'https://go.shopmy.us/p/PRIVATE',caption:'PRIVATE caption',artwork_path:'campaigns/art.png'},...over});
 const executive=async(b,artworkLoaded=true)=>{
- b.gates={[C1]:gate(C1),[C2]:gate(C2,{missing:['product']})};for(const c of b.campaigns)c.product_id='p1';b.asset('campaign_image',C1,NOTE,'campaigns/art.png');
+ b.gates={[C1]:gate(C1,{publication:{channel:'website',state:'none',available:true}}),[C2]:gate(C2,{missing:['product'],publication:{channel:'website',state:'live',release_id:'r2',public_path:'PRIVATE.png'}})};b.problems=[{path:'PRIVATE-old.png',release_id:'r0',product:'QA Dress',reason:'ended'}];for(const c of b.campaigns)c.product_id='p1';b.asset('campaign_image',C1,NOTE,'campaigns/art.png');
  const page=await b.page('executive.html');await open(page);await settled(page);
  await page.evaluate(()=>{window.revoked=[];const old=URL.revokeObjectURL;URL.revokeObjectURL=u=>{window.revoked.push(u);old.call(URL,u)}});
  await page.locator(card+'summary',{hasText:'Review exact'}).click();
@@ -175,6 +179,9 @@ const hold=(b,name)=>{let free,replied,caught;const until=new Promise(r=>free=r)
 // Storage writes made by a page raise no event in it, so this is a change the page has not noticed.
 const quietly=(page,value,marked)=>page.evaluate(([k,v,marked])=>{if(marked)localStorage.setItem('rose_admin_signout_v1','elsewhere-'+Math.random());if(v)localStorage.setItem(k,v);else localStorage.removeItem(k)},[KEY,value,marked]);
 const actions={
+ publish:page=>page.locator(card).getByRole('button',{name:'Publish to website'}).click(),
+ 'take down':page=>page.locator('#campaigns').getByRole('button',{name:'Take down'}).click(),
+ 'delete public file':page=>page.locator('#public-files').getByRole('button',{name:'Delete public file'}).click(),
  approve:page=>approve(page).click(),
  reject:page=>page.locator(card).getByRole('button',{name:'Reject',exact:true}).click(),
  reassign:page=>page.locator('#campaigns').getByRole('button',{name:'Assign to executive again'}).click(),
@@ -222,6 +229,11 @@ for(const width of [390,1440]){
   await signIn(page,'two@x.test');await open(page);await says(page,'Signed in.');await page.click('#refresh');await says(page,'Updated and verified.');
   assert.deepEqual(writes(b),['rose_exec_enqueue by one']);
  });
+ for(const step of ['put','rose_exec_release_prepare','rose_exec_release_publish'])check('Executive '+width+'px: a sign-out while publishing waits for '+step+' stops the remaining steps',at,async b=>{
+  const page=await executive(b),free=hold(b,step);await actions.publish(page);await free.reached;const before=writes(b);
+  await page.click('#logout');await shut(page);await signIn(page,'two@x.test');await open(page);await says(page,'Signed in.');free();await page.click('#refresh');await says(page,'Updated and verified.');
+  assert.deepEqual(writes(b),before);assert.equal(before.at(-1),step+' by one');
+ });
  check('Executive '+width+'px: artwork still loading at sign-out is never shown',at,async b=>{
   const page=await executive(b,false),free=hold(b,'get');await page.locator(card).getByRole('button',{name:'Load private artwork'}).click();await free.reached;
   await signOutElsewhere(b);await shut(page);free();await signIn(page);await open(page);await says(page,'Signed in.');assert.equal(await page.locator('#campaigns img[src]').count(),0);
@@ -234,8 +246,9 @@ for(const width of [390,1440]){
   ['on hold',{[C1]:gate(C1,{state:'on_hold',approved:true})},'Done','Not current',/holding this campaign/],
   ['unreadable',{[C1]:gate(C1,{state:'unknown',missing:['evidence']})},'Unverified','Unverified',/could not be verified/],
   ['on an older database',null,'Unverified','Unverified',/could not be verified/],
-  ['when really ready',{[C1]:gate(C1,{state:'ready',approved:true,ready:true})},'Done','Recorded',/Preparation recorded/],
- ])check('Creative '+width+'px '+label+': review shows '+quality+', publication '+publication,at,async b=>{done(b);b.gates=gates;const page=await b.page();await open(page);await page.locator('#handoff li').nth(5).waitFor();assert.deepEqual([await step(page,'Combined quality review'),await step(page,'Publication')],[quality,publication]);const text=await page.locator('#next-step').textContent();assert.match(text,next);if(publication!=='Recorded')assert(!text.includes('Preparation recorded'));if(process.env.SHOT_DIR&&label==='after a product edit')await page.locator('#handoff').screenshot({path:path.join(process.env.SHOT_DIR,'handoff-'+width+'.png')});assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width)});
+  ['when really ready',{[C1]:gate(C1,{state:'ready',approved:true,ready:true})},'Done','Not current',/not confirmed as showing/],
+  ['when live on the website',{[C1]:gate(C1,{state:'ready',approved:true,ready:true,publication:{channel:'website',state:'live'}})},'Done','Live on website',/social posting is not built/],
+ ])check('Creative '+width+'px '+label+': review shows '+quality+', publication '+publication,at,async b=>{done(b);b.gates=gates;const page=await b.page();await open(page);await page.locator('#handoff li').nth(5).waitFor();assert.deepEqual([await step(page,'Combined quality review'),await step(page,'Website publication')],[quality,publication]);const text=await page.locator('#next-step').textContent();assert.match(text,next);if(process.env.SHOT_DIR&&label==='after a product edit')await page.locator('#handoff').screenshot({path:path.join(process.env.SHOT_DIR,'handoff-'+width+'.png')});assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width)});
 }
 
 (async()=>{
