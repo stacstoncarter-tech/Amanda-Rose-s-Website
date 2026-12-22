@@ -1,4 +1,6 @@
 begin;
+-- Object deletes here stand for Storage API calls.
+set local storage.allow_delete_query='true';
 create schema qa;
 create function qa.denied(cmd text,pattern text) returns void language plpgsql as $$
 begin
@@ -37,7 +39,8 @@ begin
  perform qa.denied(qa.reserve(repeat('b',64),52428801),'check constraint');
  perform qa.denied(format('select public.rose_private_image_complete(%L)',h),'upload not found');
  perform qa.denied($q$insert into storage.objects values('rose-private-originals','originals/aa/other.heic','{}')$q$,'row-level security');
- insert into storage.objects values('rose-private-originals',p,'{"size":99,"mimetype":"image/heic"}');
+ perform qa.denied(format('insert into storage.objects values(%L,%L,%L)','rose-private-originals',p,'{"size":52428800,"mimetype":"image/heic"}'),'row-level security');
+ insert into storage.objects values('rose-private-originals',p,'{"size":100,"mimetype":"image/png"}');
  perform qa.denied(format('select public.rose_private_image_complete(%L)',h),'does not match');
  delete from storage.objects where name=p; get diagnostics n=row_count; if n<>1 then raise exception 'Unfinished object not removable'; end if;
  insert into storage.objects values('rose-private-originals',p,'{"size":100,"mimetype":"image/heic"}');
@@ -45,7 +48,9 @@ begin
  if a<>b or a->>'status'<>'pending' then raise exception 'Completion not idempotent'; end if;
  delete from storage.objects where name=p; get diagnostics n=row_count; if n<>0 then raise exception 'Completed original was deletable'; end if;
  update storage.objects set metadata='{}' where name=p; get diagnostics n=row_count; if n<>0 then raise exception 'Original was mutable'; end if;
- if (select status from public.rose_private_image_lookup(array[h]))<>'pending' then raise exception 'Lookup failed'; end if;
+ perform qa.denied(format('select public.rose_private_image_release(%L)',h),'cannot be released');
+ perform qa.denied('select public.rose_private_image_used()','permission denied');
+ if (select status||stored from public.rose_private_image_lookup(array[h]))<>'pendingtrue' then raise exception 'Lookup failed'; end if;
  perform qa.denied('update public.rose_private_images set status=''accepted''','permission denied');
  perform qa.denied('select * from public.rose_private_image_settings','permission denied');
  perform qa.denied(format('select public.rose_private_image_review(%L,''accepted'',''short'')',a->>'id'),'Document');
@@ -73,6 +78,50 @@ insert into storage.objects values('rose-private-originals','originals/ee/'||rep
 set local role authenticated;
 do $$ begin execute qa.reserve(repeat('c',64));
  if (select string_agg(left(sha256,1),'' order by sha256) from public.rose_private_images)<>'ace' then raise exception 'Abandoned reservation cleanup failed'; end if; end $$;
+-- Resuming a day-old reservation keeps it when the next new file triggers cleanup.
+reset role;update public.rose_private_images set updated_at=now()-interval '2 days' where sha256=repeat('c',64);
+set local role authenticated;
+do $$ declare h text:=repeat('c',64); a jsonb; begin
+ execute qa.reserve(h);execute qa.reserve(repeat('7',64));
+ insert into storage.objects values('rose-private-originals','originals/cc/'||h||'.heic','{"size":100,"mimetype":"image/heic"}');
+ -- Wrong details: refused, released through the two-step path, then accepted.
+ perform qa.denied(qa.reserve(h,5,'image/png'),'different file');
+ a:=public.rose_private_image_release(h);
+ if a->>'status'<>'uploading' then raise exception 'Release must ask for the object to be removed first'; end if;
+ delete from storage.objects where name=a->>'object_path';
+ if public.rose_private_image_release(h)->>'status'<>'released' then raise exception 'Release failed'; end if;
+ execute qa.reserve(h,5,'image/png');
+end $$;
+-- An abandoned wrong reservation clears itself.
+reset role;update public.rose_private_images set updated_at=now()-interval '2 days' where sha256=repeat('c',64);
+set local role authenticated;
+do $$ declare h text:=repeat('c',64); p text:='originals/cc/'||repeat('c',64)||'.heic'; a jsonb; begin
+ execute qa.reserve(h);
+ insert into storage.objects values('rose-private-originals',p,'{"size":100,"mimetype":"image/heic"}');
+ perform public.rose_private_image_complete(h);
+end $$;
+-- A completed row whose object vanished is reported, and can be uploaded again.
+reset role;delete from storage.objects where name like 'originals/cc/%';set local role authenticated;
+do $$ declare a jsonb; begin
+ if (select stored from public.rose_private_image_lookup(array[repeat('c',64)])) then raise exception 'Missing object reported as stored'; end if;
+ execute qa.reserve(repeat('c',64)) into a;if a->>'status'<>'uploading' then raise exception 'Missing object cannot be replaced'; end if;
+ perform public.rose_private_image_reserve(repeat('8',64),1,'image/png',E'\x01\x02\u202E',gen_random_uuid(),'file',null);
+ if (select original_name from public.rose_private_images where sha256=repeat('8',64))<>'unnamed' then raise exception 'Control-only name'; end if;
+end $$;
+-- The cap counts stored bytes even where the size policy is not applied, and objects without a row.
 reset role;
+update storage.objects set metadata='{"size":52428800}' where name like 'originals/ee/%';
+insert into storage.objects values('rose-private-originals','stray','{"size":3000}');
+do $$ begin
+ if public.rose_private_image_used()<>(select sum(byte_size) from public.rose_private_images)-5+52428800+3000 then raise exception 'Cap ignores stored bytes: %',public.rose_private_image_used(); end if;
+end $$;
+update public.rose_private_image_settings set max_total_bytes=52430000;
+set local role authenticated;
+select qa.denied(qa.reserve(repeat('9',64),1),'limit reached');
+reset role;
+do $$ begin
+ if has_table_privilege('service_role','public.rose_private_images','select') or exists(select 1 from pg_proc p where p.proname like 'rose\_private\_image\_%' and has_function_privilege('service_role',p.oid,'execute')) then
+  raise exception 'service_role was granted access without a consumer'; end if;
+end $$;
 do $$ begin if (select public from storage.buckets where id='rose-private-originals') then raise exception 'Bucket is public'; end if; end $$;
 rollback;

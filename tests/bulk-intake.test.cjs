@@ -47,6 +47,19 @@ test('rejects encrypted, zip64, multipart, damaged and oversized archives',async
  await assert.rejects(open([f],{},{...L,archiveBytes:30}),code('zip_size'));
  await assert.rejects(open([f,f],{},{...L,expandedBytes:f.data.length+1}),code('zip_bomb'));
 });
+test('reads names with and without the UTF-8 flag and strips disguising characters',async()=>{
+ const d=png(),name=async(n,flags)=>(await open([{name:n,data:d,flags}])).entries[0].name;
+ assert.equal(await name(Buffer.from('Fête 写真.png'),0),'Fête 写真.png');
+ assert.equal(await name(Buffer.from('Fête.png'),0x800),'Fête.png');
+ assert.equal(await name(Buffer.from([0x46,0x88,0x74,0x65,0xe1,0xff,0x2e,0x70,0x6e,0x67]),0),'Fêteß\u00a0.png');
+ assert.equal(await name('\u202egnp.exe.png',0x800),'gnp.exe.png');
+ assert.equal(core.cleanName('\x01\x02'),'unnamed');assert.equal(core.cleanName('a\0b.png'),'ab.png');
+});
+test('rejects entries hidden inside another entry extra field',async()=>{
+ const inner=png(3),hidden=zip([{name:'in.png',data:inner}]).subarray(0,30+6+require('node:zlib').deflateRawSync(inner).length),d=png(4),pad=Buffer.alloc(d.length+99); // past where the directory alone says out.png ends
+ await assert.rejects(open([{name:'out.png',data:d,extra:Buffer.concat([pad,hidden])},{name:'in.png',data:inner,offset:30+7+pad.length}]),code('zip_bomb'));
+ assert.equal((await open([{name:'out.png',data:d,extra:Buffer.alloc(20)},{name:'b.png',data:inner}])).entries.length,2);
+});
 test('rejects bombs, overlaps and false sizes',async()=>{
  const zeros=Buffer.alloc(8*1048576),f={name:'a.png',data:png(2,64)};
  await assert.rejects(open([{name:'bomb.png',data:zeros}]),code('zip_bomb'));

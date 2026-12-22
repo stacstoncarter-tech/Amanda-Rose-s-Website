@@ -9,8 +9,18 @@ grant select on public.shop_admins to authenticated;
 create policy own on public.shop_admins for select to authenticated using(user_id=auth.uid());
 insert into public.shop_admins values('00000000-0000-0000-0000-00000000000a');
 create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
-create table storage.objects(bucket_id text,name text,metadata jsonb,primary key(bucket_id,name));
+create table storage.objects(bucket_id text references storage.buckets(id),name text,metadata jsonb,primary key(bucket_id,name));
 alter table storage.objects enable row level security;
 grant select,insert,update,delete on storage.objects to anon,authenticated;
 alter default privileges in schema public grant all on tables to anon,authenticated,service_role;
 alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
+-- Mirrors the delete guard in current Supabase Storage. The Storage API sets the flag; SQL callers do not.
+create function storage.protect_delete() returns trigger language plpgsql as $$
+begin
+ if coalesce(current_setting('storage.allow_delete_query',true),'false')<>'true' then
+  raise exception 'Direct deletion from storage tables is not allowed. Use the Storage API instead.' using errcode='42501';
+ end if;
+ return null;
+end $$;
+create trigger protect_buckets_delete before delete on storage.buckets for each statement execute function storage.protect_delete();
+create trigger protect_objects_delete before delete on storage.objects for each statement execute function storage.protect_delete();

@@ -13,8 +13,8 @@ function zip(files,{comment='',patchEnd}={}){
  const local=[],central=[];let at=0;
  for(const f of files){
   const name=Buffer.from(f.name),method=f.method??8,packed=f.packed??(method===8?zlib.deflateRawSync(f.data):f.data),size=f.size??f.data.length,crc=f.crc??crc32(f.data),flags=f.flags??0x800;
-  const lname=Buffer.from(f.localName??f.name),offset=f.offset??at;
-  const l=Buffer.concat([u32(0x04034b50),u16(20),u16(flags),u16(f.localMethod??method),u32(0),u32(crc),u32(packed.length),u32(size),u16(lname.length),u16(0),lname,packed]);
+  const lname=Buffer.from(f.localName??f.name),offset=f.offset??at,extra=f.extra??Buffer.alloc(0);
+  const l=Buffer.concat([u32(0x04034b50),u16(20),u16(flags),u16(f.localMethod??method),u32(0),u32(crc),u32(packed.length),u32(size),u16(lname.length),u16(extra.length),lname,extra,packed]);
   central.push(Buffer.concat([u32(0x02014b50),u16(f.unix?0x314:20),u16(20),u16(flags),u16(method),u32(0),u32(crc),u32(f.cdPacked??packed.length),u32(size),u16(name.length),u16(0),u16(0),u16(0),u16(0),u32(f.unix?(f.unix<<16)>>>0:0),u32(offset),name]));
   local.push(l);at+=l.length;
  }

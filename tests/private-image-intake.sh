@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${PGURL:?Set PGURL to a disposable local server}"
 case "$PGURL" in *@127.0.0.1:*|*@localhost:*) ;; *) echo 'Refusing: local servers only' >&2; exit 2;; esac
-db="rose_intake_$$"; q() { psql -X -q -v ON_ERROR_STOP=1 "$PGURL/$db" "$@"; }
+db="rose_intake_$$"; q() { psql -X -q -o /dev/null -v ON_ERROR_STOP=1 "$PGURL/$db" "$@"; }
+v() { psql -X -q -At -v ON_ERROR_STOP=1 "$PGURL/$db" -c "$1"; }
 psql -X -q "$PGURL/postgres" -c "create database $db"
 trap 'psql -X -q "$PGURL/postgres" -c "drop database $db with (force)"' EXIT
 q -f tests/private-image-intake-stub.sql
@@ -21,11 +22,18 @@ r=$( (race "$h1" & race "$h2" & wait) | sort | xargs )
 [ "$r" = "no ok" ] || { echo "cap race failed: $r"; exit 1; }
 q -c "delete from public.rose_private_images; update public.rose_private_image_settings set max_total_bytes=100000"
 r=$( (race "$h1" & race "$h1" & wait) | sort | xargs )
-[ "$r $(q -Atc 'select count(*) from public.rose_private_images')" = "ok ok 1" ] || { echo "duplicate race failed: $r"; exit 1; }
+[ "$r $(v 'select count(*) from public.rose_private_images')" = "ok ok 1" ] || { echo "duplicate race failed: $r"; exit 1; }
 
 if q -f database/private_image_intake_rollback.sql >/dev/null 2>&1; then echo 'rollback ran with records present'; exit 1; fi
 q -c "delete from public.rose_private_images"
 q -f database/private_image_intake_rollback.sql
-[ "$(q -Atc "select count(*) from pg_proc where proname like 'rose\_private\_image%'")" = 0 ]
+[ "$(v "select count(*) from pg_proc where proname like 'rose\_private\_image%'")" = 0 ]
+[ "$(v "select count(*) from storage.buckets where id='rose-private-originals'")" = 1 ]
+# The bucket survives rollback: a changed one must be refused, an unchanged one reused.
+for change in 'public=true' 'file_size_limit=1' "allowed_mime_types=array['image/svg+xml']" 'file_size_limit=null'; do
+ q -c "update storage.buckets set $change"
+ if q -f database/private_image_intake.sql >/dev/null 2>&1; then echo "accepted a bucket with $change"; exit 1; fi
+ q -c "update storage.buckets set public=false,file_size_limit=52428800,allowed_mime_types=array['image/heif','image/heic','image/webp','image/png','image/jpeg']"
+done
 q -f database/private_image_intake.sql
 echo 'PASS: private intake roles, reservation, object match, cap, races, review, rollback guard and reapply.'

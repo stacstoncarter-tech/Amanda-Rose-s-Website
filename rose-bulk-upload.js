@@ -3,46 +3,66 @@ const $=id=>document.getElementById(id),session=window.RoseAdminSession,core=win
 const el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text||'';if(cls)n.className=cls;return n};
 const say=s=>{$('status').textContent=s},mb=n=>n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';
 const label={checking:'Checking',ready:'Ready',duplicate:'Duplicate',uploading:'Uploading',saved:'Saved',failed:'Failed',rejected:'Not accepted'};
-let current=null,items=[],hashes=new Map(),batch=crypto.randomUUID(),running=false,stop=new AbortController(),checks=Promise.resolve(),pending=null;
+const stopped=()=>new DOMException('Stopped','AbortError'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let current=null,owner='',items=[],hashes=new Map(),batch=crypto.randomUUID(),run=null,stop=new AbortController(),checks=Promise.resolve(),pending=null;
 
+// ensure() returns null both when the session is gone and when it could not be checked.
+// A stored session that survived means the latter: wait briefly, then pause instead of signing out.
+async function verify(){
+ for(const wait of [1000,3000,0]){
+  const s=await session.ensure();if(s||!session.read()||!wait)return s;
+  await sleep(wait);if(!session.read())return null;
+ }
+}
 async function getToken(force){
- if(current&&!force&&current.expires_at-Date.now()>300000)return current.access_token;
- pending??=session.ensure().finally(()=>{pending=null});
- const generation=stop,s=await pending;if(generation.signal.aborted)throw new DOMException('Stopped','AbortError');
- if(!s){current=null;showAccess(false);const e=Error('Sign in again, then retry');e.signedOut=true;throw e}
- current=s;return s.access_token;
+ if(current&&!force&&current.expires_at-Date.now()>60000)return current.access_token;
+ pending??=verify().finally(()=>{pending=null});
+ const generation=stop,s=await pending;if(generation.signal.aborted)throw stopped();
+ if(s){current=s;return s.access_token}
+ current=null;const gone=!session.read();
+ if(gone&&!$('workspace').hidden){showAccess(false);$('email').focus()}
+ throw Object.assign(Error(gone?'Your session ended. Sign in to continue; your list is kept.':'Could not confirm your session. Check the connection, then continue.'),{pause:true});
 }
 const store=window.RoseImageStorage.supabaseAdapter(window.ROSE_SUPABASE,getToken);
 function showAccess(ok){$('auth').hidden=ok;$('workspace').hidden=!ok;$('mode').textContent=ok?'Private workspace':'Sign in required'}
 function reset(){
- stop.abort();stop=new AbortController();checks=Promise.resolve();items=[];hashes=new Map();batch=crypto.randomUUID();running=false;
- for(const id of ['list','usage'])$(id).replaceChildren();for(const id of ['photos','archive','note','password'])$(id).value='';render();
+ stop.abort();run?.abort();run=null;stop=new AbortController();checks=Promise.resolve();items=[];hashes=new Map();batch=crypto.randomUUID();
+ $('list').replaceChildren();$('announce').textContent='';for(const id of ['photos','archive','note','password'])$(id).value='';render();
 }
-function lock(){current=null;reset();showAccess(false)}
+function lock(){current=null;owner='';reset();$('usage').textContent='';showAccess(false)}
 
+// Screen readers hear at most one summary every five seconds.
+let quiet=null;
+function announce(){quiet??=setTimeout(()=>{quiet=null;const t=items.length?$('summary').textContent:'';if($('announce').textContent!==t)$('announce').textContent=t},5000)}
 function render(){
  const c={};for(const i of items)c[i.state]=(c[i.state]||0)+1;
- $('summary').textContent=items.length?Object.keys(label).filter(k=>c[k]).map(k=>c[k]+' '+label[k].toLowerCase()).join(' · '):'No images selected.';
- $('start').disabled=running||!c.ready;$('start').textContent=c.ready?'Upload '+c.ready+(c.ready===1?' image':' images'):'Upload';
- $('retry').hidden=!c.failed;$('retry').disabled=running;$('clear').disabled=running||!items.length;
+ const text=items.length?Object.keys(label).filter(k=>c[k]).map(k=>c[k]+' '+label[k].toLowerCase()).join(' · '):'No images selected.';
+ if($('summary').textContent!==text){$('summary').textContent=text;announce()}
+ $('start').disabled=!!run||!c.ready;$('start').textContent=c.ready?'Upload '+c.ready+(c.ready===1?' image':' images'):'Upload';
+ // Buttons never move or vanish, so a second click cannot land on a different one.
+ $('cancel').disabled=!run;$('retry').disabled=!!run||!c.failed;$('clear').disabled=!!run||!items.length;
+ for(const i of items)i.fix.disabled=!!run;
  const live=items.filter(i=>['ready','uploading','saved','failed'].includes(i.state)),total=live.reduce((n,i)=>n+i.size,0);
- $('progress').value=total?live.reduce((n,i)=>n+i.size*(i.state==='saved'?1:i.progress||0),0)/total:0;
+ $('progress').value=total?live.reduce((n,i)=>n+i.size*(i.state==='saved'?1:i.state==='uploading'?i.progress||0:0),0)/total:0;
 }
 function paint(i){
  i.pill.textContent=label[i.state];i.pill.className='pill'+(i.state==='saved'?' good':['failed','rejected'].includes(i.state)?' warning':'');
- i.info.textContent=[i.type&&core.EXT[i.type].toUpperCase(),i.size&&mb(i.size),i.state==='uploading'&&Math.round((i.progress||0)*100)+'%',i.message].filter(Boolean).join(' · ');render();
+ i.info.textContent=[i.type&&core.EXT[i.type].toUpperCase(),i.size&&mb(i.size),i.state==='uploading'&&Math.round((i.progress||0)*100)+'%',i.message].filter(Boolean).join(' · ');
+ i.fix.hidden=!(i.state==='failed'&&i.conflict);
 }
 function add(name,source,open,size){
- const i={name,source,open,size,state:'checking',message:'',row:el('article','','item')};
- const head=el('div','','itemhead');i.pill=el('span','','pill');i.info=el('p','','muted');head.append(el('strong',name),i.pill);i.row.append(head,i.info);
- $('list').append(i.row);items.push(i);paint(i);return i;
+ const i={name:core.cleanName(name),source,open,size,state:'checking',message:'',row:el('article','','item')};
+ const head=el('div','','itemhead');i.pill=el('span','','pill');i.info=el('p','','muted');head.append(el('strong',i.name),i.pill);
+ i.fix=el('button','Reset and retry','secondary');i.fix.type='button';i.fix.onclick=()=>repair(i);
+ i.row.append(head,i.info,i.fix);$('list').append(i.row);items.push(i);paint(i);return i;
 }
-const set=(i,state,message='')=>{i.state=state;i.message=message;paint(i)};
-const saved=s=>s&&s!=='uploading';
+const set=(i,state,message='')=>{i.state=state;i.message=message;paint(i);render()};
+// Once this page has started a file, finding it stored means this upload worked, even if a reply was lost.
+const done=i=>i.attempted?set(i,'saved'):set(i,'duplicate','Already in the private library');
 
 // One file at a time: hashing holds a whole file in memory.
 function check(i){
- const signal=stop.signal;
+ const signal=stop.signal;set(i,'checking');
  checks=checks.then(async()=>{
   if(signal.aborted)return;
   try{
@@ -51,72 +71,108 @@ function check(i){
     if(hashes.has(meta.sha256)){Object.assign(i,{type:meta.type,size:meta.size});return set(i,'duplicate','Same image as '+hashes.get(meta.sha256).name+' in this batch')}
     Object.assign(i,meta,{path:core.objectPath(meta.sha256,meta.type)});hashes.set(i.sha256,i);
    }
-   const found=await store.lookup([i.sha256],signal);
-   if(signal.aborted)return;
-   if(saved(found?.[0]?.status))return set(i,'duplicate','Already in the private library');
-   set(i,'ready',found?.length?'Resumes an unfinished upload':'');
+   const row=(await store.lookup([i.sha256],signal))?.[0];if(signal.aborted)return;
+   if(row&&row.status!=='uploading'&&row.stored)return done(i);
+   set(i,'ready',!row?'':row.status==='uploading'?'Resumes an unfinished upload':'Stored file is missing and will be uploaded again');
   }catch(e){
    if(signal.aborted)return;
    if(e instanceof core.IntakeError||!i.sha256)set(i,'rejected',e instanceof core.IntakeError?e.message:'File could not be read');
-   else set(i,'failed',e.message);
+   else{set(i,'failed',e.message);if(e.pause)say(e.message)}
   }
  });
  return checks;
 }
-function room(n){const left=core.LIMITS.batchFiles-items.length;if(n>left){say('A batch can hold '+core.LIMITS.batchFiles+' images. Upload and clear this batch first.');return false}return true}
+// Files that were never candidates do not use up the batch.
+function room(n){
+ if(items.filter(i=>i.state!=='rejected').length+n<=core.LIMITS.batchFiles)return true;
+ say('A batch can hold '+core.LIMITS.batchFiles+' images. Upload and clear this batch first, or choose fewer.');return false;
+}
 function choose(files){if(!room(files.length))return;say('');for(const f of files)check(add(f.name,'file',async()=>f,f.size))}
 async function chooseZip(file){
  const signal=stop.signal;say('Reading ZIP…');
  try{
-  const z=await core.openZip(file);if(signal.aborted||!room(z.entries.length+z.skipped.length))return;
+  const z=await core.openZip(file);if(signal.aborted||!room(z.entries.length))return;
   for(const x of z.entries)check(add(x.name,'zip',()=>core.extract(x),x.size));
   for(const x of z.skipped)set(add(x.name,'zip',null,0),'rejected',x.reason);
-  say(z.entries.length+' images found in ZIP.');
+  say(z.entries.length+(z.entries.length===1?' image':' images')+' found in ZIP.');
  }catch(e){if(!signal.aborted)say(e instanceof core.IntakeError?e.message+'.':'ZIP could not be read.')}
 }
 async function transfer(i,signal){
- const row=await store.reserve(i,signal);if(saved(row.status))return set(i,'duplicate','Already in the private library');
- const blob=await i.open();
- if(await store.put(i,blob,p=>{i.progress=p;paint(i)},signal)==='exists'){
+ const row=await store.reserve(i,signal);if(row.status!=='uploading')return done(i);
+ i.attempted=true;const blob=await i.open(),progress=p=>{if(signal.aborted)return;i.progress=p;paint(i);render()};
+ if(await store.put(i,blob,progress,signal)==='exists'){
   // An earlier attempt stored something at this path. Accept it only if the server confirms it matches.
-  try{await store.complete(i,signal)}
-  catch(e){if(!/does not match/.test(e.message))throw e;await store.discard(i,signal);await store.put(i,blob,p=>{i.progress=p;paint(i)},signal);await store.complete(i,signal)}
- }else await store.complete(i,signal);
- set(i,'saved');
+  try{await store.complete(i,signal);return set(i,'saved')}
+  catch(e){if(!/does not match/.test(e.message))throw e}
+  await store.discard(i.path,signal);await store.put(i,blob,progress,signal);
+ }
+ await store.complete(i,signal);if(!signal.aborted)set(i,'saved');
 }
-async function upload(){
- if(running)return;running=true;const signal=stop.signal,queue=items.filter(i=>i.state==='ready');let halted='';
- for(const i of queue){i.batch=batch;i.note=$('note').value.trim()||null}
+// Stops waiting as soon as the run is cancelled, even if a sign-in check is hanging.
+const until=(p,signal)=>new Promise((resolve,reject)=>{const no=()=>reject(stopped());if(signal.aborted)return no();signal.addEventListener('abort',no,{once:true});p.then(resolve,reject).finally(()=>signal.removeEventListener('abort',no))});
+async function upload(queue){
+ queue=queue.filter(i=>i.state==='ready');if(run||!queue.length)return;
+ const mine=run=new AbortController(),signal=mine.signal;let halted='';say('');render();
+ for(const i of queue){i.batch=batch;i.note=$('note').value.trim()||null;i.started=true;i.conflict=false}
  async function worker(){
   for(let i;!halted&&!signal.aborted&&(i=queue.shift());){
    for(let attempt=1;;attempt++){
-    i.progress=0;set(i,'uploading');
-    try{await transfer(i,signal);break}
+    i.progress=0;set(i,'uploading',attempt>1?'Retrying':'');
+    try{await until(transfer(i,signal),signal);break}
     catch(e){
-     if(signal.aborted)return;
-     if(e.retry&&attempt<3){set(i,'uploading','Retrying');await new Promise(r=>setTimeout(r,500*2**attempt));if(signal.aborted)return;continue}
-     set(i,'failed',e.message);if(e.signedOut||/storage limit reached|intake is disabled/i.test(e.message))halted=e.message;break;
+     if(signal.aborted){if(items.includes(i)&&i.state==='uploading')set(i,'ready','Stopped');return}
+     if(e.pause){halted=e.message;set(i,'ready','Paused');break}
+     if(e.retry&&attempt<3){await until(sleep(500*2**attempt),signal).catch(()=>{});if(!signal.aborted)continue;set(i,'ready','Stopped');return}
+     i.conflict=/different file/.test(e.message);
+     set(i,'failed',i.conflict?'An unfinished upload of this image has different details':e.message);
+     if(/storage limit reached|intake is disabled|administrator access/i.test(e.message))halted=e.message+'.';break;
     }
    }
   }
  }
- await Promise.all([worker(),worker()]);if(signal.aborted)return;
- running=false;render();const bad=items.filter(i=>i.state==='failed').length;
- say(halted||(bad?bad+' could not be uploaded. Retry when ready.':'Upload finished.'));
+ await Promise.all([worker(),worker()]);if(run!==mine)return;
+ run=null;render();const bad=items.filter(i=>i.state==='failed').length;
+ say(signal.aborted?'Upload cancelled. Finished images are saved.':halted||(bad?bad+' could not be uploaded. Retry when ready.':'Upload finished.'));
+ if(signal.aborted&&!$('start').disabled)$('start').focus();
  if(current)usage().catch(()=>{});
 }
+async function repair(i){
+ if(run)return;const signal=stop.signal;i.fix.disabled=true;
+ try{
+  const r=await store.release(i,signal);
+  if(r.status==='uploading'){await store.discard(r.object_path,signal);await store.release(i,signal)}
+  if(signal.aborted)return;i.conflict=false;await check(i);upload([i]);
+ }catch(e){if(!signal.aborted){say(e.message);i.fix.disabled=false}}
+}
 async function usage(){const signal=stop.signal,u=await store.usage(signal);if(signal.aborted)return;$('usage').textContent=store.name+': '+mb(u.used_bytes)+' of '+mb(u.max_total_bytes)+' used'+(u.unfinished?' · '+u.unfinished+' unfinished (select the same images again to finish)':'')+(u.enabled?'':' · Intake is disabled')}
-async function enter(){const signal=stop.signal,s=await session.ensure();if(signal.aborted)return;current=s;showAccess(!!s);if(s)await usage()}
+async function enter(){
+ const signal=stop.signal,s=await verify();if(signal.aborted)return false;
+ if(!s){showAccess(false);if(session.read())throw Error('Could not confirm your session. Reload to try again.');return false}
+ // A kept list belongs to whoever built it.
+ if(owner&&s.email!==owner)reset();
+ current=s;owner=s.email;showAccess(true);usage().catch(e=>{if(e.name!=='AbortError')say(e.message)});return true;
+}
 
-$('login').onsubmit=async e=>{e.preventDefault();try{await session.signIn($('email').value,$('password').value);$('password').value='';say('');await enter()}catch(e){$('password').value='';say(e.message)}};
-$('logout').onclick=async()=>{lock();await session.signOut();say('Signed out.')};
+$('login').onsubmit=async e=>{
+ e.preventDefault();
+ try{
+  await session.signIn($('email').value,$('password').value);$('password').value='';say('');if(!await enter())return;
+  const waiting=items.some(i=>i.state==='ready');if(waiting)say('Signed in. Your list is ready to continue.');
+  $(waiting&&!$('start').disabled?'start':'photos').focus();
+ }catch(e){$('password').value='';say(e.message)}
+};
+$('logout').onclick=async()=>{lock();$('email').focus();await session.signOut();say('Signed out.')};
 $('photos').onchange=e=>{const f=[...e.target.files];e.target.value='';choose(f)};
 $('archive').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)chooseZip(f)};
-$('start').onclick=upload;
-$('retry').onclick=async()=>{await Promise.all(items.filter(i=>i.state==='failed').map(check));if(items.some(i=>i.state==='ready'))upload()};
+$('start').onclick=()=>upload([...items]);
+$('cancel').onclick=()=>run?.abort();
+$('retry').onclick=async()=>{
+ const signal=stop.signal,again=items.filter(i=>i.state==='failed');await Promise.all(again.map(check));
+ if(!signal.aborted)upload(again.filter(i=>i.started));
+};
 $('clear').onclick=()=>{reset();say('');usage().catch(e=>say(e.message))};
 // Signing out in another tab clears this one too.
-addEventListener('storage',()=>{if(current&&!session.read()){lock();say('Signed out.')}});
-addEventListener('beforeunload',e=>{if(running)e.preventDefault()});
+addEventListener('storage',()=>{if((current||owner)&&!session.read()){lock();say('Signed out.')}});
+addEventListener('beforeunload',e=>{if(run)e.preventDefault()});
 render();enter().catch(e=>say(e.message));
 })();

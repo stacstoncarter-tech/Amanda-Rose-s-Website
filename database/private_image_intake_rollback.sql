@@ -1,3 +1,6 @@
+-- The empty rose-private-originals bucket is left in place, because Supabase Storage blocks SQL deletes from its
+-- tables. Remove it in the Storage dashboard or with the Storage API (DELETE /storage/v1/bucket/rose-private-originals).
+-- Leaving it is harmless: it stays private with no access policies, and reapplying the migration reuses it.
 -- Refuses to run while any image record or stored original exists. Export and remove those deliberately first.
 begin;
 do $$ begin
@@ -8,10 +11,9 @@ end $$;
 drop policy rose_private_originals_read on storage.objects;
 drop policy rose_private_originals_insert on storage.objects;
 drop policy rose_private_originals_delete_unfinished on storage.objects;
-drop function public.rose_private_image_review(uuid,text,text),public.rose_private_image_complete(text),
+drop function public.rose_private_image_review(uuid,text,text),public.rose_private_image_complete(text),public.rose_private_image_release(text),
  public.rose_private_image_reserve(text,bigint,text,text,uuid,text,text),public.rose_private_image_usage(),
- public.rose_private_image_lookup(text[]),public.rose_private_image_admin();
+ public.rose_private_image_lookup(text[]),
+ public.rose_private_image_used(),public.rose_private_image_stored(public.rose_private_images),public.rose_private_image_admin();
 drop table public.rose_private_images,public.rose_private_image_settings;
--- Supabase blocks direct bucket deletion on some versions; if so, delete the empty bucket in the dashboard.
-delete from storage.buckets where id='rose-private-originals';
 commit;

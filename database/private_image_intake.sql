@@ -10,9 +10,26 @@
 -- Librarian contract: read rows with status='pending', download object_path from the private bucket,
 -- verify sha256, then record the decision with rose_private_image_review. 'pending' is not permission to
 -- use a likeness or to publish. No Librarian code exists in this repository, so the consumer is unverified.
+-- An unattended Librarian cannot use this yet: rose_private_image_review requires a signed-in shop_admins
+-- member, and service_role has neither execute on it nor any privilege on these tables. Such a consumer would
+-- need select on rose_private_images, read access to this bucket, and its own review function that records
+-- which worker decided. Add those with the consumer, not before it.
+--
+-- Recovery: rose_private_image_release clears an unfinished reservation, including one with wrong size or type.
+-- A completed original is immutable here. If its bytes turn out not to match the checksum, reject it in review;
+-- freeing that checksum then needs the project owner (Storage API delete plus SQL).
 begin;
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
-values('rose-private-originals','rose-private-originals',false,52428800,array['image/jpeg','image/png','image/webp','image/heic','image/heif']);
+values('rose-private-originals','rose-private-originals',false,52428800,array['image/jpeg','image/png','image/webp','image/heic','image/heif'])
+on conflict(id) do nothing;
+-- A bucket left by an earlier rollback is reused only if it is still private with the same limits.
+do $$ begin
+ if not exists(select 1 from storage.buckets b where b.id='rose-private-originals' and b.public is false and b.file_size_limit=52428800
+  and b.allowed_mime_types @> array['image/jpeg','image/png','image/webp','image/heic','image/heif']
+  and b.allowed_mime_types <@ array['image/jpeg','image/png','image/webp','image/heic','image/heif']) then
+  raise exception 'Existing rose-private-originals bucket is public or has different limits';
+ end if;
+end $$;
 
 create table public.rose_private_image_settings(
  id boolean primary key default true check(id),
@@ -21,7 +38,7 @@ create table public.rose_private_image_settings(
 );
 insert into public.rose_private_image_settings default values;
 alter table public.rose_private_image_settings enable row level security;
-revoke all on public.rose_private_image_settings from public,anon,authenticated;
+revoke all on public.rose_private_image_settings from public,anon,authenticated,service_role;
 
 create table public.rose_private_images(
  id uuid primary key default gen_random_uuid(),
@@ -42,17 +59,20 @@ create table public.rose_private_images(
 );
 create index rose_private_images_status_idx on public.rose_private_images(status,created_at);
 alter table public.rose_private_images enable row level security;
-revoke all on public.rose_private_images from public,anon,authenticated;
+revoke all on public.rose_private_images from public,anon,authenticated,service_role;
 grant select on public.rose_private_images to authenticated;
 create policy rose_private_images_admin_read on public.rose_private_images for select to authenticated
  using(exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())));
 
 -- Bytes can only be added at a reserved path, and only replaced (via delete) before completion.
+-- Supabase Storage is believed to check this policy again with the final metadata, which would refuse an object
+-- of another size. That is UNVERIFIED on a live project; the cap and completion check do not depend on it.
 create policy rose_private_originals_read on storage.objects for select to authenticated
  using(bucket_id='rose-private-originals' and exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())));
 create policy rose_private_originals_insert on storage.objects for insert to authenticated
  with check(bucket_id='rose-private-originals' and exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid()))
- and exists(select 1 from public.rose_private_images i where i.object_path=storage.objects.name and i.status='uploading'));
+ and exists(select 1 from public.rose_private_images i where i.object_path=storage.objects.name and i.status='uploading'
+  and coalesce(storage.objects.metadata->>'size',i.byte_size::text)=i.byte_size::text));
 create policy rose_private_originals_delete_unfinished on storage.objects for delete to authenticated
  using(bucket_id='rose-private-originals' and exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid()))
  and exists(select 1 from public.rose_private_images i where i.object_path=storage.objects.name and i.status='uploading'));
@@ -67,61 +87,95 @@ begin
  return u;
 end $$;
 
-create function public.rose_private_image_lookup(p_hashes text[]) returns table(sha256 text,status text)
+-- Internal helpers; not granted to any client role.
+create function public.rose_private_image_stored(i public.rose_private_images) returns boolean language sql stable security definer set search_path='' as $$
+ select exists(select 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=i.object_path
+  and o.metadata->>'size'=i.byte_size::text and o.metadata->>'mimetype'=i.media_type)
+$$;
+-- Counts real stored bytes, not just declared ones: the larger of the two for each reservation, plus objects
+-- with no row. An object whose size is unknown counts as the largest allowed file.
+create function public.rose_private_image_used() returns bigint language sql stable security definer set search_path='' as $$
+ select coalesce(sum(greatest(i.byte_size,o.bytes)),0)::bigint from public.rose_private_images i
+ full join (select x.name,case when jsonb_typeof(x.metadata->'size')='number' then (x.metadata->>'size')::numeric else 52428800 end as bytes
+  from storage.objects x where x.bucket_id='rose-private-originals') o on o.name=i.object_path
+$$;
+
+-- stored=false on a completed row means its object is missing.
+create function public.rose_private_image_lookup(p_hashes text[]) returns table(sha256 text,status text,stored boolean)
 language plpgsql stable security definer set search_path='' as $$
 begin
  perform public.rose_private_image_admin();
  if coalesce(cardinality(p_hashes),0) not between 1 and 500 then raise exception 'Provide 1 to 500 checksums'; end if;
- return query select i.sha256,i.status from public.rose_private_images i where i.sha256=any(p_hashes);
+ return query select i.sha256,i.status,public.rose_private_image_stored(i) from public.rose_private_images i where i.sha256=any(p_hashes);
 end $$;
 
 create function public.rose_private_image_usage() returns jsonb language plpgsql stable security definer set search_path='' as $$
 begin
  perform public.rose_private_image_admin();
- return (select jsonb_build_object('enabled',s.enabled,'max_total_bytes',s.max_total_bytes,
-  'used_bytes',(select coalesce(sum(i.byte_size),0) from public.rose_private_images i),
+ return (select jsonb_build_object('enabled',s.enabled,'max_total_bytes',s.max_total_bytes,'used_bytes',public.rose_private_image_used(),
   'unfinished',(select count(*) from public.rose_private_images i where i.status='uploading')) from public.rose_private_image_settings s);
 end $$;
 
 create function public.rose_private_image_reserve(p_sha256 text,p_bytes bigint,p_type text,p_name text,p_batch uuid,p_source text,p_note text)
 returns jsonb language plpgsql security definer set search_path='' as $$
-declare u uuid:=public.rose_private_image_admin(); s public.rose_private_image_settings; i public.rose_private_images;
+declare u uuid:=public.rose_private_image_admin(); s public.rose_private_image_settings; i public.rose_private_images; clean text;
 begin
  -- The settings row lock serializes reservations, so concurrent batches cannot jointly pass the cap.
  select * into s from public.rose_private_image_settings where id for update;
  if not found or not s.enabled then raise exception 'Private image intake is disabled'; end if;
- select * into i from public.rose_private_images x where x.sha256=p_sha256;
+ -- Reservations untouched for a day with no stored bytes are abandoned. The one being resumed is kept.
+ delete from public.rose_private_images x where x.status='uploading' and x.updated_at<now()-interval '1 day'
+  and (x.sha256,x.byte_size,x.media_type) is distinct from (p_sha256,p_bytes,p_type)
+  and not exists(select 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=x.object_path);
+ select * into i from public.rose_private_images x where x.sha256=p_sha256 for update;
  if found then
   if i.byte_size is distinct from p_bytes or i.media_type is distinct from p_type then raise exception 'Checksum already belongs to a different file'; end if;
+  if i.status in ('accepted','rejected') and not public.rose_private_image_stored(i) then raise exception 'Reviewed original is missing from storage'; end if;
+  -- Resuming keeps the reservation alive; a pending row whose object vanished may be uploaded again.
+  if i.status='uploading' or (i.status='pending' and not public.rose_private_image_stored(i)) then
+   update public.rose_private_images x set status='uploading',updated_at=now() where x.id=i.id returning * into i;
+  end if;
   return jsonb_build_object('id',i.id,'status',i.status,'object_path',i.object_path);
  end if;
- -- Abandoned reservations with no stored bytes stop counting toward the cap after a day.
- delete from public.rose_private_images x where x.status='uploading' and x.updated_at<now()-interval '1 day'
-  and not exists(select 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=x.object_path);
- if (select coalesce(sum(x.byte_size),0) from public.rose_private_images x)+p_bytes>s.max_total_bytes then
-  raise exception 'Private storage limit reached';
- end if;
+ if public.rose_private_image_used()+p_bytes>s.max_total_bytes then raise exception 'Private storage limit reached'; end if;
+ clean:=trim(regexp_replace(coalesce(p_name,''),U&'[\0001-\001F\007F-\009F\202A-\202E\2066-\2069]','','g'));
  insert into public.rose_private_images(sha256,byte_size,media_type,original_name,source,batch_id,batch_note,created_by)
- values(p_sha256,p_bytes,p_type,left(regexp_replace(coalesce(nullif(p_name,''),'unnamed'),'[[:cntrl:]]','','g'),255),p_source,p_batch,nullif(trim(p_note),''),u)
+ values(p_sha256,p_bytes,p_type,coalesce(nullif(left(clean,255),''),'unnamed'),p_source,p_batch,nullif(trim(p_note),''),u)
  returning * into i;
  return jsonb_build_object('id',i.id,'status',i.status,'object_path',i.object_path);
 end $$;
 
 create function public.rose_private_image_complete(p_sha256 text) returns jsonb language plpgsql security definer set search_path='' as $$
-declare i public.rose_private_images; o record;
+declare i public.rose_private_images;
 begin
  perform public.rose_private_image_admin();
  select * into i from public.rose_private_images x where x.sha256=p_sha256 for update;
  if not found then raise exception 'Reservation not found'; end if;
  if i.status='uploading' then
-  select x.metadata into o from storage.objects x where x.bucket_id='rose-private-originals' and x.name=i.object_path;
-  if not found then raise exception 'Private upload not found'; end if;
-  if (o.metadata->>'size') is distinct from i.byte_size::text or (o.metadata->>'mimetype') is distinct from i.media_type then
-   raise exception 'Stored file does not match the reservation';
-  end if;
+  if not exists(select 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=i.object_path) then raise exception 'Private upload not found'; end if;
+  if not public.rose_private_image_stored(i) then raise exception 'Stored file does not match the reservation'; end if;
   update public.rose_private_images x set status='pending',updated_at=now() where x.id=i.id returning * into i;
  end if;
  return jsonb_build_object('id',i.id,'status',i.status,'object_path',i.object_path);
+end $$;
+
+-- Clears an unfinished reservation. If bytes are stored, returns 'uploading' and the path: delete that object
+-- through the Storage API, then call again. Never removes a completed original.
+create function public.rose_private_image_release(p_sha256 text) returns jsonb language plpgsql security definer set search_path='' as $$
+declare i public.rose_private_images;
+begin
+ perform public.rose_private_image_admin();
+ select * into i from public.rose_private_images x where x.sha256=p_sha256 for update;
+ if not found then return jsonb_build_object('status','released'); end if;
+ if i.status in ('accepted','rejected') or (i.status='pending' and public.rose_private_image_stored(i)) then
+  raise exception 'Completed originals cannot be released';
+ end if;
+ if exists(select 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=i.object_path) then
+  update public.rose_private_images x set status='uploading',updated_at=now() where x.id=i.id;
+  return jsonb_build_object('status','uploading','object_path',i.object_path);
+ end if;
+ delete from public.rose_private_images x where x.id=i.id;
+ return jsonb_build_object('status','released');
 end $$;
 
 create function public.rose_private_image_review(p_id uuid,p_status text,p_note text) returns void language plpgsql security definer set search_path='' as $$
@@ -136,7 +190,7 @@ end $$;
 do $$ declare f record; begin
  for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace='public'::regnamespace and p.proname like 'rose\_private\_image\_%' loop
   execute format('revoke all on function %s from public,anon,authenticated,service_role',f.sig);
-  execute format('grant execute on function %s to authenticated',f.sig);
+  if f.sig::text !~ 'rose_private_image_(stored|used|admin)' then execute format('grant execute on function %s to authenticated',f.sig); end if;
  end loop;
 end $$;
 commit;

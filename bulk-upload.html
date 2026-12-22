@@ -12,7 +12,7 @@
 <p class="muted">Up to 50 MB per image and 500 images per batch. Files are uploaded unchanged, including any location or camera details they contain.</p>
 <details><summary>Keeping iPhone originals</summary><p>iPhone may convert HEIC photos to JPEG before this page receives them. In the photo picker, open Options and choose Current if it is offered. You can also save the photos to Files and choose them there. The format received is shown beside each image, so check it before uploading. Keep this page open and the screen on until the upload finishes.</p></details>
 <label>Batch note (optional)<input id="note" maxlength="500" placeholder="Event, photographer or permission details"></label></section>
-<section class="panel"><h2>This batch</h2><p id="summary" aria-live="polite"></p><progress id="progress" max="1" value="0" aria-label="Upload progress"></progress>
-<div class="actions"><button id="start" type="button" disabled>Upload</button><button id="retry" type="button" class="secondary" hidden>Retry failed</button><button id="clear" type="button" class="secondary" disabled>Clear list</button></div>
+<section class="panel"><h2>This batch</h2><p id="summary"></p><p id="announce" class="visually-hidden" aria-live="polite"></p><progress id="progress" max="1" value="0" aria-label="Upload progress"></progress>
+<div class="actions"><button id="start" type="button" disabled>Upload</button><button id="cancel" type="button" class="secondary" disabled>Cancel upload</button><button id="retry" type="button" class="secondary" disabled>Retry failed</button><button id="clear" type="button" class="secondary" disabled>Clear list</button></div>
 <div id="list"></div></section>
 </div></main><script src="rose-supabase.js"></script><script src="rose-admin-session.js"></script><script src="rose-image-intake.js"></script><script src="rose-image-storage.js"></script><script src="rose-bulk-upload.js"></script></body></html>

@@ -40,6 +40,14 @@ const objectPath=(sha,type)=>'originals/'+sha.slice(0,2)+'/'+sha+'.'+EXT[type];
 const table=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;table[n]=c>>>0}
 function crc32(b,seed=0){let c=~seed>>>0;for(let i=0;i<b.length;i++)c=table[(c^b[i])&255]^(c>>>8);return ~c>>>0}
 
+// Without the UTF-8 flag a name is officially CP437, but many tools write UTF-8 anyway.
+const CP437='ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0';
+function decodeName(b,utf8){
+ if(utf8)return new TextDecoder().decode(b);
+ try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catch{return Array.from(b,x=>x<128?String.fromCharCode(x):CP437[x-128]).join('')}
+}
+// Control and text-direction characters can disguise a name; they are never needed.
+const cleanName=s=>String(s||'').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,255)||'unnamed';
 function safeName(raw){
  const name=raw.replaceAll('\\','/');
  if(!name||/[\0-\x1f\x7f]/.test(name)||name.startsWith('/')||/^[a-z]:/i.test(name)||name.split('/').includes('..'))fail('zip_path','ZIP contains an unsafe file path');
@@ -64,13 +72,12 @@ async function openZip(file,limits=LIMITS){
   const n=v.getUint16(p+28,true),x=v.getUint16(p+30,true),k=v.getUint16(p+32,true);
   if(p+46+n+x+k>cd.length)fail('zip_invalid','ZIP directory is damaged');
   const flags=v.getUint16(p+8,true),method=v.getUint16(p+10,true),crc=v.getUint32(p+16,true),packed=v.getUint32(p+20,true),size=v.getUint32(p+24,true),at=v.getUint32(p+42,true);
-  const rawName=cd.slice(p+46,p+46+n),name=safeName(new TextDecoder(flags&0x800?'utf-8':'latin1').decode(rawName));
+  const rawName=cd.slice(p+46,p+46+n),name=safeName(decodeName(rawName,flags&0x800));
   const mode=v.getUint16(p+4,true)>>8===3?v.getUint16(p+40,true)&0xf000:0;p+=46+n+x+k;
   if(flags&0x2041)fail('zip_encrypted','Password-protected ZIP files are not supported');
   if([packed,size,at].includes(0xffffffff))fail('zip64','ZIP64 archives are not supported. Split it into smaller archives');
-  if(at+30+n+packed>cdAt)fail('zip_invalid','ZIP entry is outside the archive');
-  ranges.push([at,at+30+n+packed]);
-  const base=name.split('/').pop();
+  ranges.push({at,packed});
+  const base=cleanName(name.split('/').pop());
   if(name.endsWith('/')||name.startsWith('__MACOSX/')||base==='.DS_Store'||base.startsWith('._'))continue;
   const skip=reason=>skipped.push({name:base,reason});
   if(mode===0xa000){skip('Link, not a file');continue}
@@ -83,8 +90,15 @@ async function openZip(file,limits=LIMITS){
   entries.push({name:base,flags,method,crc,packed,size,at,rawName,file});
  }
  if(p!==cd.length)fail('zip_invalid','ZIP directory is damaged');
- // Overlapping entries let a small file expand many times over.
- ranges.sort((a,b)=>a[0]-b[0]);for(let i=1;i<ranges.length;i++)if(ranges[i][0]<ranges[i-1][1])fail('zip_bomb','ZIP entries overlap and were rejected');
+ // Overlapping entries let a small file expand many times over. The local header is read because its
+ // extra field, which the directory does not describe, can be used to hide other entries.
+ for(let i=0;i<ranges.length;i+=64)await Promise.all(ranges.slice(i,i+64).map(async r=>{
+  const h=new DataView((await file.slice(r.at,r.at+30).arrayBuffer()));
+  if(h.byteLength<30||h.getUint32(0,true)!==0x04034b50)fail('zip_invalid','ZIP entry header is damaged');
+  r.end=r.at+30+h.getUint16(26,true)+h.getUint16(28,true)+r.packed;
+  if(r.end>cdAt)fail('zip_invalid','ZIP entry is outside the archive');
+ }));
+ ranges.sort((a,b)=>a.at-b.at);for(let i=1;i<ranges.length;i++)if(ranges[i].at<ranges[i-1].end)fail('zip_bomb','ZIP entries overlap and were rejected');
  return {entries,skipped};
 }
 async function extract(entry){
@@ -107,6 +121,6 @@ async function extract(entry){
  if(crc!==entry.crc)fail('zip_crc','ZIP entry failed its integrity check');
  return new Blob(parts);
 }
-const api={LIMITS,EXT,IntakeError,detect,inspect,objectPath,crc32,openZip,extract};
+const api={LIMITS,EXT,IntakeError,cleanName,detect,inspect,objectPath,crc32,openZip,extract};
 scope.RoseImageIntake=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
