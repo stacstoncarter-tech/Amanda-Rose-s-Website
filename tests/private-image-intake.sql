@@ -118,6 +118,30 @@ end $$;
 update public.rose_private_image_settings set max_total_bytes=52430000;
 set local role authenticated;
 select qa.denied(qa.reserve(repeat('9',64),1),'limit reached');
+-- Files without a record: visible, deletable by an administrator, nobody else. 'stray' and originals/ee are not checksum-owned here.
+reset role;
+insert into storage.objects values('rose-private-originals','originals/f0/f0'||repeat('1',62)||'.png','{"size":10}');
+update public.rose_private_images set created_by='00000000-0000-0000-0000-00000000000b',updated_at=now() where sha256=repeat('e',64);
+set local role authenticated;set local request.jwt.sub='00000000-0000-0000-0000-00000000000f';
+do $$ declare n int; begin delete from storage.objects;get diagnostics n=row_count;if n<>0 then raise exception 'Non-admin deleted files'; end if; end $$;
+select qa.denied('select * from public.rose_private_image_leftovers()','Administrator');
+set local request.jwt.sub='00000000-0000-0000-0000-00000000000a';
+do $$ declare u jsonb:=public.rose_private_image_usage(); f0 text:='f0'||repeat('1',62); r jsonb; n int; begin
+ if (u->>'leftover_files')::int<>2 or (u->>'leftover_bytes')::int<>3010 then raise exception 'Leftovers miscounted: %',u; end if;
+ if (select string_agg(object_path,',') from public.rose_private_image_leftovers())<>'originals/f0/'||f0||'.png' then raise exception 'Wrong leftover list'; end if;
+ r:=public.rose_private_image_release(f0);if r->>'status'<>'leftover' or r->>'object_path'<>'originals/f0/'||f0||'.png' then raise exception 'Release hid a leftover: %',r; end if;
+ if public.rose_private_image_release(repeat('0',64))->>'status'<>'none' then raise exception 'Release claimed something that did not exist'; end if;
+ -- Another administrator's active upload is protected until it has been idle for an hour.
+ perform qa.denied(format('select public.rose_private_image_release(%L)',repeat('e',64)),'Another administrator');
+ delete from storage.objects where bucket_id='rose-private-originals';get diagnostics n=row_count;
+ if n<>2 then raise exception 'Expected only the two leftovers to be deleted, got %',n; end if;
+end $$;
+reset role;update public.rose_private_images set updated_at=now()-interval '61 minutes' where sha256=repeat('e',64);set local role authenticated;
+do $$ declare n int; begin
+ if public.rose_private_image_release(repeat('e',64))->>'status'<>'uploading' then raise exception 'Idle upload not taken over'; end if;
+ delete from storage.objects where name like 'originals/ee/%';get diagnostics n=row_count;if n<>1 then raise exception 'Idle upload not deletable after takeover'; end if;
+ if public.rose_private_image_release(repeat('e',64))->>'status'<>'released' then raise exception 'Idle upload not released'; end if;
+end $$;
 reset role;
 do $$ begin
  if has_table_privilege('service_role','public.rose_private_images','select') or exists(select 1 from pg_proc p where p.proname like 'rose\_private\_image\_%' and has_function_privilege('service_role',p.oid,'execute')) then

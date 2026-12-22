@@ -6,7 +6,7 @@
 <section class="panel" id="auth" hidden><h2>Administrator access</h2><form class="login" id="login"><label>Email<input type="email" id="email" required autocomplete="username"></label><label>Password<input type="password" id="password" required autocomplete="current-password"></label><button>Sign in</button></form></section>
 <div id="workspace" hidden>
 <section class="panel"><div class="section-head"><h2>Choose images</h2><button id="logout" class="secondary" type="button">Sign out</button></div>
-<p class="muted" id="usage"></p>
+<p class="muted" id="usage"></p><p id="leftover" hidden><span class="muted" id="leftover-note"></span> <button id="sweep" type="button" class="secondary">Delete leftover files</button></p>
 <div class="pickers"><label>Photos (JPEG, PNG, WebP, HEIC)<input id="photos" type="file" multiple accept="image/heic,image/heif,.heic,.heif,image/jpeg,image/png,image/webp"></label>
 <label>ZIP of photos<input id="archive" type="file" accept=".zip,application/zip"></label></div>
 <p class="muted">Up to 50 MB per image and 500 images per batch. Files are uploaded unchanged, including any location or camera details they contain.</p>

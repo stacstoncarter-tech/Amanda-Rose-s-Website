@@ -4,7 +4,7 @@ const el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text
 const say=s=>{$('status').textContent=s},mb=n=>n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';
 const label={checking:'Checking',ready:'Ready',duplicate:'Duplicate',uploading:'Uploading',saved:'Saved',failed:'Failed',rejected:'Not accepted'};
 const stopped=()=>new DOMException('Stopped','AbortError'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
-let current=null,owner='',items=[],hashes=new Map(),batch=crypto.randomUUID(),run=null,stop=new AbortController(),checks=Promise.resolve(),pending=null;
+let current=null,owner='',mark=null,items=[],hashes=new Map(),batch=crypto.randomUUID(),run=null,stop=new AbortController(),checks=Promise.resolve(),pending=null;
 
 // ensure() returns null both when the session is gone and when it could not be checked.
 // A stored session that survived means the latter: wait briefly, then pause instead of signing out.
@@ -14,10 +14,28 @@ async function verify(){
   await sleep(wait);if(!session.read())return null;
  }
 }
+// The account behind a stored session. Tokens carry the user id; the email is only a fallback.
+function who(s){
+ try{const p=JSON.parse(atob(s.access_token.split('.')[1].replaceAll('-','+').replaceAll('_','/')));if(p.sub)return p.sub}catch{}
+ return String(s.email||'').trim().toLowerCase();
+}
+// Compares this page with the stored session, because a sign-out or account change elsewhere can go unheard.
+// Returns the stored session if it still belongs to whoever built the list. While current is null a check is
+// running or the session has ended, so a missing session alone does not discard the list.
+function guard(event){
+ const s=session.read();if(!owner)return s;
+ if(s&&who(s)!==owner){
+  lock();enter().then(ok=>say(ok?'Another administrator signed in. The earlier list was cleared.':'Signed out.')).catch(e=>say(e.message));return null;
+ }
+ if(!s&&(current||event?.type==='storage'||(session.mark&&session.mark()!==mark))){lock();say('Signed out.')}
+ return s;
+}
 async function getToken(force){
- if(current&&!force&&current.expires_at-Date.now()>60000)return current.access_token;
+ const now=guard();if(!now&&!owner)throw stopped();
+ if(current&&!force&&now.expires_at-Date.now()>60000){current=now;return now.access_token}
+ current=null;
  pending??=verify().finally(()=>{pending=null});
- const generation=stop,s=await pending;if(generation.signal.aborted)throw stopped();
+ const generation=stop,s=await pending;if(generation.signal.aborted||(s&&!guard()))throw stopped();
  if(s){current=s;return s.access_token}
  current=null;const gone=!session.read();
  if(gone&&!$('workspace').hidden){showAccess(false);$('email').focus()}
@@ -29,7 +47,7 @@ function reset(){
  stop.abort();run?.abort();run=null;stop=new AbortController();checks=Promise.resolve();items=[];hashes=new Map();batch=crypto.randomUUID();
  $('list').replaceChildren();$('announce').textContent='';for(const id of ['photos','archive','note','password'])$(id).value='';render();
 }
-function lock(){current=null;owner='';reset();$('usage').textContent='';showAccess(false)}
+function lock(){current=null;owner='';reset();$('usage').textContent='';$('leftover').hidden=true;showAccess(false)}
 
 // Screen readers hear at most one summary every five seconds.
 let quiet=null;
@@ -109,7 +127,7 @@ async function transfer(i,signal){
  await store.complete(i,signal);if(!signal.aborted)set(i,'saved');
 }
 // Stops waiting as soon as the run is cancelled, even if a sign-in check is hanging.
-const until=(p,signal)=>new Promise((resolve,reject)=>{const no=()=>reject(stopped());if(signal.aborted)return no();signal.addEventListener('abort',no,{once:true});p.then(resolve,reject).finally(()=>signal.removeEventListener('abort',no))});
+const until=(p,signal)=>new Promise((resolve,reject)=>{const no=()=>reject(stopped());if(signal.aborted){p.catch(()=>{});return no()}signal.addEventListener('abort',no,{once:true});p.then(resolve,reject).finally(()=>signal.removeEventListener('abort',no))});
 async function upload(queue){
  queue=queue.filter(i=>i.state==='ready');if(run||!queue.length)return;
  const mine=run=new AbortController(),signal=mine.signal;let halted='';say('');render();
@@ -140,17 +158,18 @@ async function repair(i){
  if(run)return;const signal=stop.signal;i.fix.disabled=true;
  try{
   const r=await store.release(i,signal);
-  if(r.status==='uploading'){await store.discard(r.object_path,signal);await store.release(i,signal)}
+  if(r.object_path){await store.discard(r.object_path,signal);await store.release(i,signal)}
   if(signal.aborted)return;i.conflict=false;await check(i);upload([i]);
  }catch(e){if(!signal.aborted){say(e.message);i.fix.disabled=false}}
 }
-async function usage(){const signal=stop.signal,u=await store.usage(signal);if(signal.aborted)return;$('usage').textContent=store.name+': '+mb(u.used_bytes)+' of '+mb(u.max_total_bytes)+' used'+(u.unfinished?' · '+u.unfinished+' unfinished (select the same images again to finish)':'')+(u.enabled?'':' · Intake is disabled')}
+async function usage(){const signal=stop.signal,u=await store.usage(signal);if(signal.aborted)return;$('usage').textContent=store.name+': '+mb(u.used_bytes)+' of '+mb(u.max_total_bytes)+' used'+(u.unfinished?' · '+u.unfinished+' unfinished (select the same images again to finish)':'')+(u.enabled?'':' · Intake is disabled');
+ $('leftover').hidden=!u.leftover_files;$('leftover-note').textContent=mb(u.leftover_bytes)+' of that is '+u.leftover_files+(u.leftover_files===1?' file':' files')+' with no record.'}
 async function enter(){
  const signal=stop.signal,s=await verify();if(signal.aborted)return false;
  if(!s){showAccess(false);if(session.read())throw Error('Could not confirm your session. Reload to try again.');return false}
  // A kept list belongs to whoever built it.
- if(owner&&s.email!==owner)reset();
- current=s;owner=s.email;showAccess(true);usage().catch(e=>{if(e.name!=='AbortError')say(e.message)});return true;
+ if(owner&&who(s)!==owner)reset();
+ current=s;owner=who(s);mark=session.mark?.();showAccess(true);usage().catch(e=>{if(e.name!=='AbortError')say(e.message)});return true;
 }
 
 $('login').onsubmit=async e=>{
@@ -171,8 +190,16 @@ $('retry').onclick=async()=>{
  if(!signal.aborted)upload(again.filter(i=>i.started));
 };
 $('clear').onclick=()=>{reset();say('');usage().catch(e=>say(e.message))};
-// Signing out in another tab clears this one too.
-addEventListener('storage',()=>{if((current||owner)&&!session.read()){lock();say('Signed out.')}});
+$('sweep').onclick=async()=>{
+ const signal=stop.signal,button=$('sweep');button.disabled=true;
+ try{
+  const rows=await store.leftovers(signal);
+  if(!rows.length)say('The remaining files were not added by this page. Remove them in the storage dashboard.');
+  else if(confirm('Permanently delete '+rows.length+(rows.length===1?' file':' files')+' that no image record refers to?')){for(const r of rows)await store.discard(r.object_path,signal);await usage();say('Leftover files deleted.')}
+ }catch(e){if(!signal.aborted)say(e.message)}finally{button.disabled=false}
+};
+addEventListener('storage',guard);addEventListener('pageshow',guard);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')guard()});
 addEventListener('beforeunload',e=>{if(run)e.preventDefault()});
 render();enter().catch(e=>say(e.message));
 })();

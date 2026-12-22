@@ -73,9 +73,12 @@ create policy rose_private_originals_insert on storage.objects for insert to aut
  with check(bucket_id='rose-private-originals' and exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid()))
  and exists(select 1 from public.rose_private_images i where i.object_path=storage.objects.name and i.status='uploading'
   and coalesce(storage.objects.metadata->>'size',i.byte_size::text)=i.byte_size::text));
-create policy rose_private_originals_delete_unfinished on storage.objects for delete to authenticated
+-- Deletable: a file no record refers to, or an unfinished upload that is the caller's own or idle for an hour.
+-- A completed or reviewed original never is. Two devices signed in to one account count as the same administrator.
+create policy rose_private_originals_delete on storage.objects for delete to authenticated
  using(bucket_id='rose-private-originals' and exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid()))
- and exists(select 1 from public.rose_private_images i where i.object_path=storage.objects.name and i.status='uploading'));
+ and not exists(select 1 from public.rose_private_images i where i.object_path=storage.objects.name
+  and not(i.status='uploading' and (i.created_by=(select auth.uid()) or i.updated_at<now()-interval '1 hour'))));
 
 -- Writes go through definer functions so a signed-in browser cannot set status or skip the cap.
 create function public.rose_private_image_admin() returns uuid language plpgsql stable security definer set search_path='' as $$
@@ -113,7 +116,20 @@ create function public.rose_private_image_usage() returns jsonb language plpgsql
 begin
  perform public.rose_private_image_admin();
  return (select jsonb_build_object('enabled',s.enabled,'max_total_bytes',s.max_total_bytes,'used_bytes',public.rose_private_image_used(),
-  'unfinished',(select count(*) from public.rose_private_images i where i.status='uploading')) from public.rose_private_image_settings s);
+  'leftover_files',l.files,'leftover_bytes',l.bytes,
+  'unfinished',(select count(*) from public.rose_private_images i where i.status='uploading')) from public.rose_private_image_settings s,
+  (select count(*) as files,coalesce(sum(case when jsonb_typeof(o.metadata->'size')='number' then (o.metadata->>'size')::numeric else 52428800 end),0)::bigint as bytes
+   from storage.objects o where o.bucket_id='rose-private-originals' and not exists(select 1 from public.rose_private_images i where i.object_path=o.name)) l);
+end $$;
+
+-- Files no record refers to. Only checksum paths are listed: any other name was put there by hand and may be
+-- private, so it is counted above but handled in the Storage dashboard.
+create function public.rose_private_image_leftovers() returns table(object_path text) language plpgsql stable security definer set search_path='' as $$
+begin
+ perform public.rose_private_image_admin();
+ return query select o.name::text from storage.objects o where o.bucket_id='rose-private-originals'
+  and o.name ~ '^originals/[0-9a-f]{2}/[0-9a-f]{64}[.](jpg|png|webp|heic|heif)$'
+  and not exists(select 1 from public.rose_private_images i where i.object_path=o.name) order by o.name limit 500;
 end $$;
 
 create function public.rose_private_image_reserve(p_sha256 text,p_bytes bigint,p_type text,p_name text,p_batch uuid,p_source text,p_note text)
@@ -133,7 +149,9 @@ begin
   if i.status in ('accepted','rejected') and not public.rose_private_image_stored(i) then raise exception 'Reviewed original is missing from storage'; end if;
   -- Resuming keeps the reservation alive; a pending row whose object vanished may be uploaded again.
   if i.status='uploading' or (i.status='pending' and not public.rose_private_image_stored(i)) then
-   update public.rose_private_images x set status='uploading',updated_at=now() where x.id=i.id returning * into i;
+   -- Taking over an idle upload also takes over the right to replace its bytes.
+   update public.rose_private_images x set status='uploading',updated_at=now(),
+    created_by=case when x.updated_at<now()-interval '1 hour' then u else x.created_by end where x.id=i.id returning * into i;
   end if;
   return jsonb_build_object('id',i.id,'status',i.status,'object_path',i.object_path);
  end if;
@@ -152,7 +170,11 @@ begin
  select * into i from public.rose_private_images x where x.sha256=p_sha256 for update;
  if not found then raise exception 'Reservation not found'; end if;
  if i.status='uploading' then
-  if not exists(select 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=i.object_path) then raise exception 'Private upload not found'; end if;
+  -- Storage locks an object before deleting it, so this waits for a delete in progress, and a later delete
+  -- waits for this and then sees a completed row. Needs UPDATE on storage.objects and BYPASSRLS for the function
+  -- owner; Supabase's published setup gives postgres both. Not verified on a live project.
+  perform 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=i.object_path for share;
+  if not found then raise exception 'Private upload not found'; end if;
   if not public.rose_private_image_stored(i) then raise exception 'Stored file does not match the reservation'; end if;
   update public.rose_private_images x set status='pending',updated_at=now() where x.id=i.id returning * into i;
  end if;
@@ -160,18 +182,24 @@ begin
 end $$;
 
 -- Clears an unfinished reservation. If bytes are stored, returns 'uploading' and the path: delete that object
--- through the Storage API, then call again. Never removes a completed original.
+-- through the Storage API, then call again. Without a record it returns 'none', or 'leftover' and a path when
+-- bytes with that checksum name remain. Never removes a completed original or another administrator's active upload.
 create function public.rose_private_image_release(p_sha256 text) returns jsonb language plpgsql security definer set search_path='' as $$
-declare i public.rose_private_images;
+declare u uuid:=public.rose_private_image_admin(); i public.rose_private_images; p text;
 begin
- perform public.rose_private_image_admin();
  select * into i from public.rose_private_images x where x.sha256=p_sha256 for update;
- if not found then return jsonb_build_object('status','released'); end if;
+ if not found then
+  select l.object_path into p from public.rose_private_image_leftovers() l where l.object_path like 'originals/__/'||p_sha256||'.%' and p_sha256 ~ '^[0-9a-f]{64}$' limit 1;
+  return case when p is null then jsonb_build_object('status','none') else jsonb_build_object('status','leftover','object_path',p) end;
+ end if;
  if i.status in ('accepted','rejected') or (i.status='pending' and public.rose_private_image_stored(i)) then
   raise exception 'Completed originals cannot be released';
  end if;
+ if i.status='uploading' and i.created_by<>u and i.updated_at>=now()-interval '1 hour' then
+  raise exception 'Another administrator is uploading this image. Try again in an hour';
+ end if;
  if exists(select 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=i.object_path) then
-  update public.rose_private_images x set status='uploading',updated_at=now() where x.id=i.id;
+  update public.rose_private_images x set status='uploading',updated_at=now(),created_by=u where x.id=i.id;
   return jsonb_build_object('status','uploading','object_path',i.object_path);
  end if;
  delete from public.rose_private_images x where x.id=i.id;

@@ -1,5 +1,5 @@
 -- Minimal stand-in for the Supabase objects this migration uses. Not a full Supabase emulation.
-do $$ declare r text; begin foreach r in array array['anon','authenticated','service_role'] loop
+do $$ declare r text; begin foreach r in array array['anon','authenticated','service_role','rose_intake_owner'] loop
  if not exists(select 1 from pg_roles where rolname=r) then execute 'create role '||r; end if; end loop; end $$;
 create schema auth;create schema storage;
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.sub',true),'')::uuid$$;
@@ -24,3 +24,14 @@ begin
 end $$;
 create trigger protect_buckets_delete before delete on storage.buckets for each statement execute function storage.protect_delete();
 create trigger protect_objects_delete before delete on storage.objects for each statement execute function storage.protect_delete();
+-- Supabase's published setup makes postgres a non-superuser with BYPASSRLS and full table rights in storage.
+-- The migration's functions run as this equivalent, so a privilege they lack fails here too.
+alter role rose_intake_owner nosuperuser bypassrls;
+grant usage on schema auth,storage,public to rose_intake_owner;
+grant all on all tables in schema storage,public to rose_intake_owner;
+create function storage.own_like_supabase() returns void language plpgsql as $$
+declare f record; begin
+ grant create on schema public to rose_intake_owner;
+ alter table public.rose_private_images owner to rose_intake_owner;alter table public.rose_private_image_settings owner to rose_intake_owner;
+ for f in select p.oid::regprocedure as sig from pg_proc p where p.proname like 'rose\_private\_image\_%' loop execute format('alter function %s owner to rose_intake_owner',f.sig); end loop;
+end $$;

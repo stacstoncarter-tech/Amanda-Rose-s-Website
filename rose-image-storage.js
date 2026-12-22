@@ -1,6 +1,6 @@
 /* Storage adapter for private image intake.
    Interface: usage(), lookup(hashes), reserve(item), put(item,blob,onProgress,signal), complete(item),
-   release(item), discard(path).
+   release(item), leftovers(), discard(path).
    Only a private Supabase bucket is implemented. Google Drive is NOT connected; an adapter for it
    needs a trusted server-side credential and must keep the same reserve/complete guarantees. */
 (function(scope){'use strict';
@@ -53,6 +53,7 @@ function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
   lookup:(hashes,signal)=>rpc('lookup',{p_hashes:hashes},signal),
   reserve:(item,signal)=>rpc('reserve',{p_sha256:item.sha256,p_bytes:item.size,p_type:item.type,p_name:item.name,p_batch:item.batch,p_source:item.source,p_note:item.note},signal),
   complete:(item,signal)=>rpc('complete',{p_sha256:item.sha256},signal),
+  leftovers:signal=>rpc('leftovers',{},signal),
   release:(item,signal)=>rpc('release',{p_sha256:item.sha256},signal),
   async put(item,blob,onProgress,signal){
    let r=await send(item,blob,await headers(false),onProgress,signal);

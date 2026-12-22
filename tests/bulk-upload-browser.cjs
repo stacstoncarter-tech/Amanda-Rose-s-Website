@@ -9,7 +9,7 @@ function backend(){
   if(p==='/rose-supabase.js'){res.setHeader('content-type','text/javascript');return res.end('window.ROSE_SUPABASE={url:location.origin,key:"fixture"}')}
   if(!/^\/(auth|rest|storage)\//.test(p)){const f=path.join(root,p);if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(f)]||'application/octet-stream');return res.end(fs.readFileSync(f))}
   s.log.push(req.method+' '+req.url);
-  if(p==='/auth/v1/token')return json({access_token:'t'+s.log.length,refresh_token:'r',expires_in:3600});
+  if(p==='/auth/v1/token')return json({access_token:'t'+s.log.length+'.'+Buffer.from(JSON.stringify({sub:/b@example/.test(body)?'admin-b':'admin-a'})).toString('base64url')+'.x',refresh_token:'r',expires_in:3600});
   if(!/^Bearer t/.test(req.headers.authorization||''))return json({message:'no token'},401);
   if(p==='/auth/v1/user')return json({id});if(p==='/auth/v1/logout')return json({});
   if(p==='/rest/v1/shop_admins')return json(s.admin?[{user_id:id}]:[]);
@@ -17,11 +17,13 @@ function backend(){
   const rpc=p.split('/rose_private_image_')[1],b=rpc?JSON.parse(body):null;
   if(rpc&&s.failRpc[rpc]>0){s.failRpc[rpc]--;return json({message:'busy'},503)}
   if(rpc&&s.drop[rpc]>0){s.drop[rpc]--;const r=s.rows.get(b.p_sha256);if(rpc==='complete')r.status='pending';res.writeHead(200,{'content-type':'application/json','content-length':'50'});res.write('{');return setTimeout(()=>req.socket.destroy(),20)} // Cut off mid-reply: browsers resend silently after a clean reset.
-  if(rpc==='usage')return json({enabled:true,max_total_bytes:524288000,used_bytes:[...s.rows.values()].reduce((n,r)=>n+r.size,0),unfinished:[...s.rows.values()].filter(r=>r.status==='uploading').length});
+  const by=rpc&&JSON.parse(Buffer.from(req.headers.authorization.split('.')[1],'base64url')).sub,loose=()=>[...s.objects].filter(([k])=>!s.rows.has(k.split('/')[2]?.split('.')[0]));
+  if(rpc==='leftovers')return json(loose().map(([object_path])=>({object_path})));
+  if(rpc==='usage')return json({leftover_files:loose().length,leftover_bytes:loose().reduce((n,[,o])=>n+o.body.length,0),enabled:true,max_total_bytes:524288000,used_bytes:[...s.rows.values()].reduce((n,r)=>n+r.size,0),unfinished:[...s.rows.values()].filter(r=>r.status==='uploading').length});
   if(rpc==='lookup')return json(b.p_hashes.filter(h=>s.rows.has(h)).map(h=>({sha256:h,status:s.rows.get(h).status,stored:[...s.objects.keys()].some(k=>k.includes(h))})));
   if(rpc==='release'){const r=s.rows.get(b.p_sha256),k=[...s.objects.keys()].find(k=>k.includes(b.p_sha256));if(k)return json({status:'uploading',object_path:k});s.rows.delete(b.p_sha256);return json({status:'released'})}
   if(rpc==='reserve'&&s.rows.has(b.p_sha256)){const r=s.rows.get(b.p_sha256);if(r.size!==b.p_bytes||r.type!==b.p_type)return json({message:'Checksum already belongs to a different file'},400);if(r.status==='pending'&&![...s.objects.keys()].some(k=>k.includes(b.p_sha256)))r.status='uploading'}
-  if(rpc==='reserve'){if(!s.rows.has(b.p_sha256))s.rows.set(b.p_sha256,{status:'uploading',size:b.p_bytes,type:b.p_type,name:b.p_name,source:b.p_source,note:b.p_note});return json({status:s.rows.get(b.p_sha256).status})}
+  if(rpc==='reserve'){if(!s.rows.has(b.p_sha256))s.rows.set(b.p_sha256,{by,status:'uploading',size:b.p_bytes,type:b.p_type,name:b.p_name,source:b.p_source,note:b.p_note});return json({status:s.rows.get(b.p_sha256).status})}
   if(rpc==='complete'){const r=s.rows.get(b.p_sha256),o=[...s.objects].find(([k])=>k.includes(b.p_sha256))?.[1];if(!o)return json({message:'Private upload not found'},400);if(o.body.length!==r.size||o.type!==r.type)return json({message:'Stored file does not match the reservation'},400);r.status='pending';return json({status:'pending'})}
   if(p.startsWith('/storage/v1/object/rose-private-originals/')){
    const name=p.split('/rose-private-originals/')[1];
@@ -80,14 +82,28 @@ async function edges(browser){
  // A record whose stored file vanished is uploaded again rather than called a duplicate.
  await click('clear');s.objects.delete(old.replace('.jpg','.png'));await pick(file('a.png',a));await page.getByText('Stored file is missing').waitFor();await click('start');await status('Upload finished.');assert(s.objects.has(old.replace('.jpg','.png')));
 
+ // Files without a record can be deleted from the page; recorded originals stay.
+ const kept=s.objects.size,lone='originals/ab/ab'+'0'.repeat(62)+'.png';s.objects.set(lone,{body:Buffer.alloc(3000),type:'image/png'});await click('clear');await page.getByText('3 KB of that is 1 file with no record.').waitFor();
+ page.once('dialog',d=>d.dismiss());await click('sweep');await new Promise(r=>setTimeout(r,200));assert(s.objects.has(lone));page.once('dialog',d=>d.accept());await click('sweep');await status('Leftover files deleted.');assert(!s.objects.has(lone));assert.equal(s.objects.size,kept);assert.equal(await page.locator('#leftover').isVisible(),false);
+
+ // Sign-outs and account changes this page never hears about (a same-tab write fires no storage event).
+ const names=()=>page.evaluate(()=>/priv\.png|hush/.test(document.body.innerHTML+[...document.querySelectorAll('input')].map(i=>i.value))),load=async()=>{const b=img();await pick(file('priv.png',b));await summary('1 ready');await page.locator('#note').fill('hush');return sha(b)};
+ const asB=()=>page.evaluate(()=>{const k='rose_admin_session_v1',v=JSON.parse(localStorage[k]);v.email='b@example.com';v.access_token='tb.'+btoa(JSON.stringify({sub:'admin-b'}))+'.x';localStorage[k]=JSON.stringify(v)});
+ for(const hear of [()=>page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}))),()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange'))),()=>click('start')]){
+  const h=await load(),n=s.puts;await page.evaluate(()=>localStorage.clear());await hear();await page.locator('#auth').waitFor();await status('Signed out.');assert(!await names(),'names left after a missed sign-out');assert.equal(s.puts,n);assert(!s.rows.has(h));await signIn();
+ }
+ {const h=await load();await asB();await click('start');await status('Another administrator signed in');assert(!await names());assert(!s.rows.has(h),'list uploaded under another account');await page.locator('#workspace').waitFor();await click('logout');await status('Signed out.');await signIn()}
+ {const h=await load();let go;s.hold=new Promise(r=>{go=r});const n=s.puts;await click('start');await until(()=>s.puts>n);await asB();go();s.hold=null;await status('Another administrator signed in');assert(!await names());await new Promise(r=>setTimeout(r,200));assert.equal(s.rows.get(h).by,'admin-a');assert.equal(s.rows.get(h).status,'uploading','registered under another account');await click('logout');await status('Signed out.');await signIn()}
+ {const h=await load(),tab=await ctx.newPage();await tab.goto(origin+'/bulk-upload.html');await tab.locator('#workspace').waitFor();await tab.evaluate(()=>RoseAdminSession.signIn('b@example.com','x'));await status('Another administrator signed in');assert(!await names());assert(!s.rows.has(h));await tab.close();await click('logout');await status('Signed out.');await signIn()}
+
  // Skipped ZIP entries do not use up the 500 limit.
- await click('clear');await page.locator('#archive').setInputFiles(file('m.zip',zip([...Array(495).keys()].map(i=>({name:i+'.mov',data:Buffer.from('x')})).concat([...Array(10).keys()].map(i=>({name:i+'.png',data:img()}))))));await summary('10 ready · 495 not accepted');await pick(file('more.png',img()));await summary('11 ready · 495 not accepted');
+ await page.locator('#archive').setInputFiles(file('m.zip',zip([...Array(495).keys()].map(i=>({name:i+'.mov',data:Buffer.from('x')})).concat([...Array(10).keys()].map(i=>({name:i+'.png',data:img()}))))));await summary('10 ready · 495 not accepted');await pick(file('more.png',img()));await summary('11 ready · 495 not accepted');
 
  // Screen reader announcements are throttled.
  await page.clock.runFor(6000);await click('clear');await page.evaluate(()=>{window.heard=0;new MutationObserver(m=>heard+=m.length).observe(document.querySelector('#announce'),{childList:true})});
  await pick(...Array.from({length:20},(_,i)=>file(i+'.png',img())));await summary('20 ready');await click('start');await status('Upload finished.');await page.clock.runFor(5100);const heard=await page.evaluate(()=>window.heard);assert(heard>=1&&heard<=6,'announcements: '+heard);
  assert.deepEqual(errors,[]);assert.deepEqual(stray,[]);
- console.log('PASS edges: lost replies stay Saved, retry scope, honest progress, stall timeout, cancel, session pause and resume, focus, reservation reset, missing object, ZIP limit, throttled announcements');
+ console.log('PASS edges: lost replies stay Saved, retry scope, honest progress, stall timeout, cancel, session pause and resume, focus, reservation reset, missing object, leftover files, missed sign-out, account change, ZIP limit, throttled announcements');
  }finally{await ctx.close();s.server.closeAllConnections();s.server.close()}
 }
 async function run(browser,width){
@@ -132,7 +148,7 @@ async function run(browser,width){
  await page.locator('#photos').setInputFiles([file('Private Name.jpg',g)]);await summary('1 ready');const before=s.puts;await page.locator('#start').click();await page.waitForFunction(()=>document.querySelector('#summary').textContent==='1 uploading');
  while(s.puts===before)await new Promise(r=>setTimeout(r,20));
  await page.locator('#logout').click();await status('Signed out.');for(let n=0;n<50&&!s.cancelled;n++)await new Promise(r=>setTimeout(r,20));assert(s.cancelled,'sign-out must cancel the active upload');release();s.hold=null;
- assert.equal(await page.locator('#workspace').isVisible(),false);assert.equal(await page.locator('#list article').count(),0);assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+ assert.equal(await page.locator('#workspace').isVisible(),false);assert.equal(await page.locator('#list article').count(),0);assert.deepEqual(await page.evaluate(()=>[...Object.keys(localStorage),...Object.keys(sessionStorage)].filter(k=>k!=='rose_admin_signout_v1')),[]); // PR #21 leaves a sign-out marker
  await new Promise(r=>setTimeout(r,300));assert.equal(s.rows.get(sha(g)).status,'uploading');
  // Signing back in and choosing the same image finishes it.
  await signIn();await page.locator('#workspace').waitFor();await page.locator('#photos').setInputFiles([file('again.jpg',g)]);await summary('1 ready');
