@@ -5,8 +5,8 @@ const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req
 for(const width of [390,1440]){
  const ctx=await browser.newContext({viewport:{width,height:900}});const page=await ctx.newPage();let errors=[];page.on('pageerror',e=>errors.push(e.message));
  const id='123e4567-e89b-12d3-a456-426614174000', cid='123e4567-e89b-12d3-a456-426614174001';
- const backend={settings:{id:true,paused:false,mission:'Grow Amanda Rose affiliate commerce',last_tick:null,additional_budget_cents:0},campaigns:[],agents:[{id:'executive',title:'Executive Agent',active:true,mission:'Coordinate all workers.'}],tasks:[],events:[]};const reviews=[];let gate='missing',artworkLoads=0;const fp='a'.repeat(64),fp2='b'.repeat(64);
- const status=()=>({campaign_id:cid,ready:gate==='ready',state:gate,fingerprint:gate==='incomplete'?null:gate==='review_outdated'?fp2:fp,missing:gate==='incomplete'?['image','affiliate']:[],review:reviews.length?{decision:reviews.at(-1).p_decision,evidence:reviews.at(-1).p_evidence,created_at:new Date().toISOString(),matches:gate!=='review_outdated'}:null,preview:gate==='incomplete'?null:{product_id:id,name:'QA Blazer Dress',retailer_url:'https://example.com/'+'long-path-'.repeat(20)+'?variant=1',affiliate_url:'https://go.shopmy.us/p/TEST-FIXTURE',caption:'Synthetic caption with disclosure',artwork_path:'campaigns/'+cid+'/art.png'},publication:{available:false}});
+ const backend={settings:{id:true,paused:false,mission:'Grow Amanda Rose affiliate commerce',last_tick:null,additional_budget_cents:0},campaigns:[],agents:[{id:'executive',title:'Executive Agent',active:true,mission:'Coordinate all workers.'}],tasks:[],events:[]};const reviews=[];let gate='missing',releasable,blockers=['not_published'],artworkLoads=0;const fp='a'.repeat(64),fp2='b'.repeat(64);
+ const status=()=>({campaign_id:cid,ready:gate==='ready',...(releasable===undefined?{}:{releasable,release_blockers:blockers}),state:gate,fingerprint:gate==='incomplete'?null:gate==='review_outdated'?fp2:fp,missing:gate==='incomplete'?['image','affiliate']:[],review:reviews.length?{decision:reviews.at(-1).p_decision,evidence:reviews.at(-1).p_evidence,created_at:new Date().toISOString(),matches:gate!=='review_outdated'}:null,preview:gate==='incomplete'?null:{product_id:id,name:'QA Blazer Dress',retailer_url:'https://example.com/'+'long-path-'.repeat(20)+'?variant=1',affiliate_url:'https://go.shopmy.us/p/TEST-FIXTURE',caption:'Synthetic caption with disclosure',artwork_path:'campaigns/'+cid+'/art.png'},publication:{available:false}});
  await page.route('https://ufymqixqdtoaoljfnrca.supabase.co/**',async route=>{
   const req=route.request(), u=new URL(req.url()),p=u.pathname,method=req.method(),body=req.postDataJSON?.()||{};
   const ok=(json,status=200)=>route.fulfill({status,contentType:'application/json',headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','content-range':'0-0/1'},body:JSON.stringify(json)});
@@ -46,7 +46,11 @@ for(const width of [390,1440]){
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
  gate='review_outdated';await approve.click();await page.waitForFunction(()=>/changed since/.test(document.querySelector('#status').textContent));assert.equal(reviews.length,0);
  gate='review_required';await approve.click();await page.waitForFunction(()=>/Campaign approved\. Nothing was published/.test(document.querySelector('#status').textContent));
- await badgeIs('ready');assert.match(await panel.innerText(),/Not published/);assert.deepEqual(reviews[0],{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note});
+ await badgeIs('ready');assert.match(await panel.innerText(),/Not published/);
+ // Ready and releasable are shown separately; a missing flag is never releasable.
+ assert.match(await panel.innerText(),/Not releasable: not confirmed/);releasable=false;await reload();assert.match(await panel.innerText(),/Not releasable: still a draft in Shop Manager/);assert.equal(await badge.innerText(),'ready');
+ blockers=['scheduled'];await reload();assert.match(await panel.innerText(),/scheduled for later/);releasable=true;blockers=[];await reload();assert.match(await panel.innerText(),/Releasable now/);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+ assert.deepEqual(reviews[0],{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note});
  gate='review_outdated';await reload();assert.equal(await badge.innerText(),'unverified');assert.match(await panel.innerText(),/review again/);
  await panel.locator('summary').click();await panel.locator('textarea').fill(note);await panel.getByRole('button',{name:'Reject',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Campaign rejected.');await badgeIs('blocked');
  await campaign.locator('summary',{hasText:'Campaign tasks'}).click();assert.match(await page.locator('#campaigns').innerText(),/Requires ShopMy/);assert.match(await page.locator('#campaigns').innerText(),/Full look/);
@@ -56,6 +60,6 @@ for(const width of [390,1440]){
  const overflow=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));assert.equal(overflow.scroll,overflow.client);assert.deepEqual(errors,[]);
  await page.screenshot({path:path.join(root,'exec-'+width+'.png'),fullPage:true});
  await page.locator('#logout').click();await page.locator('#auth').waitFor({state:'visible'});assert.equal(await page.locator('#workspace').isVisible(),false);
- console.log('PASS '+width+'px: login, queue/campaign, task evidence, fail-closed readiness, artwork-gated review, approve/outdated/reject, pause/resume, register, logout, no overflow.');await ctx.close()
+ console.log('PASS '+width+'px: login, queue/campaign, task evidence, fail-closed readiness, separate releasable flag, artwork-gated review, approve/outdated/reject, pause/resume, register, logout, no overflow.');await ctx.close()
 }
 }finally{await browser.close();server.close()}})().catch(e=>{console.error(e);server.close();process.exitCode=1});

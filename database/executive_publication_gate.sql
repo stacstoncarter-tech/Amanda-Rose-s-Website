@@ -3,18 +3,26 @@
 -- Reverse with executive_publication_gate_rollback.sql. Nothing here publishes, exposes private
 -- artwork, or changes catalog rows. Administrator attestation is not independent provider proof.
 --
--- Privileges: the evidence binding must read storage metadata and the review ledger, which client
--- roles cannot be trusted to supply. Those helpers run only inside SECURITY DEFINER entry points
--- owned by the migration role, and are executable by nobody else. Because current_user is the
--- owner inside such functions, callers are identified by auth.uid() or the active role setting.
+-- Privileges: evidence and the review ledger are read only by SECURITY DEFINER helpers that clients
+-- cannot execute. The public status functions run as the caller: rose_exec_assert_admin decides access
+-- exactly as it does for the existing executive functions (postgres, supabase_admin, service_role, a
+-- trusted definer wrapper, or a signed-in administrator). Only a signed-in administrator can review.
 -- search_path names pg_temp last: an empty path still searches pg_temp FIRST for type names, which
--- would let a caller's temporary domain run code as the owner. For the same reason definer code here
--- does not call the older rose_exec helpers, whose path is empty.
--- PRE-RELEASE CHECK: pg_cron must run the worker as postgres, supabase_admin or service_role
--- (select username from cron.job where jobname='rose-executive-worker'); any other role is refused.
+-- would let a caller's temporary domain run code as the owner. Definer code does not call the older
+-- rose_exec helpers, whose path is empty.
 --
--- CONSUMERS MUST USE rose_exec_publication_status (live). rose_exec_campaigns.status is only a label:
--- product, storage, expiry and administrator-membership changes reach it on the next worker run.
+-- CONSUMERS: anything that publishes MUST check "releasable" from rose_exec_publication_status at the
+-- moment of publishing. "ready" only means the evidence is approved; the product may still be a draft or
+-- scheduled. rose_exec_campaigns.status is a display label that can lag both.
+--
+-- PRE-RELEASE CHECKS
+-- 1. Before applying: select jobname,username,command,active from cron.job where command ilike '%rose_exec_tick%';
+--    After applying: confirm rose_exec_settings.last_tick advances on a scheduled run that processes at
+--    least one campaign, and that cron.job_run_details shows that run succeeded.
+-- 2. select column_name,data_type,is_generated from information_schema.columns where table_schema='public' and table_name='shopping_offers';
+--    select tgname from pg_trigger where tgrelid='public.shopping_offers'::regclass and not tgisinternal;
+--    Approval covers every column not excluded in rose_exec_publication_binding. Adding a non-empty column
+--    later, or having one that changes by itself (a view counter, for example), drops approvals.
 --
 -- Locking: campaign row first, then its tasks. A direct update of a task row already holds that row
 -- before its trigger can lock the campaign, so it may deadlock with a review or attachment of the same
@@ -35,6 +43,8 @@ create table if not exists public.rose_exec_reviews(
  created_at timestamptz not null default clock_timestamp()
 );
 create index if not exists rose_exec_reviews_campaign_idx on public.rose_exec_reviews(campaign_id,id desc);
+-- Lets each worker run recheck a bounded batch of ready campaigns, least recently checked first.
+alter table public.rose_exec_campaigns add column if not exists gate_checked_at timestamptz;
 alter table public.rose_exec_reviews enable row level security;
 -- Readable by administrators; written only by rose_exec_review_campaign.
 revoke all on public.rose_exec_reviews from public,anon,authenticated,service_role;
@@ -44,18 +54,6 @@ drop policy if exists rose_exec_review_admin_read on public.rose_exec_reviews;
 create policy rose_exec_review_admin_read on public.rose_exec_reviews for select to authenticated
  using(exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())));
 
-create or replace function public.rose_exec_caller_allowed() returns boolean
-language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
- select exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid()))
-  or current_setting('role',true) in ('postgres','supabase_admin','service_role')
-  or (coalesce(current_setting('role',true),'none')='none' and session_user in ('postgres','supabase_admin'));
-$$;
-
--- Whitespace, including invisible Unicode spacing, is not evidence.
-create or replace function public.rose_exec_plain_text(p_text text) returns text
-language sql immutable security invoker set search_path=pg_catalog,pg_temp as $$
- select btrim(regexp_replace(coalesce(p_text,''),'[[:space:]\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f-\u2064\u2800\u3000\u3164\ufeff]+',' ','g'));
-$$;
 -- Null instead of an error for a damaged timestamp, so one bad row cannot break the others.
 create or replace function public.rose_exec_safe_time(p_text text) returns timestamptz
 language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $$
@@ -64,6 +62,41 @@ begin
  return p_text::timestamptz;
 exception when others then return null;
 end $$;
+-- Evidence must be readable: whitespace and invisible characters do not count, and at least ten letters
+-- or digits are required.
+create or replace function public.rose_exec_plain_text(p_text text) returns text
+language sql immutable security invoker set search_path=pg_catalog,pg_temp as $$
+ select btrim(regexp_replace(coalesce(p_text,''),'[[:space:]\u00a0\u00ad\u034f\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180f\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8]+',' ','g'));
+$$;
+create or replace function public.rose_exec_evidence_ok(p_text text) returns boolean
+language sql immutable security invoker set search_path=pg_catalog,pg_temp as $$
+ select length(public.rose_exec_plain_text(p_text))>=20 and length(regexp_replace(public.rose_exec_plain_text(p_text),'[^[:alnum:]]','','g'))>=10;
+$$;
+-- Product content with storage differences removed. Shop Manager saves missing text as '', trims it, and
+-- fills absent price fields with null, none of which a shopper can see. The price-check time is
+-- bookkeeping: a changed price is still a change. Homepage placement ("featured") is not reviewed content.
+create or replace function public.rose_exec_content(p_value jsonb) returns jsonb
+language plpgsql immutable security invoker set search_path=pg_catalog,pg_temp as $$
+declare k text; v jsonb; r jsonb:='{}'; t text;
+begin
+ if p_value is null or jsonb_typeof(p_value)<>'object' then return coalesce(p_value,'{}'::jsonb); end if;
+ for k,v in select * from jsonb_each(p_value) loop
+  if k in ('import_price_checked_at','featured') or v in ('null'::jsonb,'[]'::jsonb) then continue; end if;
+  if jsonb_typeof(v)='string' then
+   t:=btrim(regexp_replace(v#>>'{}','[[:space:]]+',' ','g')); if t='' then continue; end if; v:=to_jsonb(t);
+  elsif jsonb_typeof(v)='object' then v:=public.rose_exec_content(v); if v='{}'::jsonb then continue; end if;
+  end if;
+  r:=r||jsonb_build_object(k,v);
+ end loop;
+ return r;
+end $$;
+-- Does a campaign's product snapshot still describe the live product? Timestamps alone do not matter.
+create or replace function public.rose_exec_same_product(p_snapshot jsonb,p_offer public.shopping_offers) returns boolean
+language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
+ select coalesce(p_offer.id is not null and p_offer.category<>'codes' and public.rose_exec_safe_time(p_snapshot->>'source_updated_at') is not null
+  and (p_snapshot-'source_updated_at'=x.live or public.rose_exec_content(p_snapshot-'source_updated_at')=public.rose_exec_content(x.live)),false)
+ from (select jsonb_build_object('name',p_offer.name,'category',p_offer.category,'url',p_offer.url,'image',p_offer.image,'description',p_offer.description,'catalog',p_offer.catalog) as live) x;
+$$;
 -- Drafts are allowed: preparation precedes publication. Ended, expired or unknown states are not.
 create or replace function public.rose_exec_offer_available(p_offer jsonb) returns boolean
 language sql stable security invoker set search_path=pg_catalog,pg_temp set timezone='UTC' as $$
@@ -73,30 +106,29 @@ language sql stable security invoker set search_path=pg_catalog,pg_temp set time
 $$;
 
 -- Everything a reviewer approves. Null unless every source is present and current.
--- 'live' holds every catalog column except identity, bookkeeping, derived search fields and publication
--- timing, so publishing a reviewed draft keeps the approval while any other change (including columns
+-- 'live' holds every catalog column except identity, bookkeeping, derived search fields, homepage
+-- placement and publication timing, so publishing a reviewed draft keeps the approval while any other change (including columns
 -- added later) requires a new review. Timing is enforced by rose_exec_offer_available instead.
 -- The fixed time zone keeps the text identical across sessions.
 create or replace function public.rose_exec_publication_binding(p_campaign uuid) returns jsonb
 language sql stable security invoker set search_path=pg_catalog,pg_temp set timezone='UTC' as $$
  select jsonb_build_object(
-  'campaign',c.id,'product_id',p.id,'product',c.product-'source_updated_at','revision',extract(epoch from public.rose_exec_safe_time(c.product->>'source_updated_at'))::text,
-  'live',to_jsonb(p)-array['id','status','publish_at','unpublish_at','created_at','updated_at','catalog_brand_name','catalog_brand_slug','catalog_search_document'],
+  'campaign',c.id,'product_id',p.id,'revision',extract(epoch from public.rose_exec_safe_time(c.product->>'source_updated_at'))::text,
+  'live',public.rose_exec_content(to_jsonb(p)-array['id','status','publish_at','unpublish_at','created_at','updated_at','catalog_brand_name','catalog_brand_slug','catalog_search_document']),
   'creative',cr.output,'copy',cp.output,'affiliate',f.output,'image',i.output,
   'artwork',jsonb_build_object('asset',a.id,'path',a.object_path,'note',a.source_note,'object',o.id,'version',to_jsonb(o)->>'version','etag',to_jsonb(o)->'metadata'->>'eTag','updated',extract(epoch from o.updated_at)::text),
   'likeness',jsonb_build_object('asset',r.id,'path',r.object_path,'note',r.source_note,'object',ro.id,'version',to_jsonb(ro)->>'version','etag',to_jsonb(ro)->'metadata'->>'eTag','updated',extract(epoch from ro.updated_at)::text))
  from public.rose_exec_campaigns c
- join public.shopping_offers p on p.id=c.product_id and public.rose_exec_offer_available(to_jsonb(p))
-  and c.product-'source_updated_at'=jsonb_build_object('name',p.name,'category',p.category,'url',p.url,'image',p.image,'description',p.description,'catalog',p.catalog)
+ join public.shopping_offers p on p.id=c.product_id and public.rose_exec_offer_available(to_jsonb(p)) and public.rose_exec_same_product(c.product,p)
  join public.rose_exec_tasks cr on cr.campaign_id=c.id and cr.kind='creative' and cr.status='done'
  join public.rose_exec_tasks cp on cp.campaign_id=c.id and cp.kind='copy' and cp.status='done' and public.rose_exec_plain_text(cp.output->>'caption')<>''
  join public.rose_exec_tasks f on f.campaign_id=c.id and f.kind='affiliate' and f.status='done'
-  and f.output->>'verification_method'='administrator_attestation' and length(public.rose_exec_plain_text(f.output->>'evidence'))>=20
+  and f.output->>'verification_method'='administrator_attestation' and public.rose_exec_evidence_ok(f.output->>'evidence')
   and f.output->>'url' ~* '^https://([a-z0-9-]+[.])?shopmy[.]us/[^[:space:]]+$'
- join public.rose_exec_tasks i on i.campaign_id=c.id and i.kind='image' and i.status='done' and length(public.rose_exec_plain_text(i.output->>'evidence'))>=20
+ join public.rose_exec_tasks i on i.campaign_id=c.id and i.kind='image' and i.status='done' and public.rose_exec_evidence_ok(i.output->>'evidence')
  join public.rose_exec_assets a on a.id::text=i.output->>'asset_id' and a.kind='campaign_image' and a.campaign_id=c.id and a.source_revision=public.rose_exec_safe_time(c.product->>'source_updated_at')
-  and length(public.rose_exec_plain_text(a.source_note))>=20
- join public.rose_exec_assets r on r.id=a.reference_id and r.kind='likeness' and length(public.rose_exec_plain_text(r.source_note))>=20
+  and public.rose_exec_evidence_ok(a.source_note)
+ join public.rose_exec_assets r on r.id=a.reference_id and r.kind='likeness' and public.rose_exec_evidence_ok(r.source_note)
  join storage.buckets b on b.id='rose-executive-assets' and b.public is false
  join storage.objects o on o.bucket_id=b.id and o.name=a.object_path and o.updated_at is not null
  join storage.objects ro on ro.bucket_id=b.id and ro.name=r.object_path and ro.updated_at is not null
@@ -131,30 +163,31 @@ language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
   and exists(select 1 from public.rose_exec_campaigns c where c.id=p_campaign and c.status not in ('blocked','archived'));
 $$;
 
--- Read-only status and publication preview. Always computed live, never from the stored campaign label.
-create or replace function public.rose_exec_publication_status(p_campaign uuid) returns jsonb
+-- Live status and publication preview, never taken from the stored label. Internal: no access check.
+create or replace function public.rose_exec_publication_state(p_campaign uuid) returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog,pg_temp as $$
-declare c public.rose_exec_campaigns; p public.shopping_offers; b jsonb; v public.rose_exec_reviews; fp text; missing text[]:='{}'; k text; is_ready boolean; is_approved boolean; is_current boolean;
+declare c public.rose_exec_campaigns; p public.shopping_offers; b jsonb; v public.rose_exec_reviews; fp text; missing text[]:='{}'; k text; is_ready boolean; is_approved boolean; hold text[]:='{}';
 begin
- if not public.rose_exec_caller_allowed() then raise exception 'Executive administrator access required' using errcode='42501'; end if;
  select * into c from public.rose_exec_campaigns where id=p_campaign;
- if not found then return jsonb_build_object('campaign_id',p_campaign,'ready',false,'state','unknown','missing',jsonb_build_array('campaign')); end if;
+ if not found then return jsonb_build_object('campaign_id',p_campaign,'ready',false,'approved',false,'releasable',false,'release_blockers',jsonb_build_array('not_ready'),'state','unknown','missing',jsonb_build_array('campaign')); end if;
  select * into p from public.shopping_offers where id=c.product_id and category<>'codes';
- is_current:=p.id is not null and public.rose_exec_safe_time(c.product->>'source_updated_at') is not null
-  and c.product-'source_updated_at'=jsonb_build_object('name',p.name,'category',p.category,'url',p.url,'image',p.image,'description',p.description,'catalog',p.catalog);
  b:=public.rose_exec_publication_binding(p_campaign);
  fp:=public.rose_exec_binding_fingerprint(b);
  is_approved:=public.rose_exec_publication_approved(p_campaign);
  is_ready:=public.rose_exec_publication_ready(p_campaign);
  select * into v from public.rose_exec_reviews where campaign_id=p_campaign order by id desc limit 1;
  if c.status='archived' then missing:=missing||'campaign'::text; end if;
- if is_current is not true then missing:=missing||'product'::text;
+ if not public.rose_exec_same_product(c.product,p) then missing:=missing||'product'::text;
  elsif not public.rose_exec_offer_available(to_jsonb(p)) then missing:=missing||'product_unavailable'::text; end if;
  foreach k in array array['creative','copy','affiliate','image'] loop
   if not exists(select 1 from public.rose_exec_tasks t where t.campaign_id=c.id and t.kind=k and t.status='done') then missing:=missing||k; end if;
  end loop;
  if b is null and cardinality(missing)=0 then missing:=missing||'evidence'::text; end if;
- return jsonb_build_object('campaign_id',c.id,'ready',is_ready,'approved',is_approved,'fingerprint',fp,'missing',to_jsonb(missing),
+ if not is_ready then hold:=hold||'not_ready'::text; end if;
+ if p.status is distinct from 'published' then hold:=hold||'not_published'::text; end if;
+ if p.publish_at>now() then hold:=hold||'scheduled'::text; end if;
+ if not public.rose_exec_offer_available(to_jsonb(p)) then hold:=hold||'unavailable'::text; end if;
+ return jsonb_build_object('campaign_id',c.id,'ready',is_ready,'approved',is_approved,'releasable',cardinality(hold)=0,'release_blockers',to_jsonb(hold),'fingerprint',fp,'missing',to_jsonb(missing),
   'state',case when is_ready then 'ready' when is_approved then 'on_hold' when b is null then 'incomplete' when v.id is null then 'review_required'
    when v.fingerprint=fp and v.decision='rejected' then 'rejected' else 'review_outdated' end,
   'review',case when v.id is null then null else jsonb_build_object('decision',v.decision,'evidence',v.evidence,'created_at',v.created_at,'matches',coalesce(v.fingerprint=fp,false)) end,
@@ -162,16 +195,30 @@ begin
    'affiliate_url',b->'affiliate'->>'url','caption',b->'copy'->>'caption','artwork_path',b->'artwork'->>'path','artwork_asset',b->'artwork'->>'asset') end,
   'publication',jsonb_build_object('available',false,'owner_decisions',jsonb_build_array('public_artwork_hosting','affiliate_link_placement')));
 end $$;
-create or replace function public.rose_exec_publication_queue(p_campaigns uuid[]) returns jsonb
+-- Entry for signed-in administrators, who may not execute the internal function themselves.
+create or replace function public.rose_exec_publication_admin(p_campaign uuid) returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog,pg_temp as $$
+begin
+ if not exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())) then raise exception 'Executive administrator access required' using errcode='42501'; end if;
+ return public.rose_exec_publication_state(p_campaign);
+end $$;
+create or replace function public.rose_exec_publication_status(p_campaign uuid) returns jsonb
+language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $$
+begin
+ perform public.rose_exec_assert_admin();
+ if current_user in ('postgres','service_role','supabase_admin') then return public.rose_exec_publication_state(p_campaign); end if;
+ return public.rose_exec_publication_admin(p_campaign);
+end $$;
+create or replace function public.rose_exec_publication_queue(p_campaigns uuid[]) returns jsonb
+language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $$
 declare x uuid; result jsonb:='[]';
 begin
- if not public.rose_exec_caller_allowed() then raise exception 'Executive administrator access required' using errcode='42501'; end if;
+ perform public.rose_exec_assert_admin();
  if p_campaigns is null or cardinality(p_campaigns)>100 then raise exception 'Request 1 to 100 campaigns'; end if;
  -- One unreadable campaign is reported as not ready; the rest are still returned.
  foreach x in array p_campaigns loop
   begin result:=result||jsonb_build_array(public.rose_exec_publication_status(x));
-  exception when others then result:=result||jsonb_build_array(jsonb_build_object('campaign_id',x,'ready',false,'approved',false,'state','unknown','missing',jsonb_build_array('evidence')));
+  exception when others then result:=result||jsonb_build_array(jsonb_build_object('campaign_id',x,'ready',false,'approved',false,'releasable',false,'release_blockers',jsonb_build_array('not_ready'),'state','unknown','missing',jsonb_build_array('evidence')));
   end;
  end loop;
  return result;
@@ -180,11 +227,11 @@ end $$;
 -- The only way to complete quality. A signed-in administrator reviews the exact evidence they were shown.
 create or replace function public.rose_exec_review_campaign(p_campaign uuid,p_fingerprint text,p_decision text,p_checks jsonb,p_evidence text) returns jsonb
 language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
-declare me uuid:=(select auth.uid()); c public.rose_exec_campaigns; b jsonb; fp text; q uuid; k text; checks jsonb:='{}'; rid bigint; offer_state text; note text:=public.rose_exec_plain_text(p_evidence);
+declare me uuid:=(select auth.uid()); c public.rose_exec_campaigns; b jsonb; fp text; q uuid; k text; checks jsonb:='{}'; rid bigint; offer_state text;
 begin
  if me is null or not exists(select 1 from public.shop_admins a where a.user_id=me) then raise exception 'A signed-in administrator must review' using errcode='42501'; end if;
  if p_decision is null or p_decision not in ('approved','rejected') then raise exception 'Choose approve or reject'; end if;
- if length(note)<20 or length(p_evidence)>1500 then raise exception 'Document the combined review (20 to 1500 characters)'; end if;
+ if not public.rose_exec_evidence_ok(p_evidence) or length(p_evidence)>1500 then raise exception 'Document the combined review (20 to 1500 readable characters)'; end if;
  foreach k in array array['product_accuracy','authorized_likeness','claims_and_disclosure','affiliate_attribution'] loop
   if p_decision='approved' and (p_checks->k) is distinct from 'true'::jsonb then raise exception 'Approval requires every check: %',k; end if;
   checks:=checks||jsonb_build_object(k,coalesce(p_checks->k='true'::jsonb,false));
@@ -207,15 +254,17 @@ begin
   where id=q;
  insert into public.rose_exec_events(campaign_id,event,detail) values(c.id,'combined_review_'||p_decision,'Administrator review '||rid||' recorded; nothing was published.');
  update public.rose_exec_campaigns set status=case p_decision when 'approved' then 'ready' else 'blocked' end,updated_at=clock_timestamp() where id=c.id;
- return public.rose_exec_publication_status(c.id);
+ return public.rose_exec_publication_state(c.id);
 end $$;
 
 -- Guards apply to every writer, including direct administrator table updates.
--- Permission is checked first so other callers always get the same refusal, whatever the campaign's state.
+-- Runs first and as the caller, so refusals never depend on the campaign's state.
+create or replace function public.rose_exec_guard_caller() returns trigger language plpgsql volatile security invoker set search_path=pg_catalog,pg_temp as $$
+begin perform public.rose_exec_assert_admin(); return case when tg_op='DELETE' then old else new end; end $$;
 create or replace function public.rose_exec_guard_campaign() returns trigger language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $$
 begin
- if not public.rose_exec_caller_allowed() then raise exception 'Executive administrator access required' using errcode='42501'; end if;
- if new.status='ready' then
+ -- Only a move to ready, or a change of product while ready, needs the check; bookkeeping does not.
+ if new.status='ready' and (tg_op='INSERT' or old.status<>'ready' or new.id is distinct from old.id or new.product_id is distinct from old.product_id or new.product is distinct from old.product) then
   if tg_op='INSERT' then raise exception 'A new campaign cannot be ready'; end if;
   -- The updated campaign row is already locked here, which excludes uncommitted task changes.
   if new.id is distinct from old.id or new.product_id is distinct from old.product_id or new.product is distinct from old.product or not public.rose_exec_publication_approved(old.id) then
@@ -226,7 +275,6 @@ begin
 end $$;
 create or replace function public.rose_exec_guard_task() returns trigger language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $$
 begin
- if not public.rose_exec_caller_allowed() then raise exception 'Executive administrator access required' using errcode='42501'; end if;
  -- Always lock the campaign, whatever its label: this closes the gap between editing evidence in one
  -- transaction and marking the campaign ready in another.
  perform 1 from public.rose_exec_campaigns c
@@ -245,6 +293,11 @@ begin
    and not public.rose_exec_publication_approved(c.id);
  return null;
 end $$;
+-- Triggers fire in name order: a_caller precedes the guards.
+drop trigger if exists rose_exec_a_caller on public.rose_exec_campaigns;
+create trigger rose_exec_a_caller before insert or update on public.rose_exec_campaigns for each row execute function public.rose_exec_guard_caller();
+drop trigger if exists rose_exec_a_caller on public.rose_exec_tasks;
+create trigger rose_exec_a_caller before insert or update or delete on public.rose_exec_tasks for each row execute function public.rose_exec_guard_caller();
 drop trigger if exists rose_exec_guard_campaign on public.rose_exec_campaigns;
 create trigger rose_exec_guard_campaign before insert or update on public.rose_exec_campaigns for each row execute function public.rose_exec_guard_campaign();
 drop trigger if exists rose_exec_guard_task on public.rose_exec_tasks;
@@ -257,11 +310,49 @@ create trigger rose_exec_demote_campaign after insert or update or delete on pub
 create or replace function public.rose_exec_record_output(p_campaign uuid,p_kind text,p_url text,p_evidence text) returns void language plpgsql security invoker set search_path=pg_catalog,pg_temp as $$
 begin
  perform public.rose_exec_assert_admin();
- if length(public.rose_exec_plain_text(p_evidence))<20 then raise exception 'Document actual verification and provenance'; end if;
+ if not public.rose_exec_evidence_ok(p_evidence) then raise exception 'Document actual verification and provenance'; end if;
  if p_kind='affiliate' then perform public.rose_exec_attach_affiliate(p_campaign,p_url,p_evidence);
  elsif p_kind='image' then raise exception 'Register and attach private campaign artwork instead of an image URL';
  elsif p_kind='quality' then raise exception 'Use rose_exec_review_campaign for the combined review';
  else raise exception 'Unsupported external output'; end if;
+end $$;
+-- Saving a product without changing its content (publishing, for example) no longer discards evidence or
+-- blocks attaching it. A content change still resets everything.
+create or replace function public.rose_exec_enqueue(p_product uuid) returns uuid language plpgsql security invoker set search_path=pg_catalog,pg_temp as $$
+declare p public.shopping_offers%rowtype; c uuid; k text; snapshot jsonb;
+begin
+ perform public.rose_exec_assert_admin();
+ select * into p from public.shopping_offers where id=p_product and category<>'codes';
+ if not found then raise exception 'Product not found or is a discount code'; end if;
+ snapshot:=jsonb_build_object('name',p.name,'category',p.category,'url',p.url,'image',p.image,'description',p.description,'catalog',p.catalog,'source_updated_at',p.updated_at);
+ insert into public.rose_exec_campaigns(product_id,product) values(p.id,snapshot)
+ on conflict(product_id) do nothing returning id into c;
+ if c is null then
+  select id into c from public.rose_exec_campaigns where product_id=p.id for update;
+  if exists(select 1 from public.rose_exec_campaigns where id=c and (status='archived' or not public.rose_exec_same_product(product,p))) then
+   update public.rose_exec_campaigns set product=snapshot,status='queued',updated_at=now() where id=c;
+   update public.rose_exec_tasks set status='queued',reason='Source changed; re-verify campaign',output='{}'::jsonb,updated_at=now() where campaign_id=c;
+   insert into public.rose_exec_events(campaign_id,event,detail) values(c,'campaign_refreshed','Catalog revision changed; previous evidence invalidated.');
+  end if;
+  return c;
+ end if;
+ foreach k in array array['creative','copy','affiliate','image','quality','distribution'] loop
+  insert into public.rose_exec_tasks(campaign_id,kind,agent_id) values(c,k,public.rose_exec_specialist(k));
+ end loop;
+ insert into public.rose_exec_events(campaign_id,event,detail) values(c,'campaign_queued','Executive delegated campaign for '||p.name);
+ return c;
+end $$;
+create or replace function public.rose_exec_current_campaign(p_campaign uuid)
+returns public.rose_exec_campaigns language plpgsql security invoker set search_path=pg_catalog,pg_temp as $$
+declare c public.rose_exec_campaigns;
+begin
+ perform public.rose_exec_assert_admin();
+ select * into c from public.rose_exec_campaigns where id=p_campaign for update;
+ if not found or c.status='archived' then raise exception 'Unknown or archived campaign'; end if;
+ if not exists(select 1 from public.shopping_offers o where o.id=c.product_id and public.rose_exec_same_product(c.product,o)) then
+  raise exception 'Product details changed after this campaign was prepared. In the Executive Command Center choose the product, press "Assign to executive", then attach the evidence again';
+ end if;
+ return c;
 end $$;
 create or replace function public.rose_exec_tick() returns jsonb language plpgsql security invoker set search_path=pg_catalog,pg_temp as $$
 declare s public.rose_exec_settings%rowtype; c public.rose_exec_campaigns%rowtype; t public.rose_exec_tasks%rowtype; p record; n integer:=0; new_count integer:=0; name text; cat text; new_state text; gate jsonb;
@@ -276,15 +367,17 @@ begin
   order by o.created_at,o.id limit 25 loop
   perform public.rose_exec_enqueue(p.id); new_count:=new_count+1;
  end loop;
- -- A ready campaign must still match its combined review; otherwise it returns to the queue.
- update public.rose_exec_campaigns x set status='queued',updated_at=clock_timestamp()
-  where x.status='ready' and not coalesce((public.rose_exec_publication_status(x.id)->>'ready')::boolean,false);
+ -- Recheck up to 50 ready labels, least recently checked first. Live status does not wait for this.
+ for p in select x.id from public.rose_exec_campaigns x where x.status='ready' order by x.gate_checked_at nulls first,x.id limit 50 for update skip locked loop
+  if coalesce((public.rose_exec_publication_status(p.id)->>'ready')::boolean,false) then
+   update public.rose_exec_campaigns set gate_checked_at=clock_timestamp() where id=p.id;
+  else
+   update public.rose_exec_campaigns set status='queued',gate_checked_at=clock_timestamp(),updated_at=clock_timestamp() where id=p.id;
+  end if;
+ end loop;
  -- Reconcile changed source snapshots; preserve campaign ID and invalidate old verification.
  for p in select o.id from public.shopping_offers o join public.rose_exec_campaigns x on x.product_id=o.id
-  where o.category<>'codes' and (x.status='archived' or public.rose_exec_safe_time(x.product->>'source_updated_at') is null
-   -- Publishing may only move updated_at. Keep complete, reviewable evidence; otherwise refresh as before.
-   or (o.updated_at is distinct from public.rose_exec_safe_time(x.product->>'source_updated_at') and coalesce(public.rose_exec_publication_status(x.id)->>'state','') not in ('ready','on_hold','review_required'))
-   or (x.product-'source_updated_at') is distinct from jsonb_build_object('name',o.name,'category',o.category,'url',o.url,'image',o.image,'description',o.description,'catalog',o.catalog))
+  where o.category<>'codes' and (x.status='archived' or not public.rose_exec_same_product(x.product,o))
   order by o.updated_at,o.id limit 25 loop
   perform public.rose_exec_enqueue(p.id);
  end loop;
@@ -297,8 +390,7 @@ begin
   order by x.updated_at,x.id limit 50 for update skip locked loop
   name:=c.product->>'name'; cat:=c.product->>'category';
   gate:=public.rose_exec_publication_status(c.id);
-  if not exists(select 1 from public.shopping_offers o where o.id=c.product_id and o.updated_at=public.rose_exec_safe_time(c.product->>'source_updated_at'))
-   and coalesce(gate->>'state','') not in ('ready','on_hold','review_required') then
+  if not exists(select 1 from public.shopping_offers o where o.id=c.product_id and public.rose_exec_same_product(c.product,o)) then
    update public.rose_exec_campaigns set status='archived',updated_at=now() where id=c.id;
    insert into public.rose_exec_events(campaign_id,event,detail) values(c.id,'source_changed','Product removed or edited; campaign archived to prevent stale publication.');
    continue;
@@ -346,13 +438,17 @@ end $$;
 update public.rose_exec_campaigns c set status='queued',updated_at=clock_timestamp()
  where c.status='ready' and not public.rose_exec_publication_approved(c.id);
 
-revoke all on function public.rose_exec_caller_allowed(),public.rose_exec_plain_text(text),public.rose_exec_safe_time(text),public.rose_exec_offer_available(jsonb),
+revoke all on function public.rose_exec_guard_caller(),public.rose_exec_publication_state(uuid),public.rose_exec_publication_admin(uuid),
+ public.rose_exec_evidence_ok(text),public.rose_exec_content(jsonb),public.rose_exec_same_product(jsonb,public.shopping_offers),public.rose_exec_plain_text(text),public.rose_exec_safe_time(text),public.rose_exec_offer_available(jsonb),
  public.rose_exec_valid_review(uuid),public.rose_exec_publication_approved(uuid),public.rose_exec_publication_binding(uuid),public.rose_exec_binding_fingerprint(jsonb),
  public.rose_exec_publication_ready(uuid),public.rose_exec_guard_campaign(),public.rose_exec_guard_task(),public.rose_exec_demote_campaign(),
  public.rose_exec_publication_status(uuid),public.rose_exec_publication_queue(uuid[]),public.rose_exec_review_campaign(uuid,text,text,jsonb,text)
  from public,anon,authenticated,service_role;
--- The worker and legacy entry point run as the caller and need these two pure text helpers.
-grant execute on function public.rose_exec_plain_text(text),public.rose_exec_safe_time(text) to authenticated,service_role;
+-- The worker and older entry points run as the caller and need these; they only compare their arguments.
+grant execute on function public.rose_exec_plain_text(text),public.rose_exec_evidence_ok(text),public.rose_exec_safe_time(text),public.rose_exec_content(jsonb),
+ public.rose_exec_same_product(jsonb,public.shopping_offers) to authenticated,service_role;
+grant execute on function public.rose_exec_publication_state(uuid) to service_role;
+grant execute on function public.rose_exec_publication_admin(uuid) to authenticated;
 grant execute on function public.rose_exec_publication_status(uuid),public.rose_exec_publication_queue(uuid[]) to authenticated,service_role;
 grant execute on function public.rose_exec_review_campaign(uuid,text,text,jsonb,text) to authenticated;
 notify pgrst,'reload schema';

@@ -117,7 +117,7 @@ do $$ begin
 end $$;
 reset role;
 do $$ declare f text; begin
- foreach f in array array['rose_exec_publication_status(uuid)','rose_exec_publication_queue(uuid[])','rose_exec_review_campaign(uuid,text,text,jsonb,text)','rose_exec_publication_binding(uuid)','rose_exec_publication_ready(uuid)','rose_exec_caller_allowed()'] loop
+ foreach f in array array['rose_exec_publication_status(uuid)','rose_exec_publication_queue(uuid[])','rose_exec_review_campaign(uuid,text,text,jsonb,text)','rose_exec_publication_binding(uuid)','rose_exec_publication_ready(uuid)','rose_exec_publication_state(uuid)'] loop
   if has_function_privilege('anon','public.'||f,'execute') then raise exception 'Anonymous execute on %',f; end if;
  end loop;
  if has_table_privilege('anon','public.rose_exec_reviews','select') or has_table_privilege('authenticated','public.rose_exec_reviews','insert,update,delete') or has_table_privilege('service_role','public.rose_exec_reviews','insert,update,delete') then raise exception 'Review ledger grant'; end if;

@@ -3,19 +3,12 @@
 begin;
 set local lock_timeout='3s';
 \ir db/gate-fixture.sql
-create temp table result(id serial,name text,problem text) on commit drop;
-create function pg_temp.run(p_name text,p_sql text) returns void language plpgsql as $$ declare m text; begin
- begin
-  perform set_config('request.jwt.claim.sub',(select user_id::text from public.shop_admins order by user_id limit 1),true);
-  execute p_sql; raise exception 'undo' using errcode='P0099';
- exception when sqlstate 'P0099' then m:=null; when others then m:=sqlerrm; end;
- insert into result(name,problem) values(p_name,m); end $$;
 
 select pg_temp.run('M2 shopper-visible field '||f||' changes silently',format($t$do $x$ declare c uuid:=pg_temp.make('m2'); begin
  perform pg_temp.review(c); perform pg_temp.want(pg_temp.live(c),'not ready to begin with');
  update public.shopping_offers set %s where id=(select product_id from public.rose_exec_campaigns where id=c);
  perform pg_temp.want(not pg_temp.live(c),'still ready'); perform public.rose_exec_tick(); perform pg_temp.want(pg_temp.label(c)<>'ready','label still ready after worker');
-end $x$$t$,v)) from (values('brand_logo',$$brand_logo='https://example.com/other.png'$$),('code',$$code='SAVE99'$$),('promo_genre',$$promo_genre='x'$$),('featured',$$featured=true$$),
+end $x$$t$,v)) from (values('brand_logo',$$brand_logo='https://example.com/other.png'$$),('code',$$code='SAVE99'$$),('promo_genre',$$promo_genre='x'$$),('image',$$image='https://example.com/new.png'$$),
  ('expires (past)',$$expires=current_date-2$$),('unpublish_at (past)',$$unpublish_at=now()-interval '1 day'$$),('status (unknown)',$$status='withdrawn'$$)) x(f,v);
 select pg_temp.run('M2 publishing a reviewed draft keeps approval',$t$do $x$ declare c uuid:=pg_temp.make('m2p'); p uuid; begin
  select product_id into p from public.rose_exec_campaigns where id=c; perform pg_temp.review(c);
@@ -69,6 +62,37 @@ select pg_temp.run('M9 non-admin refusals are identical',$t$do $x$ declare a uui
  end loop; reset role;
  perform pg_temp.want((select count(distinct x) from unnest(seen) x)=1 and seen[1] like '42501%','refusals differ: '||array_to_string(seen,' | '));
 end $x$$t$);
+select pg_temp.run('N1 homepage placement is not reviewed content',$t$do $x$ declare c uuid:=pg_temp.make('n1f'); begin
+ perform pg_temp.review(c); update public.shopping_offers set featured=true where id=(select product_id from public.rose_exec_campaigns where id=c);
+ perform pg_temp.want(pg_temp.live(c),'homepage placement dropped approval'); end $x$$t$);
+select pg_temp.run('N2 releasable is separate from ready',$t$do $x$ declare c uuid:=pg_temp.make('n2'); p uuid; s jsonb; begin
+ select product_id into p from public.rose_exec_campaigns where id=c; perform pg_temp.review(c);
+ s:=public.rose_exec_publication_status(c); perform pg_temp.want((s->>'ready')::boolean and not (s->>'releasable')::boolean and s->'release_blockers'='["not_published"]','draft: '||s::text);
+ update public.shopping_offers set status='published',publish_at=now()+interval '1 day' where id=p;
+ s:=public.rose_exec_publication_status(c); perform pg_temp.want((s->>'ready')::boolean and not (s->>'releasable')::boolean and s->'release_blockers'='["scheduled"]','scheduled: '||s::text);
+ update public.shopping_offers set publish_at=now()-interval '1 day' where id=p; s:=public.rose_exec_publication_queue(array[c])->0; perform pg_temp.want((s->>'releasable')::boolean and s->'release_blockers'='[]','public: '||s::text);
+ update public.rose_exec_campaigns set status='blocked' where id=c; perform pg_temp.want(not (public.rose_exec_publication_status(c)->>'releasable')::boolean,'held campaign releasable'); update public.rose_exec_campaigns set status='ready' where id=c;
+ update public.shopping_offers set unpublish_at=now()-interval '1 minute' where id=p; s:=public.rose_exec_publication_status(c); perform pg_temp.want(not (s->>'releasable')::boolean and s->'release_blockers' ? 'unavailable','ended: '||s::text);
+ update public.shopping_offers set unpublish_at=null,expires=current_date-2 where id=p; perform pg_temp.want(not (public.rose_exec_publication_status(c)->>'releasable')::boolean,'expired product releasable');
+end $x$$t$);
+select pg_temp.run('N4 ready rechecks are bounded and rotate',$t$do $x$ declare c uuid; victim uuid; n int; begin
+ update public.rose_exec_settings set capture_from=now()+interval '1 day'; update public.rose_exec_campaigns set status='blocked' where status='ready';
+ for i in 1..60 loop c:=pg_temp.make('n4 '||i); perform pg_temp.review(c); end loop;
+ update public.rose_exec_campaigns set gate_checked_at=null; perform public.rose_exec_tick();
+ select count(gate_checked_at) into n from public.rose_exec_campaigns; perform pg_temp.want(n=50,'first run checked '||n);
+ select id into victim from public.rose_exec_campaigns where gate_checked_at is null and status='ready' limit 1;
+ update public.shopping_offers set brand_logo='https://example.com/x.png' where id=(select product_id from public.rose_exec_campaigns where id=victim);
+ perform pg_temp.want(not pg_temp.live(victim),'live status waited for the worker'); perform public.rose_exec_tick();
+ perform pg_temp.want(not exists(select 1 from public.rose_exec_campaigns where status='ready' and gate_checked_at is null) and pg_temp.label(victim)<>'ready','unchecked campaigns were not next');
+end $x$$t$);
+select pg_temp.run('N6 invisible and symbol-only text is not evidence',$t$do $x$ declare c uuid:=pg_temp.make('n6'); x int; ok boolean; begin
+ foreach x in array array[8294,4447,65440,847,65024,9,12644,8203,46,8226] loop ok:=false; begin perform pg_temp.review(c,'approved',repeat(chr(x),30)); exception when raise_exception then ok:=true; end; perform pg_temp.want(ok,'accepted U+'||to_hex(x)); end loop;
+ perform pg_temp.review(c,'approved','Vérifié: robe identique, couleur exacte'); perform pg_temp.want(pg_temp.live(c),'accented text refused');
+end $x$$t$);
+select pg_temp.run('Changed product names the remedy',$t$do $x$ declare c uuid:=pg_temp.make('msg'); m text; begin
+ update public.shopping_offers set name='renamed',updated_at=clock_timestamp()+interval '1 second' where id=(select product_id from public.rose_exec_campaigns where id=c);
+ begin perform public.rose_exec_attach_affiliate(c,'https://go.shopmy.us/p/TEST-FIXTURE','Synthetic attribution; never a live link'); exception when others then m:=sqlerrm; end;
+ perform pg_temp.want(m like '%Assign to executive%','message was: '||coalesce(m,'accepted')); end $x$$t$);
 select case when problem is null then 'PASS: ' else 'FAIL: ' end||name||coalesce(' -> '||problem,'') from result order by id;
 do $$ begin if exists(select 1 from result where problem is not null) then raise exception 'Publication gate hardening failed'; end if; end $$;
 rollback;

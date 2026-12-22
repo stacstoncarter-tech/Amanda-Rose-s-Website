@@ -10,7 +10,7 @@ trap 'dropdb --if-exists "$db"; dropdb --if-exists "$led"; dropdb --if-exists "$
 q(){ psql -X -q -At -v ON_ERROR_STOP=1 -d "$db" "$@"; }
 shape(){ q -c "select md5(coalesce(string_agg(d,E'\n' order by d),'')) from (select pg_get_functiondef(oid)||coalesce(array_to_string(proacl,','),'') d from pg_proc where pronamespace='public'::regnamespace and proname like 'rose_exec%' union all select tgname||tgrelid::regclass from pg_trigger where not tgisinternal) x"; }
 probe(){ local got; got=$(q -f tests/db/legacy-ready-probe.sql); [ "$got" = "legacy path $1" ] || { echo "FAIL probe $2: $got"; exit 1; }; echo "PASS $2: $got"; }
-runtest(){ q -f "$1" | grep '^PASS'; }
+runtest(){ local out; out=$(q -f "$1") || { echo "$out"; return 1; }; echo "$out" | grep -E "^(PASS|FAIL)"; ! echo "$out" | grep -q "^FAIL"; }
 createdb "$db"
 q -f tests/db/supabase-stub.sql
 for f in admin_catalog scalable_catalog scalable_catalog_readonly; do q -f "database/$f.sql"; done
@@ -27,8 +27,10 @@ probe CLOSED 'after gate'
 runtest tests/executive-assets.sql
 runtest tests/executive-mobile-capture.sql
 runtest tests/executive-publication-gate.sql
-q -f tests/executive-publication-hardening.sql | grep -E '^(PASS|FAIL)'
+runtest tests/executive-publication-hardening.sql
 runtest tests/db/temp-type-exploit.sql
+runtest tests/db/publish-payload.sql
+runtest tests/db/callers.sql
 createdb -T "$db" "$con"; bash tests/db/gate-concurrency.sh "$con"
 [ "$(q -c 'select (select count(*) from shopping_offers)||$$/$$||(select count(*) from rose_exec_campaigns)||$$/$$||(select count(*) from rose_exec_reviews)')" = 1/0/0 ] || { echo 'FAIL fixtures survived'; exit 1; }
 echo 'PASS no fixtures survived rollback'

@@ -315,4 +315,17 @@ The user approved public release of the shopping highlights and circular photogr
 - M6: client roles have no privileges on the review sequence. M7: whitespace, including invisible Unicode spacing, is not evidence. M8: a damaged timestamp affects only its own campaign and the worker repairs it. M9: non-administrators get one identical refusal.
 - CONSUMERS MUST USE `rose_exec_publication_status`. The stored `status` label can lag product, storage, expiry or administrator changes until the next worker run, and stays stale while the worker is paused.
 - Accepted behavior: restoring byte-identical evidence can make the same approval valid again until the worker clears it. A product reviewed as a draft, published, then returned to draft remains approved. After an approved product is published with a new `updated_at`, replacing artwork requires reassigning the product, which resets its evidence.
-- PRE-RELEASE CHECK, NOT VERIFIED: `select username from cron.job where jobname='rose-executive-worker'` must return `postgres` or `supabase_admin`. Any other role is refused and the worker would stop.
+- SUPERSEDED below: the accepted behavior about reassigning a published product, and the worker-role pre-release check.
+
+#### Gate corrections after QA retest — 2026-12-22
+- Still NOT APPLIED to production and NOT DEPLOYED. Each item failed as a test on the previous version (970971b) and passes now.
+- N1: publishing through the real Shop Manager form rewrites missing text as '', trims it and adds empty price fields, which dropped approval. Product content is now compared after removing those differences. Homepage placement and the price-check time are not reviewed content. `tests/editor-publish-payload.cjs` drives the real form for mobile, batch, manual, legacy and undated-price products; the database test replays those exact payloads, with and without an `updated_at` change.
+- The migration also redefines `rose_exec_enqueue` and `rose_exec_current_campaign` so that saving without a content change no longer wipes evidence or blocks attaching it. The same private image can be attached again without another upload. A changed product now produces an error naming "Assign to executive".
+- N2: status and queue return `releasable` and `release_blockers`. ANY PUBLISHER MUST USE `releasable`, not `ready` or the stored label. The command center shows them separately.
+- N3: the worker and status functions accept the same callers as the existing executive functions, including a service_role login and a trusted definer wrapper. Reviews still require a signed-in administrator.
+- N4: each worker run rechecks at most 50 ready labels, least recently checked first, using a new `gate_checked_at` column on campaigns. Live status is unaffected.
+- N6: invisible characters do not count as evidence, and at least ten letters or digits are required.
+- FOLLOW-UP, NOT DONE: after a real content change that also moves `updated_at`, artwork must be uploaded again even if the image is identical.
+- PRE-RELEASE CHECKS, NOT VERIFIED:
+  1. Before applying, `select jobname,username,command,active from cron.job where command ilike '%rose_exec_tick%';`. After applying, confirm `last_tick` advances on a scheduled run that processes at least one campaign and `cron.job_run_details` shows success.
+  2. List the live columns and triggers of `shopping_offers` (queries are in the migration header) and confirm none changes by itself. Approval covers every column not explicitly excluded, so adding a non-empty column, or having a self-changing one, drops approvals.

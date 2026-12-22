@@ -3,6 +3,8 @@
 -- treat every 'ready' label as unverified afterwards. Review history is kept for audit, not dropped.
 begin;
 set local lock_timeout='3s';
+drop trigger if exists rose_exec_a_caller on public.rose_exec_campaigns;
+drop trigger if exists rose_exec_a_caller on public.rose_exec_tasks;
 drop trigger if exists rose_exec_guard_campaign on public.rose_exec_campaigns;
 drop trigger if exists rose_exec_guard_task on public.rose_exec_tasks;
 drop trigger if exists rose_exec_demote_campaign on public.rose_exec_tasks;
@@ -83,9 +85,49 @@ begin
  update public.rose_exec_settings set last_tick=now() where id=true;
  return jsonb_build_object('status','ran','enqueued',new_count,'processed',n);
 end $$;
+create or replace function public.rose_exec_enqueue(p_product uuid) returns uuid language plpgsql security invoker set search_path='' as $$
+declare p public.shopping_offers%rowtype; c uuid; k text; snapshot jsonb;
+begin
+ perform public.rose_exec_assert_admin();
+ select * into p from public.shopping_offers where id=p_product and category<>'codes';
+ if not found then raise exception 'Product not found or is a discount code'; end if;
+ snapshot:=jsonb_build_object('name',p.name,'category',p.category,'url',p.url,'image',p.image,'description',p.description,'catalog',p.catalog,'source_updated_at',p.updated_at);
+ insert into public.rose_exec_campaigns(product_id,product) values(p.id,snapshot)
+ on conflict(product_id) do nothing returning id into c;
+ if c is null then
+  select id into c from public.rose_exec_campaigns where product_id=p.id for update;
+  if exists(select 1 from public.rose_exec_campaigns where id=c and (product is distinct from snapshot or status='archived')) then
+   update public.rose_exec_campaigns set product=snapshot,status='queued',updated_at=now() where id=c;
+   update public.rose_exec_tasks set status='queued',reason='Source changed; re-verify campaign',output='{}'::jsonb,updated_at=now() where campaign_id=c;
+   insert into public.rose_exec_events(campaign_id,event,detail) values(c,'campaign_refreshed','Catalog revision changed; previous evidence invalidated.');
+  end if;
+  return c;
+ end if;
+ foreach k in array array['creative','copy','affiliate','image','quality','distribution'] loop
+  insert into public.rose_exec_tasks(campaign_id,kind,agent_id) values(c,k,public.rose_exec_specialist(k));
+ end loop;
+ insert into public.rose_exec_events(campaign_id,event,detail) values(c,'campaign_queued','Executive delegated campaign for '||p.name);
+ return c;
+end $$;
+create or replace function public.rose_exec_current_campaign(p_campaign uuid)
+returns public.rose_exec_campaigns language plpgsql security invoker set search_path='' as $$
+declare c public.rose_exec_campaigns;
+begin
+ perform public.rose_exec_assert_admin();
+ select * into c from public.rose_exec_campaigns where id=p_campaign for update;
+ if not found or c.status='archived' then raise exception 'Unknown or archived campaign'; end if;
+ if not exists(select 1 from public.shopping_offers o where o.id=c.product_id and o.category<>'codes'
+  and o.updated_at=(c.product->>'source_updated_at')::timestamptz) then
+  raise exception 'Catalog revision changed; refresh the campaign before adding evidence';
+ end if;
+ return c;
+end $$;
 drop function if exists public.rose_exec_review_campaign(uuid,text,text,jsonb,text);
 drop function if exists public.rose_exec_publication_queue(uuid[]);
 drop function if exists public.rose_exec_publication_status(uuid);
+drop function if exists public.rose_exec_publication_admin(uuid);
+drop function if exists public.rose_exec_publication_state(uuid);
+drop function if exists public.rose_exec_guard_caller();
 drop function if exists public.rose_exec_guard_campaign();
 drop function if exists public.rose_exec_guard_task();
 drop function if exists public.rose_exec_demote_campaign();
@@ -95,8 +137,11 @@ drop function if exists public.rose_exec_valid_review(uuid);
 drop function if exists public.rose_exec_binding_fingerprint(jsonb);
 drop function if exists public.rose_exec_publication_binding(uuid);
 drop function if exists public.rose_exec_offer_available(jsonb);
+drop function if exists public.rose_exec_same_product(jsonb,public.shopping_offers);
+drop function if exists public.rose_exec_content(jsonb);
+drop function if exists public.rose_exec_evidence_ok(text);
 drop function if exists public.rose_exec_safe_time(text);
 drop function if exists public.rose_exec_plain_text(text);
-drop function if exists public.rose_exec_caller_allowed();
+alter table public.rose_exec_campaigns drop column if exists gate_checked_at;
 notify pgrst,'reload schema';
 commit;

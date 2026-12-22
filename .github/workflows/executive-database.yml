@@ -1,13 +1,25 @@
 name: Executive database checks
 on:
   pull_request:
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
   push:
     branches: [main]
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
 permissions:
   contents: read
 jobs:
+  # Proves the database test uses exactly what the real Shop Manager form saves.
+  editor-payload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - run: node tests/editor-publish-payload.cjs
   executive-database:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
