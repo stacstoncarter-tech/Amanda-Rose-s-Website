@@ -10,6 +10,8 @@ on:
       - 'scripts/package-safari-shortcut.py'
       - 'rose-executive*.*'
       - 'rose-admin-session.js'
+      - 'offer-editor.html'
+      - 'content-editor.html'
       - 'tests/creative-admin-auth.test.cjs'
       - 'database/executive_agent*.sql'
       - 'tests/executive-*'
@@ -25,6 +27,8 @@ on:
       - 'scripts/package-safari-shortcut.py'
       - 'rose-executive*.*'
       - 'rose-admin-session.js'
+      - 'offer-editor.html'
+      - 'content-editor.html'
       - 'tests/creative-admin-auth.test.cjs'
       - 'database/executive_agent*.sql'
       - 'tests/executive-*'
@@ -46,3 +50,4 @@ jobs:
       - run: node tests/executive-browser.cjs
       - run: node tests/executive-creative-browser.cjs
       - run: node tests/executive-mobile-browser.cjs
+      - run: node tests/executive-session-browser.cjs

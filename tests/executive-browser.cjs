@@ -1,12 +1,12 @@
-const {chromium}=require('playwright');const http=require('node:http');const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');
+const {launch}=require('./executive-browser-support.cjs');const http=require('node:http');const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'), mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
-(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/executive.html';const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox']});try{
+(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/executive.html';const browser=await launch();try{
 for(const width of [390,1440]){
  const ctx=await browser.newContext({viewport:{width,height:900}});const page=await ctx.newPage();let errors=[];page.on('pageerror',e=>errors.push(e.message));
  const id='123e4567-e89b-12d3-a456-426614174000', cid='123e4567-e89b-12d3-a456-426614174001';
  const backend={settings:{id:true,paused:false,mission:'Grow Amanda Rose affiliate commerce',last_tick:null,additional_budget_cents:0},campaigns:[],agents:[{id:'executive',title:'Executive Agent',active:true,mission:'Coordinate all workers.'}],tasks:[],events:[]};
- await page.route('https://ufymqixqdtoaoljfnrca.supabase.co/**',async route=>{
+ await page.route('https://project.supabase.invalid/**',async route=>{
   const req=route.request(), u=new URL(req.url()),p=u.pathname,method=req.method(),body=req.postDataJSON?.()||{};
   const ok=(json,status=200)=>route.fulfill({status,contentType:'application/json',headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','content-range':'0-0/1'},body:JSON.stringify(json)});
   if(method==='OPTIONS')return ok(null);

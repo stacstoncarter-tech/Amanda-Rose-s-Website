@@ -1,12 +1,12 @@
-const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const p=new URL(req.url,'http://localhost').pathname;if(p==='/api/product-preview'){res.writeHead(422,{'content-type':'application/json'});return res.end(JSON.stringify({error:'QA unsupported retailer'}))}const file=path.join(root,p);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
-(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port+'/mobile-capture.html';const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox']});
+(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port+'/mobile-capture.html';const browser=await launch();
 try{for(const width of [390,1440]){
  const ctx=await browser.newContext({viewport:{width,height:900},hasTouch:width===390,isMobile:width===390});const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  const user='123e4567-e89b-12d3-a456-426614174000',pid='123e4567-e89b-12d3-a456-426614174001',cid='123e4567-e89b-12d3-a456-426614174002';
  const url='https://www.fashionnova.com/products/qa?variant=123&affiliate=sample';let product=null,campaign=null,saveCalls=0,failReadback=true;
- await page.route('https://ufymqixqdtoaoljfnrca.supabase.co/**',async route=>{
+ await page.route('https://project.supabase.invalid/**',async route=>{
   const req=route.request(),p=new URL(req.url()).pathname,method=req.method();
   const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*'};
   const ok=(value,status=200)=>route.fulfill({status,contentType:'application/json',headers:cors,body:JSON.stringify(value)});

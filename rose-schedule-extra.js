@@ -1,7 +1,7 @@
 /* Rose advanced scheduler: weekly/day views, drag/drop, recurrence and social planning. */
 (()=>{'use strict';let rows=[],view=new Date(),mode='month',social=[],rules=[];const $=id=>document.getElementById(id),cfg=window.ROSE_SUPABASE,session=window.RoseAdminSession;
 const fmt=d=>new Date(d).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}),key=d=>{const x=new Date(d);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')},label={content:'Content',product:'Product',code:'Discount code'};
-async function api(path,opts={}){const s=await session.ensure();if(!s)throw Error('Sign in to manage schedules.');const r=await fetch(cfg.url+path,{...opts,headers:{apikey:cfg.key,Authorization:'Bearer '+s.access_token,...(opts.headers||{})}});const d=await r.json().catch(()=>null);if(!r.ok)throw Error(d?.message||d?.msg||'Request failed ('+r.status+')');return d}
+async function api(path,opts={}){const s=await session.ensure();if(!s)throw Error(session.problem()||'Sign in to manage schedules.');const r=await fetch(cfg.url+path,{...opts,headers:{apikey:cfg.key,Authorization:'Bearer '+s.access_token,...(opts.headers||{})}});const d=await r.json().catch(()=>null);if(!r.ok)throw Error(d?.message||d?.msg||'Request failed ('+r.status+')');return d}
 function notify(msg){const el=$('status');if(el)el.textContent=msg}
 function setRows(r){rows=r;loadExtras()}
 function setView(v){view=new Date(v)}

@@ -1,7 +1,11 @@
 /* One verified admin session shared across Amanda Rose's same-origin admin pages. */
 window.RoseAdminSession=(()=>{
-const key='rose_admin_session_v1',pendingKey='rose_admin_pkce_v1',cfg=window.ROSE_SUPABASE;
-let checking=null;
+const key='rose_admin_session_v1',pendingKey='rose_admin_pkce_v1',markKey='rose_admin_signout_v1',cfg=window.ROSE_SUPABASE;
+let checking=null,checkingToken;
+const requestLimit=12000,lockLimit=8000,raceGrace=3000;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// Changes only on a deliberate sign-out, so pages can tell that apart from an expired session.
+const mark=()=>localStorage.getItem(markKey)||'';
 const jsonHeaders={'Content-Type':'application/json'};
 const read=()=>{try{return JSON.parse(localStorage.getItem(key)||sessionStorage.getItem(key)||'null')}catch{return null}};
 const clear=()=>{localStorage.removeItem(key);sessionStorage.removeItem(key)};
@@ -10,10 +14,13 @@ let lastProblem='';
 const retryMessage='Could not reach the sign-in service. Your session was kept; check your connection and try again.';
 // Errors carry the HTTP status. Only a definitive rejection may discard a stored session.
 async function request(path,token,options={}){
- const r=await fetch(cfg.url+path,{...options,headers:{apikey:cfg.key,...(token?{Authorization:'Bearer '+token}:{}),...(options.headers||{})}});
- const d=await r.json().catch(()=>null);
- if(!r.ok)throw Object.assign(Error(d?.msg||d?.message||d?.error_description||'Authentication failed'),{status:r.status});
- return d;
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),requestLimit);
+ try{
+  const r=await fetch(cfg.url+path,{...options,signal:abort.signal,headers:{apikey:cfg.key,...(token?{Authorization:'Bearer '+token}:{}),...(options.headers||{})}});
+  const d=await r.json().catch(e=>{if(abort.signal.aborted)throw e;return null});
+  if(!r.ok)throw Object.assign(Error(d?.msg||d?.message||d?.error_description||'Authentication failed'),{status:r.status});
+  return d;
+ }finally{clearTimeout(timer)}
 }
 const rejected=e=>!!e?.denied||[400,401,403,422].includes(e?.status);
 const denied=()=>Object.assign(Error('Administrator access required'),{denied:true});
@@ -25,39 +32,68 @@ async function requireAdmin(token){
  if(!admins.length)throw denied();
  return me;
 }
+const expiring=s=>Date.now()>=s.expires_at-60000;
+// Refresh tokens work once, so only one tab may use one at a time.
+async function renew(){
+ const s=read(),started=mark();
+ if(!s?.access_token||!expiring(s))return;
+ const changed=()=>read()?.access_token!==s.access_token;
+ let d;
+ try{d=await request('/auth/v1/token?grant_type=refresh_token',null,{method:'POST',headers:jsonHeaders,body:JSON.stringify({refresh_token:s.refresh_token})})}
+ catch(e){
+  // Without locks another tab may have just used this token; let its result arrive before giving up.
+  if(rejected(e)&&!navigator.locks)for(let waited=0;waited<raceGrace&&!changed();waited+=100)await sleep(100);
+  if(changed())return;
+  throw e;
+ }
+ if(!d?.access_token||!d?.refresh_token)throw Error('Unexpected sign-in service response');
+ // A sign-out wins over this renewal, and so does a newer session. An empty store without a
+ // sign-out means a losing tab cleared it, and this token is the valid one.
+ if(mark()!==started||(changed()&&read()))return;
+ save({...d,email:s.email});
+}
+async function renewAlone(){
+ if(!navigator.locks)return renew();
+ // A suspended tab can hold the lock indefinitely. Giving up is a temporary failure, never access.
+ const wait=new AbortController(),timer=setTimeout(()=>wait.abort(),lockLimit);
+ try{return await navigator.locks.request(key,{signal:wait.signal},()=>{clearTimeout(timer);return renew()})}
+ finally{clearTimeout(timer)}
+}
 // Returns a session only after shop_admins confirms it. A transient failure returns null
 // (pages stay locked) but keeps the stored session so the next attempt can recover.
-async function checkSession(retry=true){
- let s=read();lastProblem='';if(!s?.access_token)return null;
- try{
-  if(Date.now()>=s.expires_at-60000){
-   const original=s.access_token;
-   const d=await request('/auth/v1/token?grant_type=refresh_token',null,{method:'POST',headers:jsonHeaders,body:JSON.stringify({refresh_token:s.refresh_token})});
-   if(!d?.access_token||!d?.refresh_token)throw Error('Unexpected sign-in service response');
-   if(read()?.access_token!==original)return retry?checkSession(false):null;
-   // The server has already rotated the refresh token; losing this one would sign the admin out.
-   s=save({...d,email:s.email});
+async function checkSession(){
+ for(let attempt=0;attempt<3;attempt++){
+  let s=read();if(!s?.access_token)return {session:null,problem:''};
+  try{
+   if(expiring(s)){
+    await renewAlone();
+    const next=read();if(!next?.access_token)return {session:null,problem:''};
+    s=next;if(expiring(s))throw Error('Session could not be renewed');
+   }
+   const me=await requireAdmin(s.access_token);
+   if(read()?.access_token===s.access_token)return {session:{...s,user_id:me.id},problem:''};
+  }catch(e){
+   if(read()?.access_token!==s.access_token)continue;
+   if(!rejected(e))return {session:null,problem:retryMessage};
+   clear();return {session:null,problem:''};
   }
-  await requireAdmin(s.access_token);
- }catch(e){
-  if(read()?.access_token!==s.access_token)return retry?checkSession(false):null;
-  if(rejected(e))clear();else lastProblem=retryMessage;
-  return null;
  }
- if(read()?.access_token===s.access_token)return s;
- return retry?checkSession(false):null;
+ return {session:null,problem:read()?retryMessage:''};
 }
 async function ensure(){
- if(checking)return checking;
- checking=(navigator.locks?navigator.locks.request(key,()=>checkSession()):checkSession()).finally(()=>{checking=null});
- return checking;
+ const current=read()?.access_token;
+ // Share a running check, but never make a new sign-in wait for a stalled check of the old session.
+ if(checking&&checkingToken===current)return checking;
+ checkingToken=current;
+ const mine=checkSession().then(r=>{if(checking===mine)lastProblem=r.problem;return r.session}).finally(()=>{if(checking===mine)checking=null});
+ return checking=mine;
 }
 async function verifiedSession(d,email){
  if(!d?.access_token||!d?.refresh_token)throw Error('Authentication failed');
  // One retry: these tokens are not stored yet, so a brief outage would otherwise waste the sign-in.
  const me=await requireAdmin(d.access_token).catch(e=>{if(rejected(e))throw e;return requireAdmin(d.access_token)});
  lastProblem='';
- return save({...d,email:me.email||email});
+ return {...save({...d,email:me.email||email}),user_id:me.id};
 }
 async function signIn(email,password){
  const d=await request('/auth/v1/token?grant_type=password',null,{method:'POST',headers:jsonHeaders,body:JSON.stringify({email,password})});
@@ -102,6 +138,12 @@ async function completeLink(){
  try{await verifiedSession(d,'');return true}
  catch(e){throw Error(rejected(e)?'Sign-in failed or administrator access is not authorized.':'Could not verify administrator access. Request another link.')}
 }
-async function signOut(){const s=read();clear();lastProblem='';localStorage.removeItem(pendingKey);if(s?.access_token)fetch(cfg.url+'/auth/v1/logout',{method:'POST',headers:{apikey:cfg.key,Authorization:'Bearer '+s.access_token}}).catch(()=>{})}
-return {read,save,clear,ensure,problem:()=>lastProblem,signIn,signOut,sendLink,completeLink};
+async function signOut(){const s=read();localStorage.setItem(markKey,Date.now()+'-'+Math.random());clear();lastProblem='';localStorage.removeItem(pendingKey);if(s?.access_token)fetch(cfg.url+'/auth/v1/logout',{method:'POST',keepalive:true,headers:{apikey:cfg.key,Authorization:'Bearer '+s.access_token}}).catch(()=>{})}
+// Runs when another tab changes the session, or when this page returns from the background or back/forward cache.
+function watch(changed){
+ window.addEventListener('storage',e=>{if(e.key===key||e.key===null)changed()});
+ window.addEventListener('pageshow',e=>{if(e.persisted)changed()});
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')changed()});
+}
+return {mark,watch,read,save,clear,ensure,problem:()=>lastProblem,signIn,signOut,sendLink,completeLink};
 })();

@@ -1,12 +1,12 @@
-const {chromium}=require('playwright'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
-(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/executive-creative.html';const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox']});try{
+(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/executive-creative.html';const browser=await launch();try{
 for(const width of [390,1440]){
  const ctx=await browser.newContext({viewport:{width,height:900},acceptDownloads:true});const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  const id='123e4567-e89b-12d3-a456-426614174000',cid='123e4567-e89b-12d3-a456-426614174001',rev='2026-12-20T12:00:00Z',assets=[],objects=new Map(),calls=[];
  const campaigns=[{id:cid,product:{name:'QA Blazer Dress',url:'https://example.com/test',source_updated_at:rev},status:'blocked'}],tasks=[{campaign_id:cid,kind:'creative',status:'done',output:{shots:['Full look','Detail','Lifestyle']}},{campaign_id:cid,kind:'affiliate',status:'blocked'},{campaign_id:cid,kind:'image',status:'blocked'},{campaign_id:cid,kind:'quality',status:'blocked',reason:'Requires documented review'},{campaign_id:cid,kind:'distribution',status:'blocked'}],faults={},hit=name=>{const f=faults[name];if(!f?.length)return null;return f.shift()};
- await page.route('https://ufymqixqdtoaoljfnrca.supabase.co/**',async route=>{
+ await page.route('https://project.supabase.invalid/**',async route=>{
   const req=route.request(),p=new URL(req.url()).pathname,method=req.method();
   const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*'};
   const ok=(value,status=200)=>route.fulfill({status,contentType:'application/json',headers:cors,body:JSON.stringify(value)});
@@ -71,7 +71,7 @@ for(const width of [390,1440]){
 // Email-link sign-in through the real page, including the return visit from the email.
 for(const width of [390,1440]){
  const ctx=await browser.newContext({viewport:{width,height:900}});const page=await ctx.newPage();let admin=false,down=false,challenge='',exchanges=0,privateReads=0;
- await page.route('https://ufymqixqdtoaoljfnrca.supabase.co/**',async route=>{
+ await page.route('https://project.supabase.invalid/**',async route=>{
   const req=route.request(),u=new URL(req.url()),p=u.pathname,cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*'};
   const ok=(v,status=200)=>route.fulfill({status,contentType:'application/json',headers:cors,body:JSON.stringify(v)});
   if(req.method()==='OPTIONS')return ok(null);
@@ -97,7 +97,7 @@ for(const width of [390,1440]){
 // Editors keep their own token copy; renewal must go through the shared session, not race it.
 for(const name of ['offer-editor.html','content-editor.html']){
  const ctx=await browser.newContext(),page=await ctx.newPage();let renewals=0,down=false,last='';await page.clock.install();
- await page.route('https://ufymqixqdtoaoljfnrca.supabase.co/**',async route=>{
+ await page.route('https://project.supabase.invalid/**',async route=>{
   const req=route.request(),p=new URL(req.url()).pathname,cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'*'};
   const ok=(v,status=200)=>route.fulfill({status,contentType:'application/json',headers:{...cors,'content-range':'*/0'},body:JSON.stringify(v)});
   if(req.method()==='OPTIONS')return ok(null);
