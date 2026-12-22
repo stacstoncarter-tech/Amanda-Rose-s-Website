@@ -383,3 +383,46 @@ The user approved public release of the shopping highlights and circular photogr
   2. Any price edit requires new artwork, ShopMy evidence and review.
   3. The activity log can grow when a failing product's error text varies between runs.
   4. A product with `updated_at = infinity` is refreshed on every run.
+
+### Private bulk image upload candidate — 2026-12-22
+- IMPLEMENTED on branch claude/bulk-image-uploader, new files only: `bulk-upload.html` (noindex, not linked from any page), `rose-image-intake.js` (byte-based type detection, SHA-256, defensive ZIP reader), `rose-image-storage.js` (storage adapter), `rose-bulk-upload.js`, `database/private_image_intake.sql` and its guarded rollback. Existing admin session API is reused unchanged.
+- Accepts JPEG, PNG, WebP and HEIC/HEIF up to 50 MB each, 500 per batch, plus ZIP up to 1 GB without ZIP64. Original bytes, including embedded location data, are stored unchanged. Duplicates are matched by SHA-256 in the batch and by a unique database constraint. An interrupted file restarts from its beginning; partial-file resume is not implemented.
+- TESTED locally with synthetic images: 8 intake unit tests; PostgreSQL 16 role, cap, race, review and rollback tests against a small Supabase stand-in; Chromium at 390 and 1440 CSS pixels against a local HTTP stand-in, comparing stored bytes. The browser test also passed with the PR #21 session file. All 64 `*.test.cjs` tests, the banner rendering test, site checker, three executive browser tests and the importer batch browser test passed.
+- NOT TESTED: real Supabase Storage or Auth, Safari, a physical iPhone or Mac, real camera HEIC files, large batches on a phone, remote CI. iPhone may convert HEIC to JPEG before the page receives it; the page explains this and shows the received format.
+- DEPLOYED: no. The SQL has not been applied to any project, so the page cannot save anything until it is.
+- Limits: the checksum comes from the administrator's browser. The database checks stored size and type but does not recompute the hash, so a consumer must. Rows wait at `pending` for Librarian; no Librarian code exists in this repository and that handoff is unverified. `pending` is not likeness or publication permission.
+- OWNER DECISION before applying: keep originals in website storage (default cap 500 MB, refuses beyond it) or in Google Drive. No Drive connection exists in this code.
+
+#### Bulk upload QA corrections — 2026-12-22
+- Independent QA FAILED commit 5d355da on two database defects, now corrected in this candidate. The storage cap counted declared rather than stored bytes; it now counts the larger of the two, plus objects with no record, and the upload policy refuses a differing recorded size. The rollback deleted the bucket by SQL, which current Supabase Storage blocks; the empty bucket now stays and is removed through the dashboard or Storage API, and reapplying refuses a bucket that is public or has different limits.
+- Also corrected: recovery of a checksum held by a wrong or abandoned reservation, resumed reservations expiring, Storage errors wrapped in HTTP 400, uploads mislabelled Duplicate after a lost reply, progress shown for failed files, missing stall timeout and cancel, noisy screen reader announcements, focus after sign-in, ZIP names without the UTF-8 flag, control-character names, skipped files counting toward 500, records whose stored file is missing, and ZIP entries hidden in extra fields. Found while testing: a double click on Retry could land on Clear list; buttons now stay in place.
+- If the session cannot be confirmed, the batch pauses and keeps its list. If the session has ended, the page asks for sign-in and then continues from the same list.
+- TESTED locally with synthetic images: 10 intake unit tests, PostgreSQL 16 tests with the Storage delete guard, and Chromium at 390 and 1440 CSS pixels with every non-local address blocked. Undoing each correction individually made a test fail. All 66 `*.test.cjs` tests, site checker, banner, executive and importer browser tests passed.
+- NOT TESTED: unchanged from the entry above. Also unverified on a live project: whether Storage rechecks the upload policy with the final size, and whether the migration owner can read `storage.objects` past row-level security, which the cap and completion checks need.
+- LIMITS: a completed original cannot be removed from this page. If its bytes do not match its checksum, reject it in review; reusing that checksum needs the project owner. `service_role` has no access to the intake tables or functions. A Librarian needs read access to the table and bucket plus its own review function; none was added because no consumer exists.
+- DEPLOYED: no. SQL not applied to any project. The storage location decision above is still open.
+
+## Bulk upload QA retest corrections — 2026-12-22
+
+Still a candidate: not deployed, SQL not applied to any live project, no real Supabase, Safari, physical-device or camera-HEIC test, and remote CI has not run.
+
+- **Account change (N1):** the page compares the stored session's user with the one that built the list before every request that needs a token, and when told of a change. If another administrator signed in, active work stops and the list, names and note are cleared. A file already in transfer can leave an unfinished record under the first account; it is never registered under the second.
+- **Missed sign-out (N2):** the stored session is re-read on `pageshow`, `visibilitychange`, `storage` and before a cached token is used. This works with the session file on `main`.
+- **Files with no record (N3):** administrators can delete them, and the page shows how many there are, their size (50 MB assumed when Storage reports none) and a delete button with confirmation. The button handles only files at checksum paths; other names need the Storage dashboard. A completed or reviewed original cannot be deleted. Another administrator's unfinished upload is protected until idle for an hour, but two devices using the *same* account are not protected from each other. `release` now answers `none` or `leftover` when there was no record.
+- **Delete during completion (N4):** `complete` share-locks the Storage object row, so a single-file delete cannot remove a file between the check and the status change (batch deletes: see the next section). The function owner needs UPDATE on `storage.objects` and must bypass row-level security. Supabase's published setup scripts give `postgres` both, and the SQL test runs the functions as an equivalent non-superuser role. Confirm on the live project before applying.
+- **Depends on PR #21's session file (N5):** with `main`'s `rose-admin-session.js`, a temporary sign-in service failure ends the session (the list is kept and upload resumes after signing in), and a list kept that way is not cleared by a later sign-out in another tab, because that file leaves no sign-out marker. Both work with PR #21's file. Merge PR #21 first, or accept this limit; there is no workaround here.
+
+## Bulk upload QA third pass — 2026-12-22
+
+Independent QA of commit `218dfdf`: **pass with minors**, fit to be a release candidate pending the live checks below. The minors are corrected in the commit that adds this section; that commit has not itself been through independent QA.
+
+- **Batch deletes (F1, comment and docs only):** by QA's source reading, Storage's single-file delete locks the object first, but the batch-delete endpoint in tagged versions v1.11 to v1.33 may not. A hand-made batch delete at the exact moment of completion could leave a record without its file. Lookup reports that, and choosing the file again repairs it. This page only uses the single-file endpoint.
+- **Deleting leftovers (F2, F3):** a file now in use or already gone is skipped and the rest are still deleted. Any other failure stops the run. The page then refreshes the count and reports how many were deleted, skipped and left, and why.
+- **Focus (F4):** after an account change, keyboard focus moves to the photo picker, or to the email field if sign-in is needed.
+
+Before release, all of these are required:
+
+1. PR #21's session file is merged first.
+2. On the live project, the migration owner can UPDATE `storage.objects` and bypasses row-level security. Also check the live Storage version (see F1).
+3. One real upload, delete and rollback has been done, and the page has been checked in Safari and on an iPhone.
+4. The owner has chosen where originals are stored: website storage or Google Drive.
