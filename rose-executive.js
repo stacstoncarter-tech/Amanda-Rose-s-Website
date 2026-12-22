@@ -135,7 +135,7 @@ function gatePanel(c){
  const l=text('label','What did you check?'),note=document.createElement('textarea');note.name='evidence';note.minLength=20;note.maxLength=1500;l.append(note);
  const key=c.id+' '+g.fingerprint,draft=drafts.get(key);if(draft){note.value=draft.evidence;for(const k of draft.checked)boxes[k].checked=true;d.open=true}
  form.oninput=()=>drafts.set(key,{evidence:note.value,checked:Object.keys(boxes).filter(k=>boxes[k].checked)});
- const send=decision=>perform(async()=>{if(note.value.trim().length<20)throw Error('Describe the review in at least 20 characters');if(decision==='approved'&&!Object.values(boxes).every(b=>b.checked))throw Error('Confirm every check before approving');
+ const send=decision=>perform(async()=>{window.RoseAlbumLinks.refuse(note.value);if(note.value.trim().length<20)throw Error('Describe the review in at least 20 characters');if(decision==='approved'&&!Object.values(boxes).every(b=>b.checked))throw Error('Confirm every check before approving');
   const result=await rpc('review_campaign',{p_campaign:c.id,p_fingerprint:g.fingerprint,p_decision:decision,p_checks:Object.fromEntries(Object.entries(boxes).map(([k,b])=>[k,b.checked])),p_evidence:note.value.trim()});drafts.delete(key);
   if(decision==='approved'&&result?.ready!==true)throw Error('Approval was not confirmed. Refresh and check the campaign.');say(decision==='approved'?'Campaign approved. Nothing was published.':'Campaign rejected.')});
  form.onsubmit=e=>e.preventDefault();approve.onclick=()=>send('approved');reject.onclick=()=>send('rejected');
@@ -240,7 +240,7 @@ $('run').onclick=()=>perform(async()=>{const result=await rpc('tick');say('Execu
 $('pause').onclick=()=>perform(async()=>{const paused=!data.settings.paused;await request('rose_exec_settings?id=eq.true','PATCH',{paused},'return=representation');say(paused?'Automatic processing paused.':'Automatic processing resumed.')});
 $('refresh').onclick=()=>perform(products);
 $('enqueue').onsubmit=e=>{e.preventDefault();perform(async()=>{const product=$('product').value;if(!product)throw Error('Select a product');const campaign=await rpc('enqueue',{p_product:product});const result=await rpc('tick');say('Campaign '+campaign+' assigned · '+result.status)})};
-$('register').onsubmit=e=>{e.preventDefault();perform(async()=>{await rpc('register',{p_id:$('agent-id').value,p_capability:$('capability').value,p_title:$('agent-title').value,p_mission:$('agent-mission').value});$('register').reset();say('Specialist registered.')})};
+$('register').onsubmit=e=>{e.preventDefault();perform(async()=>{window.RoseAlbumLinks.refuse($('agent-title').value,$('agent-mission').value);await rpc('register',{p_id:$('agent-id').value,p_capability:$('capability').value,p_title:$('agent-title').value,p_mission:$('agent-mission').value});$('register').reset();say('Specialist registered.')})};
 $('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>productSearch().catch(report),250)};
 session.watch(recheck);
 (async()=>{try{if(await authorize())await load();else if(session.problem())say(session.problem())}catch(e){if(!e.stopped)say(e.message)}})();

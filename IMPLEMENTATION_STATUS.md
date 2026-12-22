@@ -490,3 +490,16 @@ Live Supabase checks required before release, in order:
 8. Take the test campaign down. Time how long the file's address keeps working, and correct the five-minute statement if needed.
 9. Confirm that a scheduled worker run succeeds afterwards and leaves `rose_exec_worker_failures` empty.
 10. Check one published product page on a preview deployment, in Safari and on an iPhone.
+
+## Creative reference dependency and album links (AR-CREATIVE-REF-1222-11, 2026-12-22)
+
+Based on candidate `2e793bd`.
+
+**BLOCKED: artwork import and review still require a reference original in private Supabase storage.** A frontend fallback cannot remove this without a database change and an owner decision:
+- `rose_exec_register_asset` and `rose_exec_attach_asset` (`database/executive_agent_assets.sql`) require a stored `likeness` reference.
+- The publication gate (`database/executive_publication_gate.sql`) joins that reference asset and its storage object.
+Manual selection guidance (#27) and the local selection page (draft #26) do not satisfy that step.
+
+**IMPLEMENTED (not deployed):** one shared album-link check (`rose-executive-links.js`). It now also refuses `icloud-content.com` links, covers campaign review evidence, specialist title and mission, and the ShopMy address field, and no longer refuses `@icloud.com` email addresses. Browser check only; the database does not enforce it.
+
+**TESTED (local, synthetic fixtures, Chromium):** `node --test tests/*.test.cjs` 65 pass; executive, creative, publish, mobile, session, admin auth, importer batch, editor payload, banner rendering and site checks pass. The new browser assertions fail on `2e793bd`. Database tests not rerun (no SQL changed). Safari, iPhone and live Supabase not tested. VISUALLY VERIFIED: not tested (no layout change).
