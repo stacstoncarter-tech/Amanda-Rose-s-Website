@@ -272,6 +272,26 @@ test('a lost reply is never sent again, by a retry or a new authorization', asyn
   assert.equal(await c.attempts(), 1);
 });
 
+test('an administrator can close an unconfirmed attempt, and neither answer allows another send', async () => {
+  for (const finding of ['found', 'not_found']) {
+    const c = await setup().ready();
+    const resolve = extra => c.flow.resolve({ administrator: ADMIN, campaignId: CAMPAIGN, platform: c.platform, authorizationId: c.id, finding, ...extra });
+    assert.equal((await resolve()).reason, 'nothing_to_resolve');
+    await c.run('lost_reply');
+    assert.equal((await resolve({ administrator: OTHER })).reason, 'administrator_required');
+    assert.equal((await resolve({ authorizationId: 'x' })).reason, 'nothing_to_resolve');
+    assert.equal((await resolve({ finding: 'retry' })).reason, 'finding_invalid');
+    const closed = await resolve();
+    assert.equal(closed.outcome, `closed_${finding}`);
+    assert.equal(closed.dryRun, true);
+    assert.equal((await resolve()).reason, 'nothing_to_resolve');
+    assert.equal((await c.run()).reason, `authorization_closed_${finding}`);
+    assert.equal((await c.authorize({ schedule: { ...schedule, local: '2030-02-10T10:00' } })).reason, `already_closed_${finding}`);
+    assert.equal(await c.attempts(), 1);
+    assert.ok(!JSON.stringify(await c.store.audit()).includes(ADMIN));
+  }
+});
+
 test('a runner that dies after claiming is never sent again', async () => {
   const c = await setup().ready();
   let commits = 0;

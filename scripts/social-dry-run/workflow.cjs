@@ -98,6 +98,20 @@ function createDryRun({ store, readStatus, isAdministrator, clock = Date.now }) 
     return (await store.commit(key, row.version, { ...row, state: 'withdrawn' }, entry)) ? entry : refuse('withdraw', target, 'changed_by_someone_else');
   }
 
+  // Records what an administrator found after checking the platform by hand for an unconfirmed attempt.
+  // Both answers are final: neither allows another send, because the person could be mistaken.
+  async function resolve({ administrator, campaignId, platform, authorizationId: id, finding }) {
+    const target = { campaignId, platform };
+    const bad = targetError(target) || await administratorError(administrator);
+    if (bad) return refuse('resolve', target, bad);
+    if (finding !== 'found' && finding !== 'not_found') return refuse('resolve', target, 'finding_invalid');
+    const state = `closed_${finding}`;
+    const key = idempotencyKey(campaignId, platform), row = await store.load(key);
+    if (row?.state !== 'needs_review' || row.authorizationId !== id) return refuse('resolve', target, 'nothing_to_resolve');
+    const entry = report('resolve', state, target, { authorizationId: id, contentDigest: row.authorization.contentDigest, attempt: row.attempts });
+    return (await store.commit(key, row.version, { ...row, state }, entry)) ? entry : refuse('resolve', target, 'changed_by_someone_else');
+  }
+
   // One explicit attempt. simulate picks the pretend platform reply for this attempt.
   async function run({ campaignId, platform, authorizationId: id, simulate = 'accepted' }) {
     const target = { campaignId, platform };
@@ -162,7 +176,7 @@ function createDryRun({ store, readStatus, isAdministrator, clock = Date.now }) 
     return settle(claimed, 'needs_review', { attempts }, 'needs_review', { reason: 'reply_missing' });
   }
 
-  return Object.freeze({ preview, authorize, withdraw, run });
+  return Object.freeze({ preview, authorize, withdraw, resolve, run });
 }
 
 module.exports = { NOTICE, createDryRun, memoryStore, idempotencyKey };

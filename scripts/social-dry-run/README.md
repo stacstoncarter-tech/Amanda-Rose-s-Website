@@ -12,6 +12,7 @@ Tests: `node --test tests/social-publish.test.cjs`. Before any real setup: [PLAT
 2. `authorize`: an administrator approves that digest for one platform and time.
 3. `run`: one attempt at the scheduled time. `simulate` picks the pretend reply: `accepted`, `try_later`, `refused` or `lost_reply`.
 4. `withdraw`: cancels an authorization that has not run.
+5. `resolve`: records what an administrator found when checking an unconfirmed attempt by hand, `found` or `not_found`. Both close it for good, and neither allows another send.
 
 ## Rules
 
@@ -27,7 +28,7 @@ Tests: `node --test tests/social-publish.test.cjs`. Before any real setup: [PLAT
 
 - A durable store with atomic commits.
 - A signed-in server endpoint, a real scheduler and real status reads.
-- A way for a person to resolve `needs_review`.
+- A screen for resolving `needs_review`, or a way to post again after `not_found`. That is an owner decision.
 - Image upload and format checks.
 - Any live adapter.
 
