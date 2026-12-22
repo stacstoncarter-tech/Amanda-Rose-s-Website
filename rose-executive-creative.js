@@ -1,6 +1,6 @@
 (function(){
 'use strict';
-const $=id=>document.getElementById(id),cfg=window.ROSE_SUPABASE,session=window.RoseAdminSession;
+const $=id=>document.getElementById(id),cfg=window.ROSE_SUPABASE,session=window.RoseAdminSession,links=window.RoseAlbumLinks;
 const bucket='rose-executive-assets', allowed={'image/jpeg':'jpeg','image/png':'png','image/webp':'webp'};
 let token='',campaigns=[],assets=[],tasks=[],gates=null,busy=false,view=null,viewUrl=null,viewRevision=0;
 const el=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value||'';if(cls)n.className=cls;return n};
@@ -32,6 +32,7 @@ const stopped=()=>Object.assign(Error('Stopped'),{stopped:true}),alive=mine=>{if
 const note=el('p','','note');note.id='note';note.setAttribute('aria-hidden','true');note.hidden=true;
 function spot(anchor){note.hidden=!anchor;$('status').classList.toggle('visually-hidden',!!anchor);if(anchor)anchor.after(note)}
 function say(message){
+ message=links.hide(message);
  $('status').textContent=message;note.textContent=message;
  if(!note.hidden&&!note.offsetParent)spot(null);
  if(message&&message!=='Working…')(note.hidden?$('status'):note).scrollIntoView({block:'nearest'});
@@ -86,12 +87,12 @@ function showReview(){
  const c=chosen(),a=view?.asset;$('attach-form').hidden=!(a?.kind==='campaign_image'&&c?.id===a.campaign_id&&!stale(a,c)&&!attached(a,c));
 }
 function fileDownload(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
-function assetCard(a){const row=el('article','','item');row.append(el('strong',a.kind.replaceAll('_',' ')),el('p',a.source_note,'muted'),el('p',new Date(a.created_at).toLocaleString(),'muted'));const b=el('button','View private image','secondary');b.type='button';b.onclick=()=>perform(()=>openAsset(a),b,false);row.append(b);return row}
+function assetCard(a){const row=el('article','','item');row.append(el('strong',a.kind.replaceAll('_',' ')),el('p',links.hide(a.source_note),'muted'),el('p',new Date(a.created_at).toLocaleString(),'muted'));const b=el('button','View private image','secondary');b.type='button';b.onclick=()=>perform(()=>openAsset(a),b,false);row.append(b);return row}
 function render(){
  const c=chosen(),refs=assets.filter(a=>a.kind!=='campaign_image');
  $('references').replaceChildren(...refs.map(assetCard));if(!refs.length)$('references').append(el('p','No authorized references saved.','muted'));
  const previous=$('likeness').value||selected.likeness;const likeness=refs.filter(a=>a.kind==='likeness');
- $('likeness').replaceChildren(new Option(likeness.length?'Choose authorized likeness':'No likeness references saved',''),...likeness.map(a=>new Option(a.source_note.slice(0,85),a.id)));if(likeness.some(a=>a.id===previous))$('likeness').value=previous;
+ $('likeness').replaceChildren(new Option(likeness.length?'Choose authorized likeness':'No likeness references saved',''),...likeness.map(a=>new Option(links.hide(a.source_note).slice(0,85),a.id)));if(likeness.some(a=>a.id===previous))$('likeness').value=previous;
  showReview();$('brief').replaceChildren();$('handoff').replaceChildren();$('next-step').textContent='';$('artwork').replaceChildren();
  for(const id of ['packet','image-form','affiliate-form']){const n=$(id);if(n.tagName==='FORM')for(const b of n.querySelectorAll('button'))b.disabled=!c;else n.disabled=!c}
  $('image-form').querySelector('button').disabled=!c||!likeness.length;
@@ -100,10 +101,10 @@ function render(){
  const affiliate=tasks.find(t=>t.campaign_id===c.id&&t.kind==='affiliate');
  const image=tasks.find(t=>t.campaign_id===c.id&&t.kind==='image');
  $('brief').append(el('strong',c.product?.name||c.id),el('p','Image: '+(image?.status||'pending')+' · ShopMy: '+(affiliate?.status||'pending'),'muted'));
- if(String(c.product?.url||'').startsWith('https://')){const a=el('a','Open exact product');a.href=c.product.url;a.target='_blank';a.rel='noopener noreferrer';$('brief').append(a)}
+ if(String(c.product?.url||'').startsWith('https://')&&!links.has(c.product.url)){const a=el('a','Open exact product');a.href=c.product.url;a.target='_blank';a.rel='noopener noreferrer';$('brief').append(a)}
  for(const [kind,label] of steps){const t=taskFor(c,kind),recorded=t?.status==='done',done=recorded&&confirmed(kind,c),li=el('li'),head=el('div','','itemhead');head.append(el('strong',label),el('span',done?(kind==='distribution'?'Live on website':'Done'):recorded?(gateFor(c)&&gateFor(c).state!=='unknown'?'Not current':'Unverified'):t?.status==='blocked'?'Blocked':'Waiting','pill '+(done?'good':'warning')));li.append(head);if(recorded&&!done)li.append(el('p',unverifiedNote(c,kind),'muted'));else if(!done&&t?.reason)li.append(el('p',t.reason,'muted'));$('handoff').append(li)}
  $('next-step').textContent='Next: '+nextFor(c);
- if(Array.isArray(creative?.output?.shots)){const ul=el('ul');creative.output.shots.forEach(s=>ul.append(el('li',String(s))));$('brief').append(ul)}
+ if(Array.isArray(creative?.output?.shots)){const ul=el('ul');creative.output.shots.forEach(s=>ul.append(el('li',links.hide(String(s)))));$('brief').append(ul)}
  const outputs=assets.filter(a=>a.campaign_id===c.id);for(const a of outputs){const row=assetCard(a);if(stale(a,c))row.append(el('p','Stale product revision — cannot attach. Import artwork made for the current product.','muted'));else if(attached(a,c))row.append(el('span','Reviewed and attached','pill good'));else row.append(el('span','Awaiting review','pill warning'));$('artwork').append(row)}
  if(!outputs.length)$('artwork').append(el('p','No imported artwork yet.','muted'));
 }
@@ -135,7 +136,7 @@ async function perform(fn,anchor=null,reload=true){
   if(mine===epoch)say(e.message+notice);
  }finally{if(mine===epoch)busy=false}
 }
-const documented=(value,what)=>{const text=value.trim();window.RoseAlbumLinks.refuse(text);if(text.length<20)throw Error('Write at least 20 characters describing '+what+'.');return text};
+const documented=(value,what)=>{const text=value.trim();links.refuse(text);if(text.length<20)throw Error('Write at least 20 characters describing '+what+'.');return text};
 // Clears a form after saving only if it still holds what was submitted.
 const formState=form=>JSON.stringify([...form.elements].filter(n=>n.type!=='file').map(n=>n.type==='checkbox'?n.checked:n.value)),fileIn=form=>form.querySelector('input[type=file]')?.files[0];
 const settle=form=>{const before=formState(form),file=fileIn(form);return ()=>{if(formState(form)===before&&fileIn(form)===file)form.reset()}};
@@ -154,7 +155,7 @@ async function removeUnregistered(){
 }
 async function upload(file,kind,campaign,reference,sourceNote,done){
  if(!file)throw Error('Choose an image first');
- const mine=epoch,bad=reason=>Error('“'+file.name+'” was not saved: '+reason);
+ const mine=epoch,bad=reason=>Error('“'+(links.has(file.name)?'The chosen image':file.name)+'” was not saved: '+reason);
  if(!allowed[file.type])throw bad('only JPEG, PNG or WebP is accepted here.');
  if(file.size===0)throw bad('the file is empty.');
  if(file.size>10485760)throw bad('it is '+(file.size/1048576).toFixed(1)+' MB; the limit is 10 MB.');
@@ -208,7 +209,7 @@ async function openAsset(a){
  clearView();const rev=viewRevision;
  const blob=await request('/storage/v1/object/authenticated/'+bucket+'/'+pathFor(a.object_path));
  if(rev!==viewRevision)return;if(!allowed[blob?.type])throw Error('Stored file is not an approved image format');
- view={asset:a,blob};viewUrl=URL.createObjectURL(blob);$('preview').src=viewUrl;$('preview-note').textContent=a.source_note;$('viewer').hidden=false;
+ view={asset:a,blob};viewUrl=URL.createObjectURL(blob);$('preview').src=viewUrl;$('preview-note').textContent=links.hide(a.source_note);$('viewer').hidden=false;
  if(draftReview?.asset===a.id)$('image-evidence').value=draftReview.text;
  showReview();$('viewer').scrollIntoView({behavior:'smooth',block:'start'});$('viewer-title').focus({preventScroll:true});$('status').textContent='Private image loaded.';note.hidden=true;
 }
@@ -222,11 +223,11 @@ $('reference-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,f
 $('image-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('image-file').files[0],campaign=chosen()?.id,likeness=$('likeness').value,text=$('image-note').value,finish=settle(form);perform(async()=>{if(!campaign||!likeness)throw Error('Choose campaign and authorized reference');const saved=await upload(file,'campaign_image',campaign,likeness,documented(text,'how the image was made'),'Image stored privately. View it to review and attach.');finish();say(saved)},form.querySelector('button'))};
 $('image-evidence').oninput=()=>{if(view)draftReview={asset:view.asset.id,text:$('image-evidence').value}};
 $('attach-form').onsubmit=e=>{e.preventDefault();const asset=view?.asset,campaign=chosen()?.id,confirmed=$('image-confirm').checked,text=$('image-evidence').value;perform(async()=>{if(!asset||!confirmed||asset.campaign_id!==campaign)throw Error('Review the selected campaign image first');await recordEvidence('attach_asset',{p_campaign:campaign,p_asset:asset.id,p_evidence:documented(text,'your image review')},'image',o=>o.asset_id===asset.id);draftReview=null;if(view?.asset.id===asset.id)clearView();spot($('artwork-title'));say('Reviewed image attached. Combined quality and publication are still separate.')},e.currentTarget.querySelector('button'))};
-$('affiliate-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,campaign=chosen()?.id,confirmed=$('affiliate-confirm').checked,url=$('affiliate-url').value.trim(),text=$('affiliate-note').value,finish=settle(form);perform(async()=>{if(!campaign||!confirmed)throw Error('Verify account attribution first');window.RoseAlbumLinks.refuse(url);const evidence=documented(text,'the creator-account record');await recordEvidence('attach_affiliate',{p_campaign:campaign,p_url:url,p_evidence:evidence},'affiliate',o=>o.url===url&&o.evidence===evidence);finish();say('Account attribution evidence recorded. No publication performed.')},form.querySelector('button'))};
+$('affiliate-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,campaign=chosen()?.id,confirmed=$('affiliate-confirm').checked,url=$('affiliate-url').value.trim(),text=$('affiliate-note').value,finish=settle(form);perform(async()=>{if(!campaign||!confirmed)throw Error('Verify account attribution first');links.refuse(url);const evidence=documented(text,'the creator-account record');await recordEvidence('attach_affiliate',{p_campaign:campaign,p_url:url,p_evidence:evidence},'affiliate',o=>o.url===url&&o.evidence===evidence);finish();say('Account attribution evidence recorded. No publication performed.')},form.querySelector('button'))};
 // Access is confirmed again before private bytes leave the page.
 $('download').onclick=()=>{const wanted=view;if(wanted)perform(async()=>{if(view!==wanted)throw Error('Open the image again to download it');fileDownload(wanted.blob,wanted.asset.object_path.split('/').pop());say('Download started.')},$('close-preview'),false)};
 $('close-preview').onclick=clearView;
-$('packet').onclick=()=>perform(async()=>{const c=chosen();if(!c)return;const packet={campaign_id:c.id,product:c.product,creative_brief:tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative')?.output||null,caption:tasks.find(t=>t.campaign_id===c.id&&t.kind==='copy')?.output||null,authorized_reference_ids:assets.filter(a=>a.kind==='likeness').map(a=>a.id),instructions:'Use only an authorized reference. If you pick one by hand from the private album, use it directly in the image tool and do not record the album link. Preserve exact product design. Label AI imagery; do not imply Amanda actually used the product. Import the real result for review.'};fileDownload(new Blob([JSON.stringify(packet,null,2)],{type:'application/json'}),'campaign-'+c.id+'.json');say('Production brief downloaded.')},$('packet'),false);
+$('packet').onclick=()=>perform(async()=>{const c=chosen();if(!c)return;const packet={campaign_id:c.id,product:c.product,creative_brief:tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative')?.output||null,caption:tasks.find(t=>t.campaign_id===c.id&&t.kind==='copy')?.output||null,authorized_reference_ids:assets.filter(a=>a.kind==='likeness').map(a=>a.id),instructions:'Use only an authorized reference. If you pick one by hand from the private album, use it directly in the image tool and do not record the album link. Preserve exact product design. Label AI imagery; do not imply Amanda actually used the product. Import the real result for review.'};const brief=JSON.stringify(links.hide(packet),null,2);fileDownload(new Blob([brief],{type:'application/json'}),'campaign-'+c.id+'.json');say('Production brief downloaded.'+(brief===JSON.stringify(packet,null,2)?'':' Text containing a private photo link was left out.'))},$('packet'),false);
 session.watch(recheck);
 (async()=>{
  let linkError='';try{await session.completeLink()}catch(e){linkError=e.message;say(linkError)}

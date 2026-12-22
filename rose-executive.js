@@ -1,12 +1,12 @@
 (function(){
 'use strict';
-const $=id=>document.getElementById(id), session=window.RoseAdminSession, config=window.ROSE_SUPABASE;
+const $=id=>document.getElementById(id), session=window.RoseAdminSession, config=window.ROSE_SUPABASE, links=window.RoseAlbumLinks;
 const blank=()=>({campaigns:[],tasks:[],agents:[],events:[],settings:{},gates:new Map(),gateError:'',problems:null});
 let token='', data=blank(), loading=false, searchRevision=0, searchTimer, artworkUrls=[];
 const text=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value==null?'':String(value);if(cls)n.className=cls;return n};
 const pill=(value,good=false,warn=false)=>text('span',value,'pill'+(good?' good':warn?' warning':''));
 const date=value=>value?new Date(value).toLocaleString():'Not run yet';
-const say=(message)=>{$('status').textContent=message||''};
+const say=(message)=>{$('status').textContent=links.hide(message||'')};
 // The page belongs to one administrator (owner). Every lock starts a new epoch: running requests are aborted,
 // late replies are ignored and actions already submitted never continue under a later sign-in.
 let epoch=0,live=new AbortController(),owner='',account='',signOutMark=session.mark(),refused=false;
@@ -123,7 +123,7 @@ function gatePanel(c){
   const link=text('a','Creative Production');link.href='executive-creative.html';p.append(link,document.createTextNode(', then complete a new review.'));b.type='button';
   b.onclick=()=>perform(async()=>{await rpc('enqueue',{p_product:c.product_id});await rpc('tick');say('Assigned again. Now add the artwork and ShopMy evidence in Creative Production.')});
   again.append(p,b);box.append(again)}
- if(g.review)box.append(text('p','Last review: '+g.review.decision+' · '+date(g.review.created_at)+(g.review.matches?'':' · no longer matches')+' · '+g.review.evidence,'muted'));
+ if(g.review)box.append(text('p','Last review: '+g.review.decision+' · '+date(g.review.created_at)+(g.review.matches?'':' · no longer matches')+' · '+links.hide(g.review.evidence),'muted'));
  box.append(websitePanel(c,g));
  const v=g.preview;if(!v||!g.fingerprint)return box;
  const d=document.createElement('details');d.append(text('summary','Review exact campaign evidence'),field('Product',v.name),field('Retailer link (unchanged)',v.retailer_url,true),field('ShopMy link',v.affiliate_url,true),field('Caption',v.caption));
@@ -135,7 +135,7 @@ function gatePanel(c){
  const l=text('label','What did you check?'),note=document.createElement('textarea');note.name='evidence';note.minLength=20;note.maxLength=1500;l.append(note);
  const key=c.id+' '+g.fingerprint,draft=drafts.get(key);if(draft){note.value=draft.evidence;for(const k of draft.checked)boxes[k].checked=true;d.open=true}
  form.oninput=()=>drafts.set(key,{evidence:note.value,checked:Object.keys(boxes).filter(k=>boxes[k].checked)});
- const send=decision=>perform(async()=>{window.RoseAlbumLinks.refuse(note.value);if(note.value.trim().length<20)throw Error('Describe the review in at least 20 characters');if(decision==='approved'&&!Object.values(boxes).every(b=>b.checked))throw Error('Confirm every check before approving');
+ const send=decision=>perform(async()=>{links.refuse(note.value);if(note.value.trim().length<20)throw Error('Describe the review in at least 20 characters');if(decision==='approved'&&!Object.values(boxes).every(b=>b.checked))throw Error('Confirm every check before approving');
   const result=await rpc('review_campaign',{p_campaign:c.id,p_fingerprint:g.fingerprint,p_decision:decision,p_checks:Object.fromEntries(Object.entries(boxes).map(([k,b])=>[k,b.checked])),p_evidence:note.value.trim()});drafts.delete(key);
   if(decision==='approved'&&result?.ready!==true)throw Error('Approval was not confirmed. Refresh and check the campaign.');say(decision==='approved'?'Campaign approved. Nothing was published.':'Campaign rejected.')});
  form.onsubmit=e=>e.preventDefault();approve.onclick=()=>send('approved');reject.onclick=()=>send('rejected');
@@ -192,6 +192,8 @@ async function recheck(){
 }
 async function productSearch(){await verified();await products()}
 async function products(){const seq=++searchRevision,mine=epoch;const query=$('search').value.trim();
+ // Search words are sent to the catalog, so a pasted photo link stops here.
+ if(links.has(query)){$('product').replaceChildren(new Option('Remove the private photo link to search',''));return}
  const {rows}=await window.RoseShopApi.page({products:true,search:query,limit:50},{token}).catch(e=>{alive(mine);throw e});alive(mine);if(seq!==searchRevision)return;
  $('product').replaceChildren(new Option(rows.length?'Choose a product':'No matching products',''),...rows.map(p=>new Option(p.name+' · '+p.status,p.id)));
 }
@@ -212,10 +214,10 @@ function render(){
  for(const c of campaigns){const item=text('article','','item'),head=text('div','','itemhead'),title=text('h3',c.product?.name||c.product_id);
  const ready=data.gates.get(c.id)?.ready===true,label=c.status==='ready'&&!ready?'unverified':ready&&c.status!=='archived'?'ready':c.status;head.append(title,pill(label,label==='ready',['blocked','archived','unverified'].includes(label)));item.append(head,text('p','Product '+c.product_id+' · '+date(c.created_at),'muted'),gatePanel(c));
  const detail=document.createElement('details');detail.append(text('summary','Campaign tasks & evidence'));
- for(let t of tasks.filter(t=>t.campaign_id===c.id)){if(t.kind==='distribution')t=websiteTask(t,data.gates.get(c.id));const task=text('div','','task'),h=text('div','','itemhead');h.append(text('strong',names[t.kind]||t.kind),pill(t.status,t.status==='done',t.status==='blocked'));task.append(h,text('p',t.reason||'Queued','muted'));if(t.output?.shots){const list=document.createElement('ul');t.output.shots.forEach(s=>list.append(text('li',s)));task.append(list,text('p',t.output.requirements,'muted'))}if(t.output?.caption)task.append(text('p',t.output.caption));if(t.output?.url)task.append(text('p',t.output.url));if(t.output?.evidence)task.append(text('p','Evidence: '+t.output.evidence,'muted'));detail.append(task)}
+ for(let t of tasks.filter(t=>t.campaign_id===c.id)){if(t.kind==='distribution')t=websiteTask(t,data.gates.get(c.id));const task=text('div','','task'),h=text('div','','itemhead');h.append(text('strong',names[t.kind]||t.kind),pill(t.status,t.status==='done',t.status==='blocked'));task.append(h,text('p',t.reason||'Queued','muted'));if(t.output?.shots){const list=document.createElement('ul');t.output.shots.forEach(s=>list.append(text('li',s)));task.append(list,text('p',t.output.requirements,'muted'))}if(t.output?.caption)task.append(text('p',t.output.caption));if(t.output?.url)task.append(text('p',links.hide(t.output.url)));if(t.output?.evidence)task.append(text('p','Evidence: '+links.hide(t.output.evidence),'muted'));detail.append(task)}
  item.append(detail);queue.append(item)}
- const registry=$('agents');registry.replaceChildren();for(const a of agents){const r=text('article','','item'),h=text('div','','itemhead');h.append(text('h3',a.title),pill(a.active?'Active':'Inactive',a.active));r.append(h,text('p',a.mission,'muted'));if(a.id!=='executive'){const b=text('button',a.active?'Retire':'Reactivate','secondary');b.type='button';b.onclick=()=>perform(async()=>{await request('rose_exec_agents?id=eq.'+encodeURIComponent(a.id),'PATCH',{active:!a.active},'return=representation');say('Agent updated. Executive will fill required roles automatically.')});r.append(b)}registry.append(r)}
- const logs=$('events');logs.replaceChildren();if(!events.length)logs.append(text('p','No activity yet.','muted'));for(const e of events){const r=text('article','','item'),h=text('div','','itemhead');h.append(text('strong',e.event.replaceAll('_',' ')),text('span',date(e.created_at),'muted'));r.append(h,text('p',e.detail));logs.append(r)}
+ const registry=$('agents');registry.replaceChildren();for(const a of agents){const r=text('article','','item'),h=text('div','','itemhead');h.append(text('h3',links.hide(a.title)),pill(a.active?'Active':'Inactive',a.active));r.append(h,text('p',links.hide(a.mission),'muted'));if(a.id!=='executive'){const b=text('button',a.active?'Retire':'Reactivate','secondary');b.type='button';b.onclick=()=>perform(async()=>{await request('rose_exec_agents?id=eq.'+encodeURIComponent(a.id),'PATCH',{active:!a.active},'return=representation');say('Agent updated. Executive will fill required roles automatically.')});r.append(b)}registry.append(r)}
+ const logs=$('events');logs.replaceChildren();if(!events.length)logs.append(text('p','No activity yet.','muted'));for(const e of events){const r=text('article','','item'),h=text('div','','itemhead');h.append(text('strong',e.event.replaceAll('_',' ')),text('span',date(e.created_at),'muted'));r.append(h,text('p',links.hide(e.detail)));logs.append(r)}
 }
 async function refresh(){const mine=epoch;const [settings,campaigns,agents,events]=await Promise.all([
  request('rose_exec_settings?id=eq.true&select=*'),request('rose_exec_campaigns?select=*&order=created_at.desc&limit=50'),
@@ -240,7 +242,7 @@ $('run').onclick=()=>perform(async()=>{const result=await rpc('tick');say('Execu
 $('pause').onclick=()=>perform(async()=>{const paused=!data.settings.paused;await request('rose_exec_settings?id=eq.true','PATCH',{paused},'return=representation');say(paused?'Automatic processing paused.':'Automatic processing resumed.')});
 $('refresh').onclick=()=>perform(products);
 $('enqueue').onsubmit=e=>{e.preventDefault();perform(async()=>{const product=$('product').value;if(!product)throw Error('Select a product');const campaign=await rpc('enqueue',{p_product:product});const result=await rpc('tick');say('Campaign '+campaign+' assigned · '+result.status)})};
-$('register').onsubmit=e=>{e.preventDefault();perform(async()=>{window.RoseAlbumLinks.refuse($('agent-title').value,$('agent-mission').value);await rpc('register',{p_id:$('agent-id').value,p_capability:$('capability').value,p_title:$('agent-title').value,p_mission:$('agent-mission').value});$('register').reset();say('Specialist registered.')})};
+$('register').onsubmit=e=>{e.preventDefault();perform(async()=>{links.refuse($('agent-title').value,$('agent-mission').value);await rpc('register',{p_id:$('agent-id').value,p_capability:$('capability').value,p_title:$('agent-title').value,p_mission:$('agent-mission').value});$('register').reset();say('Specialist registered.')})};
 $('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>productSearch().catch(report),250)};
 session.watch(recheck);
 (async()=>{try{if(await authorize())await load();else if(session.problem())say(session.problem())}catch(e){if(!e.stopped)say(e.message)}})();

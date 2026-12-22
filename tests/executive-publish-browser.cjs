@@ -108,7 +108,7 @@ async function administrator(width){
  // An album link typed as review evidence is refused: not sent, logged or repeated.
  const logs=[];b.page.on('console',m=>logs.push(m.text()));
  await b.page.locator('summary',{hasText:'Review exact'}).click();await b.page.locator('textarea[name=evidence]').fill('Synthetic review https://cvws.icloud-content.com/B/BEARERFAKE');
- await b.press('Reject');await b.says('Remove the iCloud link');assert.equal(b.count('rose_exec_review_campaign'),0);assert(!(logs.join(' ')+await b.page.locator('#status').textContent()).includes('BEARERFAKE'));
+ await b.press('Reject');await b.says('Remove the private photo link');assert.equal(b.count('rose_exec_review_campaign'),0);assert(!(logs.join(' ')+await b.page.locator('#status').textContent()).includes('BEARERFAKE'));
  await b.end();b=await admin(width);
  assert.match(await b.panel.innerText(),/makes the approved artwork public.*go\.shopmy\.us.*retailer link stays on record/s);assert(!/owner decision/i.test(await b.page.content()));assert.match(await b.page.locator('#website-status').textContent(),/Administrator only/);await wide(b.page);await shot(b.page,'admin-publish-'+width);
  await b.page.locator('.website button').evaluate(x=>{x.click();x.click()});await b.says('Published to the website product page. No social post was made.');
