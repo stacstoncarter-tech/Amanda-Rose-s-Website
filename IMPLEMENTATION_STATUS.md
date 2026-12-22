@@ -490,3 +490,11 @@ Live Supabase checks required before release, in order:
 8. Take the test campaign down. Time how long the file's address keeps working, and correct the five-minute statement if needed.
 9. Confirm that a scheduled worker run succeeds afterwards and leaves `rose_exec_worker_failures` empty.
 10. Check one published product page on a preview deployment, in Safari and on an iPhone.
+
+## Social publishing: dry run only — 2026-12-22
+
+- **IMPLEMENTED:** `scripts/social-dry-run/`, an isolated simulation of approval, scheduling, disclosure, retry and audit rules for Instagram, Facebook, Pinterest and TikTok. It has no network code or live adapter, and no page loads it.
+- **TESTED:** `tests/social-publish.test.cjs`, 25 tests, synthetic data only. Not tested against a real database or any platform. Platform limits are unverified.
+- **DEPLOYED:** no. No social account is connected, and social posting is still not built.
+- **VISUALLY VERIFIED:** not applicable; there is no interface.
+- **Next:** owner decisions in `scripts/social-dry-run/PLATFORM_REQUIREMENTS.md`.
