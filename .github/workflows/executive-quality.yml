@@ -15,6 +15,14 @@ on:
       - 'content-editor.html'
       - 'tests/creative-admin-auth.test.cjs'
       - 'database/executive_agent*.sql'
+      - 'database/executive_publication*.sql'
+      - 'product.html'
+      - 'rose-shopping.js'
+      - 'rose-supabase.js'
+      - 'rose-map.css'
+      - 'rose-image-metadata.js'
+      - 'tests/image-metadata.test.cjs'
+      - 'tests/fixtures/product-page-47d59a8.html'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
   push:
@@ -33,6 +41,14 @@ on:
       - 'content-editor.html'
       - 'tests/creative-admin-auth.test.cjs'
       - 'database/executive_agent*.sql'
+      - 'database/executive_publication*.sql'
+      - 'product.html'
+      - 'rose-shopping.js'
+      - 'rose-supabase.js'
+      - 'rose-map.css'
+      - 'rose-image-metadata.js'
+      - 'tests/image-metadata.test.cjs'
+      - 'tests/fixtures/product-page-47d59a8.html'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
 permissions:
@@ -53,3 +69,5 @@ jobs:
       - run: node tests/executive-creative-browser.cjs
       - run: node tests/executive-mobile-browser.cjs
       - run: node tests/executive-session-browser.cjs
+      - run: node --test tests/image-metadata.test.cjs
+      - run: node tests/executive-publish-browser.cjs
