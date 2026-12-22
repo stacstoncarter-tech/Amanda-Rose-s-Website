@@ -23,6 +23,14 @@
 --    select tgname from pg_trigger where tgrelid='public.shopping_offers'::regclass and not tgisinternal;
 --    Approval covers every column not excluded in rose_exec_publication_binding. Adding a non-empty column
 --    later, or having one that changes by itself (a view counter, for example), drops approvals.
+-- 3. Does anything update shopping_offers.updated_at? Shop Manager does not send it, so this file does not
+--    rely on it. Record the answer: the trigger list above, plus
+--    select p.oid::regprocedure from pg_proc p where p.prosrc ilike '%shopping_offers%' and p.prosrc ilike '%updated_at%';
+-- 4. After a scheduled run: select * from public.rose_exec_worker_failures; it should be empty. last_tick still
+--    advances when individual products fail.
+--
+-- NEVER wrap rose_exec_review_campaign in a SECURITY DEFINER function: it trusts the signed-in user it
+-- sees, so a wrapper could let someone else's action count as that administrator's review.
 --
 -- Locking: campaign row first, then its tasks. A direct update of a task row already holds that row
 -- before its trigger can lock the campaign, so it may deadlock with a review or attachment of the same
@@ -45,6 +53,19 @@ create table if not exists public.rose_exec_reviews(
 create index if not exists rose_exec_reviews_campaign_idx on public.rose_exec_reviews(campaign_id,id desc);
 -- Lets each worker run recheck a bounded batch of ready campaigns, least recently checked first.
 alter table public.rose_exec_campaigns add column if not exists gate_checked_at timestamptz;
+-- Products the worker could not process. One row per product and step, removed when the step succeeds, so
+-- a problem is logged once and the product moves to the back of the queue instead of blocking it.
+create table if not exists public.rose_exec_worker_failures(
+ product_id uuid not null, step text not null, error text not null, attempts integer not null default 1,
+ first_at timestamptz not null default clock_timestamp(), last_at timestamptz not null default clock_timestamp(), primary key(product_id,step)
+);
+alter table public.rose_exec_worker_failures enable row level security;
+revoke all on public.rose_exec_worker_failures from public,anon,authenticated,service_role;
+grant select,insert,update,delete on public.rose_exec_worker_failures to authenticated,service_role;
+drop policy if exists rose_exec_admin on public.rose_exec_worker_failures;
+create policy rose_exec_admin on public.rose_exec_worker_failures for all to authenticated
+ using(exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())))
+ with check(exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())));
 alter table public.rose_exec_reviews enable row level security;
 -- Readable by administrators; written only by rose_exec_review_campaign.
 revoke all on public.rose_exec_reviews from public,anon,authenticated,service_role;
@@ -72,16 +93,19 @@ create or replace function public.rose_exec_evidence_ok(p_text text) returns boo
 language sql immutable security invoker set search_path=pg_catalog,pg_temp as $$
  select length(public.rose_exec_plain_text(p_text))>=20 and length(regexp_replace(public.rose_exec_plain_text(p_text),'[^[:alnum:]]','','g'))>=10;
 $$;
--- Product content with storage differences removed. Shop Manager saves missing text as '', trims it, and
--- fills absent price fields with null, none of which a shopper can see. The price-check time is
--- bookkeeping: a changed price is still a change. Homepage placement ("featured") is not reviewed content.
+-- Product content with storage differences removed: Shop Manager saves missing text as '', trims it, fills
+-- absent price fields with null and normalises line endings. Differences in line breaks and repeated spaces
+-- are deliberately ignored even though a page that preserves whitespace could show them. The price-check
+-- time is bookkeeping, but the storefront shows a price only when it is a valid date, so whether there is
+-- one counts as content; which date it is does not.
 create or replace function public.rose_exec_content(p_value jsonb) returns jsonb
 language plpgsql immutable security invoker set search_path=pg_catalog,pg_temp as $$
 declare k text; v jsonb; r jsonb:='{}'; t text;
 begin
  if p_value is null or jsonb_typeof(p_value)<>'object' then return coalesce(p_value,'{}'::jsonb); end if;
  for k,v in select * from jsonb_each(p_value) loop
-  if k in ('import_price_checked_at','featured') or v in ('null'::jsonb,'[]'::jsonb) then continue; end if;
+  if v in ('null'::jsonb,'[]'::jsonb) then continue; end if;
+  if k='import_price_checked_at' and v#>>'{}' ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])(T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?(Z|[+-][0-9]{2}:[0-9]{2})?)?$' then v:='true'::jsonb; end if;
   if jsonb_typeof(v)='string' then
    t:=btrim(regexp_replace(v#>>'{}','[[:space:]]+',' ','g')); if t='' then continue; end if; v:=to_jsonb(t);
   elsif jsonb_typeof(v)='object' then v:=public.rose_exec_content(v); if v='{}'::jsonb then continue; end if;
@@ -106,15 +130,15 @@ language sql stable security invoker set search_path=pg_catalog,pg_temp set time
 $$;
 
 -- Everything a reviewer approves. Null unless every source is present and current.
--- 'live' holds every catalog column except identity, bookkeeping, derived search fields, homepage
--- placement and publication timing, so publishing a reviewed draft keeps the approval while any other change (including columns
+-- 'live' holds every catalog column except identity, bookkeeping, derived search fields, the homepage
+-- placement column ("featured") and publication timing, so publishing a reviewed draft keeps the approval while any other change (including columns
 -- added later) requires a new review. Timing is enforced by rose_exec_offer_available instead.
 -- The fixed time zone keeps the text identical across sessions.
 create or replace function public.rose_exec_publication_binding(p_campaign uuid) returns jsonb
 language sql stable security invoker set search_path=pg_catalog,pg_temp set timezone='UTC' as $$
  select jsonb_build_object(
   'campaign',c.id,'product_id',p.id,'revision',extract(epoch from public.rose_exec_safe_time(c.product->>'source_updated_at'))::text,
-  'live',public.rose_exec_content(to_jsonb(p)-array['id','status','publish_at','unpublish_at','created_at','updated_at','catalog_brand_name','catalog_brand_slug','catalog_search_document']),
+  'live',public.rose_exec_content(to_jsonb(p)-array['id','featured','status','publish_at','unpublish_at','created_at','updated_at','catalog_brand_name','catalog_brand_slug','catalog_search_document']),
   'creative',cr.output,'copy',cp.output,'affiliate',f.output,'image',i.output,
   'artwork',jsonb_build_object('asset',a.id,'path',a.object_path,'note',a.source_note,'object',o.id,'version',to_jsonb(o)->>'version','etag',to_jsonb(o)->'metadata'->>'eTag','updated',extract(epoch from o.updated_at)::text),
   'likeness',jsonb_build_object('asset',r.id,'path',r.object_path,'note',r.source_note,'object',ro.id,'version',to_jsonb(ro)->>'version','etag',to_jsonb(ro)->'metadata'->>'eTag','updated',extract(epoch from ro.updated_at)::text))
@@ -281,7 +305,7 @@ begin
   where c.id in (case when tg_op<>'INSERT' then old.campaign_id end,case when tg_op<>'DELETE' then new.campaign_id end) order by c.id for update;
  if tg_op='DELETE' then return old; end if;
  if new.status='done' and new.kind='distribution' then raise exception 'No verified publishing adapter exists; distribution cannot be completed'; end if;
- if new.status='done' and new.kind='quality' and (new.output->>'review_id') is distinct from coalesce(public.rose_exec_valid_review(new.campaign_id)::text,'none') then
+ if new.status='done' and new.kind='quality' and ((new.output->>'review_id')=public.rose_exec_valid_review(new.campaign_id)::text) is not true then
   raise exception 'Quality requires an approved combined review of the current evidence';
  end if;
  return new;
@@ -330,6 +354,11 @@ begin
  if c is null then
   select id into c from public.rose_exec_campaigns where product_id=p.id for update;
   if exists(select 1 from public.rose_exec_campaigns where id=c and (status='archived' or not public.rose_exec_same_product(product,p))) then
+   -- A new revision every time, because edits often leave updated_at alone: artwork registered for the
+   -- previous content must not attach. Always later than any registered artwork, by at least the
+   -- millisecond that browsers compare.
+   snapshot:=snapshot||jsonb_build_object('source_updated_at',greatest(p.updated_at,clock_timestamp(),
+    (select max(a.source_revision)+interval '1 millisecond' from public.rose_exec_assets a where a.campaign_id=c)));
    update public.rose_exec_campaigns set product=snapshot,status='queued',updated_at=now() where id=c;
    update public.rose_exec_tasks set status='queued',reason='Source changed; re-verify campaign',output='{}'::jsonb,updated_at=now() where campaign_id=c;
    insert into public.rose_exec_events(campaign_id,event,detail) values(c,'campaign_refreshed','Catalog revision changed; previous evidence invalidated.');
@@ -354,8 +383,22 @@ begin
  end if;
  return c;
 end $$;
+-- Records a worker failure; the activity log gets one entry when it starts or its error changes.
+create or replace function public.rose_exec_worker_failed(p_product uuid,p_step text,p_error text) returns void language plpgsql security invoker set search_path=pg_catalog,pg_temp as $$
+declare before text; e text:=left(p_error,300);
+begin
+ perform public.rose_exec_assert_admin();
+ select error into before from public.rose_exec_worker_failures where product_id=p_product and step=p_step;
+ insert into public.rose_exec_worker_failures(product_id,step,error) values(p_product,p_step,e)
+  on conflict(product_id,step) do update set error=excluded.error,attempts=rose_exec_worker_failures.attempts+1,last_at=clock_timestamp();
+ if before is distinct from e then
+  insert into public.rose_exec_events(campaign_id,event,detail) values((select id from public.rose_exec_campaigns where product_id=p_product),'worker_failed',
+   'Product '||p_product||' could not be processed ('||p_step||'): '||e||'. Other products continue; it is retried on later runs.');
+ end if;
+end $$;
+-- Each product runs in its own savepoint. Permission errors still stop the run: they affect every product.
 create or replace function public.rose_exec_tick() returns jsonb language plpgsql security invoker set search_path=pg_catalog,pg_temp as $$
-declare s public.rose_exec_settings%rowtype; c public.rose_exec_campaigns%rowtype; t public.rose_exec_tasks%rowtype; p record; n integer:=0; new_count integer:=0; name text; cat text; new_state text; gate jsonb;
+declare s public.rose_exec_settings%rowtype; c public.rose_exec_campaigns%rowtype; t public.rose_exec_tasks%rowtype; p record; n integer:=0; new_count integer:=0; failed integer:=0; name text; cat text; new_state text; gate jsonb;
 begin
  perform public.rose_exec_assert_admin();
  if not pg_try_advisory_xact_lock(76230291) then return jsonb_build_object('status','busy'); end if;
@@ -364,81 +407,116 @@ begin
  -- New products only: do not flood the queue with the entire existing catalog.
  for p in select o.id from public.shopping_offers o where o.category<>'codes' and o.created_at>=s.capture_from
   and not exists(select 1 from public.rose_exec_campaigns x where x.product_id=o.id)
-  order by o.created_at,o.id limit 25 loop
-  perform public.rose_exec_enqueue(p.id); new_count:=new_count+1;
+  order by (select f.last_at from public.rose_exec_worker_failures f where f.product_id=o.id and f.step='enqueue') nulls first,o.created_at,o.id limit 25 loop
+  begin
+   perform public.rose_exec_enqueue(p.id);
+   delete from public.rose_exec_worker_failures where product_id=p.id and step='enqueue';
+   new_count:=new_count+1;
+  exception when insufficient_privilege then raise;
+   when others then failed:=failed+1; perform public.rose_exec_worker_failed(p.id,'enqueue',sqlerrm);
+  end;
  end loop;
  -- Recheck up to 50 ready labels, least recently checked first. Live status does not wait for this.
- for p in select x.id from public.rose_exec_campaigns x where x.status='ready' order by x.gate_checked_at nulls first,x.id limit 50 for update skip locked loop
-  if coalesce((public.rose_exec_publication_status(p.id)->>'ready')::boolean,false) then
-   update public.rose_exec_campaigns set gate_checked_at=clock_timestamp() where id=p.id;
-  else
-   update public.rose_exec_campaigns set status='queued',gate_checked_at=clock_timestamp(),updated_at=clock_timestamp() where id=p.id;
-  end if;
+ for p in select x.id,x.product_id from public.rose_exec_campaigns x where x.status='ready'
+  order by (select f.last_at from public.rose_exec_worker_failures f where f.product_id=x.product_id and f.step='recheck') nulls first,x.gate_checked_at nulls first,x.id limit 50 for update skip locked loop
+  begin
+   if coalesce((public.rose_exec_publication_status(p.id)->>'ready')::boolean,false) then
+    update public.rose_exec_campaigns set gate_checked_at=clock_timestamp() where id=p.id;
+   else
+    update public.rose_exec_campaigns set status='queued',gate_checked_at=clock_timestamp(),updated_at=clock_timestamp() where id=p.id;
+   end if;
+   delete from public.rose_exec_worker_failures where product_id=p.product_id and step='recheck';
+  exception when insufficient_privilege then raise;
+   when others then failed:=failed+1; perform public.rose_exec_worker_failed(p.product_id,'recheck',sqlerrm);
+    -- A label that cannot be verified is withdrawn.
+    begin update public.rose_exec_campaigns set status='queued',gate_checked_at=clock_timestamp(),updated_at=clock_timestamp() where id=p.id;
+    exception when insufficient_privilege then raise; when others then null; end;
+  end;
  end loop;
  -- Reconcile changed source snapshots; preserve campaign ID and invalidate old verification.
  for p in select o.id from public.shopping_offers o join public.rose_exec_campaigns x on x.product_id=o.id
   where o.category<>'codes' and (x.status='archived' or not public.rose_exec_same_product(x.product,o))
-  order by o.updated_at,o.id limit 25 loop
-  perform public.rose_exec_enqueue(p.id);
+  order by (select f.last_at from public.rose_exec_worker_failures f where f.product_id=o.id and f.step='refresh') nulls first,o.updated_at,o.id limit 25 loop
+  begin
+   perform public.rose_exec_enqueue(p.id);
+   delete from public.rose_exec_worker_failures where product_id=p.id and step='refresh';
+  exception when insufficient_privilege then raise;
+   when others then failed:=failed+1; perform public.rose_exec_worker_failed(p.id,'refresh',sqlerrm);
+  end;
  end loop;
- for c in select x.* from public.rose_exec_campaigns x where x.status<>'archived' and not exists(select 1 from public.shopping_offers o where o.id=x.product_id and o.category<>'codes') limit 25 for update skip locked loop
-  update public.rose_exec_campaigns set status='archived',updated_at=now() where id=c.id;
-  insert into public.rose_exec_events(campaign_id,event,detail) values(c.id,'source_removed','Catalog product removed or changed to a code.');
+ for c in select x.* from public.rose_exec_campaigns x where x.status<>'archived' and not exists(select 1 from public.shopping_offers o where o.id=x.product_id and o.category<>'codes')
+  order by (select f.last_at from public.rose_exec_worker_failures f where f.product_id=x.product_id and f.step='archive') nulls first,x.id limit 25 for update skip locked loop
+  begin
+   update public.rose_exec_campaigns set status='archived',updated_at=now() where id=c.id;
+   insert into public.rose_exec_events(campaign_id,event,detail) values(c.id,'source_removed','Catalog product removed or changed to a code.');
+   delete from public.rose_exec_worker_failures where product_id=c.product_id and step='archive';
+  exception when insufficient_privilege then raise;
+   when others then failed:=failed+1; perform public.rose_exec_worker_failed(c.product_id,'archive',sqlerrm);
+  end;
  end loop;
  for c in select x.* from public.rose_exec_campaigns x where x.status in ('queued','processing','blocked') and
   (x.status<>'blocked' or exists(select 1 from public.rose_exec_tasks y where y.campaign_id=x.id and y.status='queued'))
-  order by x.updated_at,x.id limit 50 for update skip locked loop
-  name:=c.product->>'name'; cat:=c.product->>'category';
-  gate:=public.rose_exec_publication_status(c.id);
-  if not exists(select 1 from public.shopping_offers o where o.id=c.product_id and public.rose_exec_same_product(c.product,o)) then
-   update public.rose_exec_campaigns set status='archived',updated_at=now() where id=c.id;
-   insert into public.rose_exec_events(campaign_id,event,detail) values(c.id,'source_changed','Product removed or edited; campaign archived to prevent stale publication.');
-   continue;
-  end if;
-  -- Quality evidence only counts while it matches the current combined review.
-  if exists(select 1 from public.rose_exec_tasks y where y.campaign_id=c.id and y.kind='quality' and y.status='done')
-   and not coalesce((gate->>'approved')::boolean,false) then
-   perform public.rose_exec_task_state(y.id,'queued','Reviewed evidence changed; combined review required','{}'::jsonb)
-    from public.rose_exec_tasks y where y.campaign_id=c.id and y.kind='quality';
-  end if;
-  for t in select * from public.rose_exec_tasks where campaign_id=c.id and status<>'done'
-   order by array_position(array['creative','copy','affiliate','image','quality','distribution'],kind) loop
-   if not exists(select 1 from public.rose_exec_agents a where a.id=t.agent_id and active) then
-    update public.rose_exec_tasks set agent_id=public.rose_exec_specialist(t.kind) where id=t.id;
+  order by (select f.last_at from public.rose_exec_worker_failures f where f.product_id=x.product_id and f.step='process') nulls first,x.updated_at,x.id limit 50 for update skip locked loop
+  begin
+   name:=c.product->>'name'; cat:=c.product->>'category';
+   gate:=public.rose_exec_publication_status(c.id);
+   if not exists(select 1 from public.shopping_offers o where o.id=c.product_id and public.rose_exec_same_product(c.product,o)) then
+    update public.rose_exec_campaigns set status='archived',updated_at=now() where id=c.id;
+    insert into public.rose_exec_events(campaign_id,event,detail) values(c.id,'source_changed','Product removed or edited; campaign archived to prevent stale publication.');
+    continue;
    end if;
-   case t.kind
-   when 'creative' then
-    perform public.rose_exec_task_state(t.id,'done','Three-view creative brief prepared',jsonb_build_object('product',name,'reference_image',c.product->>'image','category',cat,'shots',jsonb_build_array(
-     case when cat='fashion' then 'Full-length editorial look: exact garments, color, cut and proportions' when cat='beauty' then 'Beauty portrait with accurate packaging and product placement' else 'Lifestyle composition with true product scale and identity' end,
-     'Detail view: preserve materials, marks, and styling; no invented features','Everyday lifestyle view using authorized Amanda reference photos'),
-     'requirements','Confirm authorized likeness and source image rights; label digitally generated imagery; do not imply actual use.'));
-   when 'copy' then
-    perform public.rose_exec_task_state(t.id,'done','Disclosure-ready draft created',jsonb_build_object('caption','Discover '||name||' in the Amanda Rose shop. Affiliate disclosure: Amanda may earn a commission if you purchase through an affiliate link. Digitally generated product illustration where applicable.','note','Use only after affiliate verification; no claims of personal experience.'));
-   when 'affiliate' then perform public.rose_exec_task_state(t.id,'blocked','Requires authorized ShopMy connection and verified commissionable link');
-   when 'image' then perform public.rose_exec_task_state(t.id,'blocked','Requires approved Amanda reference assets and real image generation provider/output');
-   when 'quality' then
-    if t.output->>'decision' is distinct from 'rejected' then
-     perform public.rose_exec_task_state(t.id,'blocked','Requires combined review of the current image, product fidelity, authorized likeness and affiliate attribution');
+   -- Quality evidence only counts while it matches the current combined review.
+   if exists(select 1 from public.rose_exec_tasks y where y.campaign_id=c.id and y.kind='quality' and y.status='done')
+    and not coalesce((gate->>'approved')::boolean,false) then
+    perform public.rose_exec_task_state(y.id,'queued','Reviewed evidence changed; combined review required','{}'::jsonb)
+     from public.rose_exec_tasks y where y.campaign_id=c.id and y.kind='quality';
+   end if;
+   for t in select * from public.rose_exec_tasks where campaign_id=c.id and status<>'done'
+    order by array_position(array['creative','copy','affiliate','image','quality','distribution'],kind) loop
+    if not exists(select 1 from public.rose_exec_agents a where a.id=t.agent_id and active) then
+     update public.rose_exec_tasks set agent_id=public.rose_exec_specialist(t.kind) where id=t.id;
     end if;
-   when 'distribution' then perform public.rose_exec_task_state(t.id,'blocked','Requires verified website/social publishing adapters and confirmed publication receipts');
-   end case;
-  end loop;
-  new_state:='blocked';
-  -- An approved campaign that is blocked was held by an administrator; the worker never releases it.
-  if c.status<>'blocked' and not exists(select 1 from public.rose_exec_tasks where campaign_id=c.id and kind<>'distribution' and status<>'done')
-   and coalesce((public.rose_exec_publication_status(c.id)->>'ready')::boolean,false) then new_state:='ready'; end if;
-  update public.rose_exec_campaigns set status=new_state,updated_at=now() where id=c.id;
-  n:=n+1;
+    case t.kind
+    when 'creative' then
+     perform public.rose_exec_task_state(t.id,'done','Three-view creative brief prepared',jsonb_build_object('product',name,'reference_image',c.product->>'image','category',cat,'shots',jsonb_build_array(
+      case when cat='fashion' then 'Full-length editorial look: exact garments, color, cut and proportions' when cat='beauty' then 'Beauty portrait with accurate packaging and product placement' else 'Lifestyle composition with true product scale and identity' end,
+      'Detail view: preserve materials, marks, and styling; no invented features','Everyday lifestyle view using authorized Amanda reference photos'),
+      'requirements','Confirm authorized likeness and source image rights; label digitally generated imagery; do not imply actual use.'));
+    when 'copy' then
+     perform public.rose_exec_task_state(t.id,'done','Disclosure-ready draft created',jsonb_build_object('caption','Discover '||name||' in the Amanda Rose shop. Affiliate disclosure: Amanda may earn a commission if you purchase through an affiliate link. Digitally generated product illustration where applicable.','note','Use only after affiliate verification; no claims of personal experience.'));
+    when 'affiliate' then perform public.rose_exec_task_state(t.id,'blocked','Requires authorized ShopMy connection and verified commissionable link');
+    when 'image' then perform public.rose_exec_task_state(t.id,'blocked','Requires approved Amanda reference assets and real image generation provider/output');
+    when 'quality' then
+     if t.output->>'decision' is distinct from 'rejected' then
+      perform public.rose_exec_task_state(t.id,'blocked','Requires combined review of the current image, product fidelity, authorized likeness and affiliate attribution');
+     end if;
+    when 'distribution' then perform public.rose_exec_task_state(t.id,'blocked','Requires verified website/social publishing adapters and confirmed publication receipts');
+    end case;
+   end loop;
+   new_state:='blocked';
+   -- An approved campaign that is blocked was held by an administrator; the worker never releases it.
+   if c.status<>'blocked' and not exists(select 1 from public.rose_exec_tasks where campaign_id=c.id and kind<>'distribution' and status<>'done')
+    and coalesce((public.rose_exec_publication_status(c.id)->>'ready')::boolean,false) then new_state:='ready'; end if;
+   update public.rose_exec_campaigns set status=new_state,updated_at=now() where id=c.id;
+   delete from public.rose_exec_worker_failures where product_id=c.product_id and step='process';
+   n:=n+1;
+  exception when insufficient_privilege then raise;
+   when others then failed:=failed+1; perform public.rose_exec_worker_failed(c.product_id,'process',sqlerrm);
+  end;
  end loop;
+ -- Forget failures that no longer apply, such as an edit that was undone before it was retried.
+ delete from public.rose_exec_worker_failures where last_at<clock_timestamp()-interval '1 day';
  update public.rose_exec_settings set last_tick=now() where id=true;
- return jsonb_build_object('status','ran','enqueued',new_count,'processed',n);
+ return jsonb_build_object('status','ran','enqueued',new_count,'processed',n,'failed',failed);
 end $$;
 
--- Remove readiness granted before this gate existed.
+-- Remove quality results and readiness that no valid combined review supports.
+update public.rose_exec_tasks t set status='queued',output='{}'::jsonb,reason='No valid combined review; review again',updated_at=clock_timestamp()
+ where t.kind='quality' and t.status='done' and not public.rose_exec_publication_approved(t.campaign_id);
 update public.rose_exec_campaigns c set status='queued',updated_at=clock_timestamp()
  where c.status='ready' and not public.rose_exec_publication_approved(c.id);
 
-revoke all on function public.rose_exec_guard_caller(),public.rose_exec_publication_state(uuid),public.rose_exec_publication_admin(uuid),
+revoke all on function public.rose_exec_worker_failed(uuid,text,text),public.rose_exec_guard_caller(),public.rose_exec_publication_state(uuid),public.rose_exec_publication_admin(uuid),
  public.rose_exec_evidence_ok(text),public.rose_exec_content(jsonb),public.rose_exec_same_product(jsonb,public.shopping_offers),public.rose_exec_plain_text(text),public.rose_exec_safe_time(text),public.rose_exec_offer_available(jsonb),
  public.rose_exec_valid_review(uuid),public.rose_exec_publication_approved(uuid),public.rose_exec_publication_binding(uuid),public.rose_exec_binding_fingerprint(jsonb),
  public.rose_exec_publication_ready(uuid),public.rose_exec_guard_campaign(),public.rose_exec_guard_task(),public.rose_exec_demote_campaign(),
@@ -446,7 +524,7 @@ revoke all on function public.rose_exec_guard_caller(),public.rose_exec_publicat
  from public,anon,authenticated,service_role;
 -- The worker and older entry points run as the caller and need these; they only compare their arguments.
 grant execute on function public.rose_exec_plain_text(text),public.rose_exec_evidence_ok(text),public.rose_exec_safe_time(text),public.rose_exec_content(jsonb),
- public.rose_exec_same_product(jsonb,public.shopping_offers) to authenticated,service_role;
+ public.rose_exec_same_product(jsonb,public.shopping_offers),public.rose_exec_worker_failed(uuid,text,text) to authenticated,service_role;
 grant execute on function public.rose_exec_publication_state(uuid) to service_role;
 grant execute on function public.rose_exec_publication_admin(uuid) to authenticated;
 grant execute on function public.rose_exec_publication_status(uuid),public.rose_exec_publication_queue(uuid[]) to authenticated,service_role;

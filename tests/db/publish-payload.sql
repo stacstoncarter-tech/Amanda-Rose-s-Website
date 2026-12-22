@@ -25,7 +25,7 @@ select pg_temp.run('N1 '||k||' publish'||case when b then ' (updated_at bumped)'
  -- Pressing "Assign to executive" or capturing again must not discard evidence either.
  perform public.rose_exec_enqueue(p); perform pg_temp.want(pg_temp.live(c),'reassigning discarded evidence');
  update public.shopping_offers set name='changed' where id=p; perform pg_temp.want(not pg_temp.live(c),'real change kept approval');
-end $x$$t$,k,k,b)) from unnest(array['mobile','batch','legacy','undated','manual']) k, unnest(array[false,true]) b;
+end $x$$t$,k,k,b)) from unnest(array['mobile','batch','legacy','manual']) k, unnest(array[false,true]) b;
 select pg_temp.run('N1 '||k||' published midway keeps artwork and can be finished',format($t$do $x$ declare p uuid:=pg_temp.draft(%L); c uuid:=pg_temp.fill(p,false); begin
  perform pg_temp.publish(p,%L,true); perform public.rose_exec_tick(); perform public.rose_exec_tick();
  perform pg_temp.want((select status from public.rose_exec_tasks where campaign_id=c and kind='image')='done','worker wiped artwork');
@@ -33,7 +33,12 @@ select pg_temp.run('N1 '||k||' published midway keeps artwork and can be finishe
  -- The same registered image can be attached again without another upload.
  perform public.rose_exec_attach_asset(c,(select id from public.rose_exec_assets where campaign_id=c),'Synthetic second inspection only');
  perform pg_temp.review(c); perform pg_temp.want((public.rose_exec_publication_status(c)->>'releasable')::boolean,'cannot finish');
-end $x$$t$,k,k)) from unnest(array['mobile','batch','legacy','undated','manual']) k;
+end $x$$t$,k,k)) from unnest(array['mobile','batch','legacy','manual']) k;
+-- The form dates an undated price on publish, and the storefront then starts showing that price.
+select pg_temp.run('Price date: undated publish starts showing a price and needs a new review',$t$do $x$ declare p uuid:=pg_temp.draft('undated'); c uuid:=pg_temp.fill(p); begin
+ perform pg_temp.review(c); perform pg_temp.publish(p,'undated',false); perform pg_temp.want(not pg_temp.live(c),'approval survived a newly visible price');
+ perform public.rose_exec_tick(); perform pg_temp.fill(p); perform pg_temp.review(c); perform pg_temp.want((public.rose_exec_publication_status(c)->>'releasable')::boolean,'cannot finish');
+end $x$$t$);
 select case when problem is null then 'PASS: ' else 'FAIL: ' end||name||coalesce(' -> '||problem,'') from result order by id;
 do $$ begin if exists(select 1 from result where problem is not null) then raise exception 'Publish payload checks failed'; end if; end $$;
 rollback;

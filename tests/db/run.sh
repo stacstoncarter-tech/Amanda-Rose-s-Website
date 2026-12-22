@@ -32,6 +32,7 @@ runtest tests/db/temp-type-exploit.sql
 runtest tests/db/publish-payload.sql
 runtest tests/db/callers.sql
 createdb -T "$db" "$con"; bash tests/db/gate-concurrency.sh "$con"
+db="$con" runtest tests/db/legacy-quality.sql
 [ "$(q -c 'select (select count(*) from shopping_offers)||$$/$$||(select count(*) from rose_exec_campaigns)||$$/$$||(select count(*) from rose_exec_reviews)')" = 1/0/0 ] || { echo 'FAIL fixtures survived'; exit 1; }
 echo 'PASS no fixtures survived rollback'
 q -f database/executive_publication_gate_rollback.sql

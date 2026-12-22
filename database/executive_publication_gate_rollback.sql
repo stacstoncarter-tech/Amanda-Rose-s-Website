@@ -127,6 +127,8 @@ drop function if exists public.rose_exec_publication_queue(uuid[]);
 drop function if exists public.rose_exec_publication_status(uuid);
 drop function if exists public.rose_exec_publication_admin(uuid);
 drop function if exists public.rose_exec_publication_state(uuid);
+drop function if exists public.rose_exec_worker_failed(uuid,text,text);
+drop table if exists public.rose_exec_worker_failures;
 drop function if exists public.rose_exec_guard_caller();
 drop function if exists public.rose_exec_guard_campaign();
 drop function if exists public.rose_exec_guard_task();
