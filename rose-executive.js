@@ -18,7 +18,7 @@ async function gateStatus(ids){if(!ids.length)return {gates:new Map(),gateError:
 const releaseArtwork=()=>{artworkUrls.forEach(u=>URL.revokeObjectURL(u));artworkUrls=[]};
 async function artwork(path){const s=await session.ensure();if(!s)throw Error('Sign in to continue');const r=await fetch(config.url+'/storage/v1/object/authenticated/rose-executive-assets/'+path.split('/').map(encodeURIComponent).join('/'),{cache:'no-store',headers:{apikey:config.key,Authorization:'Bearer '+s.access_token}});if(!r.ok)throw Error('Private artwork could not be loaded ('+r.status+')');const url=URL.createObjectURL(await r.blob());artworkUrls.push(url);return url}
 const states={ready:'Evidence approved',on_hold:'Approved · held by an administrator',review_required:'Combined review required',review_outdated:'Evidence changed · review again',rejected:'Review rejected',incomplete:'Evidence incomplete',unknown:'Unknown campaign'};
-const needs={campaign:'Active campaign',product:'Current product details (use “Assign to executive” to refresh)',creative:'Creative brief',copy:'Campaign copy',product_unavailable:'An available product (this one expired, ended or was withdrawn)',affiliate:'Verified ShopMy link',image:'Reviewed private artwork',evidence:'Evidence records no longer match; attach them again'};
+const needs={campaign:'Active campaign',product:'Current product details',creative:'Creative brief',copy:'Campaign copy',product_unavailable:'An available product (this one expired, ended or was withdrawn)',affiliate:'Verified ShopMy link',image:'Reviewed private artwork',evidence:'Evidence records no longer match; attach them again'};
 const checks={product_accuracy:'The artwork matches the exact product, color and details',authorized_likeness:'The likeness reference is authorized for this use',claims_and_disclosure:'The caption makes no false claims and discloses affiliate and AI use',affiliate_attribution:'The ShopMy link opens this product and credits Amanda'};
 const holds={not_published:'still a draft in Shop Manager',scheduled:'scheduled for later',unavailable:'expired or ended',not_ready:'not approved'};
 function field(label,value,link){const p=text('p','');p.append(text('strong',label+': '));if(link&&/^https:\/\//i.test(value||'')){const a=text('a',value);a.href=value;a.target='_blank';a.rel='noopener noreferrer';p.append(a)}else p.append(document.createTextNode(value||'None'));return p}
@@ -29,6 +29,11 @@ function gatePanel(c){
  // Approval and release are different: only the live releasable flag means the product is public now.
  if(g.ready===true)box.append(document.createTextNode(' '),g.releasable===true?pill('Releasable now',true):pill('Not releasable: '+((g.release_blockers||[]).map(b=>holds[b]||b).join(', ')||'not confirmed'),false,true));
  if(g.missing?.length){const ul=document.createElement('ul');g.missing.forEach(m=>ul.append(text('li',needs[m]||m)));box.append(text('p','Still needed:','muted'),ul)}
+ if(g.missing?.some(m=>m==='product'||m==='campaign')){
+  const again=text('div','','reassign'),b=text('button','Assign to executive again'),p=text('p',(g.missing.includes('campaign')?'This campaign was closed.':'The product changed after this campaign was prepared.')+' Assign it again to use the current product details. The previous artwork and ShopMy evidence will not carry over: add both again in ');
+  const link=text('a','Creative Production');link.href='executive-creative.html';p.append(link,document.createTextNode(', then complete a new review.'));b.type='button';
+  b.onclick=()=>perform(async()=>{await rpc('enqueue',{p_product:c.product_id});await rpc('tick');say('Assigned again. Now add the artwork and ShopMy evidence in Creative Production.')});
+  again.append(p,b);box.append(again)}
  if(g.review)box.append(text('p','Last review: '+g.review.decision+' · '+date(g.review.created_at)+(g.review.matches?'':' · no longer matches')+' · '+g.review.evidence,'muted'));
  if(g.ready)box.append(text('p','Not published. Website handoff needs owner decisions on public artwork hosting and where the affiliate link appears.','muted'));
  const v=g.preview;if(!v||!g.fingerprint)return box;

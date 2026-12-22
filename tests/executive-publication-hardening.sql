@@ -137,6 +137,24 @@ select pg_temp.run('Only the homepage placement column is exempt',$t$do $x$ decl
  select product_id into p from public.rose_exec_campaigns where id=c; perform pg_temp.review(c); update public.shopping_offers set featured=true where id=p; perform pg_temp.want(pg_temp.live(c),'placement dropped approval');
  update public.shopping_offers set catalog='{"deal":{"featured":"B"}}' where id=p; perform pg_temp.want(not pg_temp.live(c),'nested featured ignored');
  update public.shopping_offers set catalog='{"featured":"B"}' where id=p; perform pg_temp.want(not pg_temp.live(c),'catalog featured ignored'); end $x$$t$);
+select pg_temp.run('F1 a product that cannot be compared is recorded once and the others continue ('||l||')',format($t$do $x$ declare b uuid:=pg_temp.make('deep'); g uuid:=pg_temp.make('good'); s jsonb; r jsonb; n int; w uuid; begin
+ if %L='ready' then perform pg_temp.review(b); end if;
+ update public.shopping_offers set catalog=(repeat('{"a":',5000)||'"x"'||repeat('}',5000))::jsonb where id=(select product_id from public.rose_exec_campaigns where id=b);
+ update public.shopping_offers set name='good edited' where name='good'; insert into public.shopping_offers(name,category,url,created_at) values('new','fashion','https://example.com/new',now()+interval '1 minute') returning id into w;
+ select product into s from public.rose_exec_campaigns where id=b; r:=public.rose_exec_tick(); perform pg_temp.want((r->>'failed')::int>0,'not reported: '||r::text);
+ for i in 1..3 loop perform public.rose_exec_tick(); end loop;
+ perform pg_temp.want((select product->>'name' from public.rose_exec_campaigns where id=g)='good edited' and exists(select 1 from public.rose_exec_campaigns where product_id=w),'others did not continue');
+ perform pg_temp.want((select product=s and status<>'ready' from public.rose_exec_campaigns where id=b) and not exists(select 1 from public.rose_exec_events where campaign_id=b and event in ('campaign_refreshed','source_changed')),'uncomparable product was refreshed');
+ select count(*) into n from public.rose_exec_events where campaign_id=b and event='worker_failed' and detail like '%%(refresh)%%'; perform pg_temp.want(n=1,'logged '||n||' times');
+ select max(k) into n from (select count(*) k from public.rose_exec_events where campaign_id=b and event='worker_failed' group by detail) x; perform pg_temp.want(n=1,'a step logged '||n||' times');
+ update public.shopping_offers set catalog='{"brand":"B"}' where id=(select product_id from public.rose_exec_campaigns where id=b); perform public.rose_exec_tick(); perform public.rose_exec_tick();
+ perform pg_temp.want((select product->'catalog'->>'brand' from public.rose_exec_campaigns where id=b)='B' and not exists(select 1 from public.rose_exec_worker_failures where step in ('refresh','process')),'did not recover');
+end $x$$t$,l)) from unnest(array['prepared','ready']) l;
+select pg_temp.run('F1 a new uncomparable product recovers once its catalog is repaired',$t$do $x$ declare p uuid; c uuid; n int; begin
+ insert into public.shopping_offers(name,category,url,catalog) values('new deep','fashion','https://example.com/newdeep',(repeat('{"a":',5000)||'"x"'||repeat('}',5000))::jsonb) returning id into p;
+ c:=public.rose_exec_enqueue(p); perform public.rose_exec_tick(); perform public.rose_exec_tick(); update public.shopping_offers set catalog='{"brand":"B"}' where id=p;
+ for i in 1..3 loop perform public.rose_exec_tick(); end loop; select count(*) into n from public.rose_exec_events where campaign_id=c and event='campaign_refreshed';
+ perform pg_temp.want((select product->'catalog'->>'brand' from public.rose_exec_campaigns where id=c)='B' and n=1 and not exists(select 1 from public.rose_exec_worker_failures where product_id=p),'stuck or looping: '||n||' refreshes'); end $x$$t$);
 create function pg_temp.fault() returns trigger language plpgsql as $$ begin
  if current_setting('rose_qa.fault',true)=tg_argv[0] and (case tg_table_name when 'rose_exec_campaigns' then to_jsonb(new)->'product'->>'name' else (select product->>'name' from public.rose_exec_campaigns where id::text=to_jsonb(new)->>'campaign_id') end) like 'bad%' then raise exception 'synthetic fault'; end if; return new; end $$;
 create trigger qa_fault before insert on public.rose_exec_campaigns for each row execute function pg_temp.fault('enqueue');

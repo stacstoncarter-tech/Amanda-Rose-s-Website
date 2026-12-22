@@ -121,6 +121,12 @@ language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
   and (p_snapshot-'source_updated_at'=x.live or public.rose_exec_content(p_snapshot-'source_updated_at')=public.rose_exec_content(x.live)),false)
  from (select jsonb_build_object('name',p_offer.name,'category',p_offer.category,'url',p_offer.url,'image',p_offer.image,'description',p_offer.description,'catalog',p_offer.catalog) as live) x;
 $$;
+-- The same answer for queries over many products: null when the comparison itself fails (for example on a
+-- catalog nested thousands of levels deep), so one product cannot stop the others. Callers must handle null.
+create or replace function public.rose_exec_try_same_product(p_snapshot jsonb,p_offer public.shopping_offers) returns boolean
+language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $$
+begin return public.rose_exec_same_product(p_snapshot,p_offer);
+exception when others then return null; end $$;
 -- Drafts are allowed: preparation precedes publication. Ended, expired or unknown states are not.
 create or replace function public.rose_exec_offer_available(p_offer jsonb) returns boolean
 language sql stable security invoker set search_path=pg_catalog,pg_temp set timezone='UTC' as $$
@@ -343,7 +349,7 @@ end $$;
 -- Saving a product without changing its content (publishing, for example) no longer discards evidence or
 -- blocks attaching it. A content change still resets everything.
 create or replace function public.rose_exec_enqueue(p_product uuid) returns uuid language plpgsql security invoker set search_path=pg_catalog,pg_temp as $$
-declare p public.shopping_offers%rowtype; c uuid; k text; snapshot jsonb;
+declare p public.shopping_offers%rowtype; c uuid; k text; snapshot jsonb; same boolean;
 begin
  perform public.rose_exec_assert_admin();
  select * into p from public.shopping_offers where id=p_product and category<>'codes';
@@ -353,7 +359,13 @@ begin
  on conflict(product_id) do nothing returning id into c;
  if c is null then
   select id into c from public.rose_exec_campaigns where product_id=p.id for update;
-  if exists(select 1 from public.rose_exec_campaigns where id=c and (status='archived' or not public.rose_exec_same_product(product,p))) then
+  select status<>'archived' and public.rose_exec_try_same_product(product,p) into same from public.rose_exec_campaigns where id=c;
+  -- Null: one side cannot be compared. If it is the live product (forced here by differing names), stop
+  -- before changing anything, or every run would refresh it again. If only the old snapshot, replace it.
+  if same is null and public.rose_exec_try_same_product(snapshot||jsonb_build_object('name',p.name||'?'),p) is null then
+   raise exception 'Product details cannot be compared; the catalog data may be damaged or nested too deeply';
+  end if;
+  if same is not true then
    -- A new revision every time, because edits often leave updated_at alone: artwork registered for the
    -- previous content must not attach. Always later than any registered artwork, by at least the
    -- millisecond that browsers compare.
@@ -379,7 +391,7 @@ begin
  select * into c from public.rose_exec_campaigns where id=p_campaign for update;
  if not found or c.status='archived' then raise exception 'Unknown or archived campaign'; end if;
  if not exists(select 1 from public.shopping_offers o where o.id=c.product_id and public.rose_exec_same_product(c.product,o)) then
-  raise exception 'Product details changed after this campaign was prepared. In the Executive Command Center choose the product, press "Assign to executive", then attach the evidence again';
+  raise exception 'Product details changed after this campaign was prepared. In the Executive Command Center press "Assign to executive again" on this campaign, then attach the evidence again';
  end if;
  return c;
 end $$;
@@ -396,7 +408,8 @@ begin
    'Product '||p_product||' could not be processed ('||p_step||'): '||e||'. Other products continue; it is retried on later runs.');
  end if;
 end $$;
--- Each product runs in its own savepoint. Permission errors still stop the run: they affect every product.
+-- Each product runs in its own savepoint, and the queries that select products must not call anything that
+-- can fail on one row. Permission errors still stop the run: they affect every product.
 create or replace function public.rose_exec_tick() returns jsonb language plpgsql security invoker set search_path=pg_catalog,pg_temp as $$
 declare s public.rose_exec_settings%rowtype; c public.rose_exec_campaigns%rowtype; t public.rose_exec_tasks%rowtype; p record; n integer:=0; new_count integer:=0; failed integer:=0; name text; cat text; new_state text; gate jsonb;
 begin
@@ -434,8 +447,10 @@ begin
   end;
  end loop;
  -- Reconcile changed source snapshots; preserve campaign ID and invalidate old verification.
+ -- A product that cannot be compared is also selected: rose_exec_enqueue then fails inside its savepoint
+ -- before changing anything, which records the failure instead of refreshing on every run.
  for p in select o.id from public.shopping_offers o join public.rose_exec_campaigns x on x.product_id=o.id
-  where o.category<>'codes' and (x.status='archived' or not public.rose_exec_same_product(x.product,o))
+  where o.category<>'codes' and (x.status='archived' or public.rose_exec_try_same_product(x.product,o) is not true)
   order by (select f.last_at from public.rose_exec_worker_failures f where f.product_id=o.id and f.step='refresh') nulls first,o.updated_at,o.id limit 25 loop
   begin
    perform public.rose_exec_enqueue(p.id);
@@ -510,13 +525,23 @@ begin
  return jsonb_build_object('status','ran','enqueued',new_count,'processed',n,'failed',failed);
 end $$;
 
--- Remove quality results and readiness that no valid combined review supports.
-update public.rose_exec_tasks t set status='queued',output='{}'::jsonb,reason='No valid combined review; review again',updated_at=clock_timestamp()
- where t.kind='quality' and t.status='done' and not public.rose_exec_publication_approved(t.campaign_id);
-update public.rose_exec_campaigns c set status='queued',updated_at=clock_timestamp()
- where c.status='ready' and not public.rose_exec_publication_approved(c.id);
+-- Remove quality results and readiness that no valid combined review supports. What was there, including
+-- people's notes, is first copied to the administrator-only activity log; the rollback does not put it back.
+do $$
+declare c record; ok boolean;
+begin
+ for c in select x.id,x.status as label,t.id as task,t.status,t.reason,t.output from public.rose_exec_campaigns x
+  left join public.rose_exec_tasks t on t.campaign_id=x.id and t.kind='quality' where x.status='ready' or t.status='done' order by x.id for update of x loop
+  begin ok:=public.rose_exec_publication_approved(c.id); exception when others then ok:=false; end;
+  if ok then continue; end if;
+  insert into public.rose_exec_events(campaign_id,event,detail) values(c.id,'review_gate_reset',
+   'No valid combined review supported this campaign, so its approval was cleared. Before: '||jsonb_build_object('campaign_status',c.label,'quality_status',c.status,'quality_reason',c.reason,'quality_output',c.output)::text);
+  update public.rose_exec_campaigns set status='queued',updated_at=clock_timestamp() where id=c.id and status='ready';
+  update public.rose_exec_tasks set status='queued',output='{}'::jsonb,reason='No valid combined review; review again',updated_at=clock_timestamp() where id=c.task and status='done';
+ end loop;
+end $$;
 
-revoke all on function public.rose_exec_worker_failed(uuid,text,text),public.rose_exec_guard_caller(),public.rose_exec_publication_state(uuid),public.rose_exec_publication_admin(uuid),
+revoke all on function public.rose_exec_worker_failed(uuid,text,text),public.rose_exec_try_same_product(jsonb,public.shopping_offers),public.rose_exec_guard_caller(),public.rose_exec_publication_state(uuid),public.rose_exec_publication_admin(uuid),
  public.rose_exec_evidence_ok(text),public.rose_exec_content(jsonb),public.rose_exec_same_product(jsonb,public.shopping_offers),public.rose_exec_plain_text(text),public.rose_exec_safe_time(text),public.rose_exec_offer_available(jsonb),
  public.rose_exec_valid_review(uuid),public.rose_exec_publication_approved(uuid),public.rose_exec_publication_binding(uuid),public.rose_exec_binding_fingerprint(jsonb),
  public.rose_exec_publication_ready(uuid),public.rose_exec_guard_campaign(),public.rose_exec_guard_task(),public.rose_exec_demote_campaign(),
@@ -524,7 +549,7 @@ revoke all on function public.rose_exec_worker_failed(uuid,text,text),public.ros
  from public,anon,authenticated,service_role;
 -- The worker and older entry points run as the caller and need these; they only compare their arguments.
 grant execute on function public.rose_exec_plain_text(text),public.rose_exec_evidence_ok(text),public.rose_exec_safe_time(text),public.rose_exec_content(jsonb),
- public.rose_exec_same_product(jsonb,public.shopping_offers),public.rose_exec_worker_failed(uuid,text,text) to authenticated,service_role;
+ public.rose_exec_same_product(jsonb,public.shopping_offers),public.rose_exec_worker_failed(uuid,text,text),public.rose_exec_try_same_product(jsonb,public.shopping_offers) to authenticated,service_role;
 grant execute on function public.rose_exec_publication_state(uuid) to service_role;
 grant execute on function public.rose_exec_publication_admin(uuid) to authenticated;
 grant execute on function public.rose_exec_publication_status(uuid),public.rose_exec_publication_queue(uuid[]) to authenticated,service_role;

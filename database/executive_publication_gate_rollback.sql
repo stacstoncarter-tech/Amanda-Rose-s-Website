@@ -1,6 +1,10 @@
 -- Reverses executive_publication_gate.sql by restoring the previous worker and legacy output function.
 -- WARNING: this reopens the path where free text alone marks a campaign ready. Pause the worker and
 -- treat every 'ready' label as unverified afterwards. Review history is kept for audit, not dropped.
+-- RESTORES: previous functions, grants and triggers.
+-- DOES NOT RESTORE: quality results and ready labels cleared when the gate was applied. Their previous values
+-- are in rose_exec_events (event 'review_gate_reset') and can only be put back by hand. Evidence cleared by
+-- later product refreshes is not recoverable, and the worker failure list is dropped.
 begin;
 set local lock_timeout='3s';
 drop trigger if exists rose_exec_a_caller on public.rose_exec_campaigns;
@@ -139,6 +143,7 @@ drop function if exists public.rose_exec_valid_review(uuid);
 drop function if exists public.rose_exec_binding_fingerprint(jsonb);
 drop function if exists public.rose_exec_publication_binding(uuid);
 drop function if exists public.rose_exec_offer_available(jsonb);
+drop function if exists public.rose_exec_try_same_product(jsonb,public.shopping_offers);
 drop function if exists public.rose_exec_same_product(jsonb,public.shopping_offers);
 drop function if exists public.rose_exec_content(jsonb);
 drop function if exists public.rose_exec_evidence_ok(text);
