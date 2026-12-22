@@ -1,18 +1,18 @@
-const {chromium}=require('playwright'), http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch}=require('./executive-browser-support.cjs'), http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const queue=require('../extension/product-importer/queue.js');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const capture=id=>({version:1,name:'QA '+id,brand:'Fixture',url:'https://vendor.example/products/'+id+'?variant=blue&affiliate=amanda',price:'19.99',currency:'USD',captured_at:'2026-12-19T14:00:00Z',warnings:['Check brand logo.']});
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/offer-editor.html';
- const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),headless:true,args:['--no-sandbox']});
+ const browser=await launch();
  try{
   for(const width of [320,412,1440]){
    const ctx=await browser.newContext({viewport:{width,height:900}}),page=await ctx.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    const existing={id:'existing',name:'Original existing',url:capture('duplicate').url,category:'fashion',status:'published',featured:false,catalog:{brand:'Original'}};
    const rows=[existing];let failure=true,inserts=0;
-   await page.route('https://ufymqixqdtoaoljfnrca.supabase.co/**',async route=>{
+   await page.route('https://project.supabase.invalid/**',async route=>{
     const req=route.request(),u=new URL(req.url()),p=u.pathname,method=req.method(),body=req.postDataJSON?.()||{};
     const ok=(json,status=200)=>route.fulfill({status,contentType:'application/json',headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'content-range','content-range':'0-'+(rows.length-1)+'/'+rows.length},body:JSON.stringify(json)});
     if(method==='OPTIONS')return ok(null);

@@ -9,6 +9,11 @@ on:
       - 'extension/product-importer/capture.js'
       - 'scripts/package-safari-shortcut.py'
       - 'rose-executive*.*'
+      - 'rose-admin-session.js'
+      - 'offer-editor.html'
+      - 'rose-batch-import-ui.js'
+      - 'content-editor.html'
+      - 'tests/creative-admin-auth.test.cjs'
       - 'database/executive_agent*.sql'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
@@ -22,6 +27,11 @@ on:
       - 'extension/product-importer/capture.js'
       - 'scripts/package-safari-shortcut.py'
       - 'rose-executive*.*'
+      - 'rose-admin-session.js'
+      - 'offer-editor.html'
+      - 'rose-batch-import-ui.js'
+      - 'content-editor.html'
+      - 'tests/creative-admin-auth.test.cjs'
       - 'database/executive_agent*.sql'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
@@ -38,6 +48,8 @@ jobs:
       - run: |
           npm install --no-save --no-audit --no-fund playwright@1.57.0
           npx playwright install --with-deps chromium
+      - run: node tests/creative-admin-auth.test.cjs
       - run: node tests/executive-browser.cjs
       - run: node tests/executive-creative-browser.cjs
       - run: node tests/executive-mobile-browser.cjs
+      - run: node tests/executive-session-browser.cjs
