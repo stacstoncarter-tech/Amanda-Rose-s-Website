@@ -35,20 +35,37 @@ If the gate file is ever applied again, apply the release file straight after it
 
 The original rules on `shopping_offers` and `shop_admins`, and Supabase's own settings on stored files, are not recorded in this repository. The check files therefore print them and never pass them by themselves.
 
-1. Read everything after "Found:". Rights such as `rawdDxt` for `anon` are the Supabase default and are safe only because row security is on and the rules limit them (r read, a insert, w update, d delete, D truncate, x references, t trigger).
-2. Confirm only when each statement is true:
-   - **Products:** visitors can read published products only. Every insert, update, delete or "all actions" rule names `shop_admins` with `auth.uid()`. If a rule calls a function, open that function and read it. No trigger changes a product by itself.
-   - **Administrator list:** a person can read at most their own entry. There is no insert, update or delete rule for website users.
-   - **Stored files:** the triggers, columns and rights are Supabase's own. Any rule printed here cannot reach `rose-executive-assets` or `rose-campaign-public`.
+1. Read everything after "Found:". In each row the rules come first and the settings last. Rights such as `rawdDxt` for `anon` are the Supabase default and are safe only because row security is on and the rules limit them (r read, a insert, w update, d delete, D truncate, x references, t trigger).
+2. Read the rows with `WARNING` first. They are listed at the top and are not routine. If you cannot say why such a rule or function is safe, do not confirm it.
+3. Confirm only when each statement is true:
+   - **Products:** every rule that changes products is only the administrator test, with no OR: a row in `shop_admins` whose `user_id` equals `auth.uid()`. Visitors can read published products only. No trigger changes a product by itself.
+   - **Unusual rule:** the rule is something else, for example a function. It is safe only if every way through it needs an administrator. Look for OR, NOT, `IS NOT NULL`, and tests that do not mention the caller. Then read the row of every function it names. If it reads another table, check in the Table Editor that website users cannot change that table.
+   - **Administrator list:** a person can read their own entry and nothing more. A rule that lets the website add, change or delete administrators is always `STOP`.
+   - **Stored files:** the triggers and rights are Supabase's own. Any rule printed here cannot reach `rose-executive-assets` or `rose-campaign-public`.
    - **Unexpected columns:** none changes by itself, such as a view counter. Each one becomes part of every approval, so a change ends the approval.
-   - **Other ways to these tables:** each view and function refuses visitors and signed-in people who are not administrators.
-   - **Shop functions, `auth.uid()`:** the text is what you expect. `auth.uid()` must only read the ID (`sub`) from the signed-in person's token. Supabase's own version may be written differently from the test copy.
-3. Put the 12-character code in the first line of the query: `(values (''),('0123456789ab'),('ba9876543210'))`. Run it again. The row then says `PASS`, "Confirmed by a person", and still prints the text.
-4. Record who confirmed which code, and when, with the release notes. Do not commit codes to this repository.
+   - **Function rows:** every function that runs with its owner's rights is listed, whatever it does, and every function that a rule, trigger, default, constraint or view on these tables uses. Read the whole body (` ⏎ ` marks a line break). A function that visitors or signed-in users can call, or that runs at sign-up, must not add administrators, change products or return private data. A function used in a rule must be true for administrators only.
+   - **View rows:** a view "that ignores the rules of the tables it reads" shows everything in its definition to everyone listed under rights.
+   - **`auth.uid()`:** it only reads the ID (`sub`) from the signed-in person's token. Supabase's own version is written a little differently from the test copy, so expect this row once.
+4. Put the 12-character code in the first line of the query: `(values (''),('0123456789ab'),('ba9876543210'))`. Run it again. The row then says `PASS`, "Confirmed by a person".
+5. Record who confirmed which code, and when, with the release notes. Do not commit codes to this repository.
 
-A code covers the exact text that was printed. If anything in it changes, the code stops working and the row says `REVIEW` again. If you are not sure, do not add the code. `STOP` rows cannot be confirmed: fix the cause, or change the repository and rebuild the files with `bash tests/db/rehearsal-checks.sh --rebuild`.
+A code covers the full text, also what is too long to print, and the owner and rights. If any of it changes, or the body of a function or view it depends on, a row says `REVIEW` again. If you are not sure, do not add the code.
 
 "File rules for other buckets only" is a `NOTE`. Those rules are provably limited to other buckets, but read them too.
+
+### STOP rows that may be harmless
+
+`STOP` rows cannot be confirmed. Some mean "this cannot be proved from the text", not "this is dangerous". Each change below is a change to the live project: get the owner's approval first, make it on its own, then run the pre-flight again.
+
+| What it says | Why | How to resolve it |
+| --- | --- | --- |
+| A file rule for another bucket, with `NOT`, `CASE`, `LIKE`, `<>`, a function around the bucket name, or a bucket name that contains `#` or brackets | Only `bucket_id = 'name'` or a list of names, joined with AND anywhere, or with OR when every side names a bucket, proves the limit | Rewrite the rule so that it starts with `bucket_id = 'name' and (...)` |
+| A file rule that names one of the two campaign buckets | Only the rules in this repository may | Remove it, or move its other buckets to a rule of their own |
+| A product rule for one email address, or for a claim in the token | It does not use the administrator list | Replace it with the administrator test |
+| A rule that lets administrators change the administrator list | The website never needs it, and one mistake there gives everything away | Remove it. Manage administrators in the SQL editor |
+| `may create objects in the public schema` | Older projects allowed this for everyone. Someone could add a function that other code finds by name | `revoke create on schema public from public;` and from `anon` or `authenticated` if named |
+| `OWNED BY ... which the website can act as` | An owner can ignore row security | `alter table ... owner to postgres;` |
+| Any "Exactly as released" row | The live project differs from the files in this repository | Find out why. Apply the repository's version, or change the repository and rebuild with `bash tests/db/rehearsal-checks.sh --rebuild` |
 
 ### What changes in existing data
 
@@ -130,7 +147,8 @@ Tested only on local PostgreSQL 16 with a stand-in for Supabase; CI runs the sam
 - that a rule someone confirmed is really safe, or that every listed administrator should be one;
 - that sign-in, hosted Storage, API settings, Edge Functions or the website work;
 - anything about tables outside this release, including the coordination ledger and the content and banner tables;
-- a view built on top of another listed view, or a function that calls another one. The first view or function in such a chain is listed, not the rest;
+- what is not followed: a name that a function puts together while running or writes as Unicode escapes; the rules of other tables that a rule or function reads; what Supabase's own functions and extensions do; triggers on other tables, unless they run with their owner's rights; scheduled jobs other than the worker. Every function with its owner's rights is listed, but only a person can judge it;
+- which tables are sent out live through Realtime. Row security still applies there;
 - that nothing changes after the check. Run it again immediately before applying.
 
 Rehearse again after any change to these files, against a disposable local database:

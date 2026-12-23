@@ -112,6 +112,7 @@ dataonly(){ local from=$1 how=$2; r=${pre}_data; drop "$r"; make "$r"; pg_dump -
  { [ "$how" = off ] && echo "set session_replication_role=replica;"; cat "$tmp/data.sql"; } | su_ "$r" -1 -f - >/dev/null 2>"$tmp/err" || { grep -m1 ERROR "$tmp/err" | sed 's/.*ERROR: */-- refused: /' >&2; echo refused; return; }
  su_ "$r" -c "select rehearsal.take('restored')" >/dev/null; [ "$(su_ "$r" -c "select string_agg(tbl||n||sum,',' order by tbl) from rehearsal.sums where step='restored'")" = "$(su_ "$from" -c "select string_agg(tbl||n||sum,',' order by tbl) from rehearsal.sums where step='source' and tbl not like 'rose_ops%'")" ] || echo -n 'rows differ, '
  [ "$(su_ "$r" -c "select count(*) from rose_exec_assets a where reference_id is not null and not exists(select 1 from rose_exec_assets b where b.id=a.reference_id)")" = 0 ] && echo "same rows, $(su_ "$r" -c 'select count(*) from rose_exec_assets where reference_id is not null') linked"; }
+dbs+=("${pre}_data") # made in a subshell, so clean up from here
 c=${pre}_start; make "$c"; pg_restore -d "$c" "$tmp/backup" 2>/dev/null
 same 'data only, before the release: loads as it is, artwork links complete' "$(dataonly "$c" plain)" "$(dataonly "$c" off)"
 same 'pg_dump warns about rose_exec_assets' "$(grep -c 'rose_exec_assets' "$tmp/warn")" 1; echo "-- $(dataonly "$c" plain)"

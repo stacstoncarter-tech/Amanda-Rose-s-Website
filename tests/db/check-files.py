@@ -39,7 +39,7 @@ RECROWS=""" union all select 90,'Compare: products','RECORD',v from val where k=
 TAIL="""select result,item,detail from (
  select 0 as grp,0 as n,case when bool_or(result='STOP') then 'STOP' when bool_or(result='REVIEW') then 'REVIEW' when bool_or(result='WAIT') then 'WAIT' else 'PASS' end as result,'OVERALL' as item,
   count(*) filter(where result='STOP')||' stop, '||count(*) filter(where result='REVIEW')||' to review, '||count(*) filter(where result='WAIT')||' wait, '||count(*) filter(where result='PASS')||' pass. %s' as detail from checks
- union all select array_position(array['STOP','REVIEW','WAIT','PASS','NOTE','RECORD'],result),n,result,item,coalesce(detail,'cannot be read') from checks) r order by grp,n;
+ union all select array_position(array['STOP','REVIEW','WAIT','PASS','NOTE','RECORD'],result),n,result,item,coalesce(detail,'cannot be read') from checks) r order by grp,n,item;
 """
 KNOWN="'id','name','category','url','image','code','description','featured','status','expires','created_at','updated_at','brand_logo','promo_genre','publish_at','unpublish_at','catalog','catalog_brand_name','catalog_brand_slug','catalog_search_document'"
 def may(r): return "(select case when has_function_privilege(oid,%s,'execute') then 'y' else 'n' end from pg_roles where rolname='"+r+"')"
@@ -53,9 +53,9 @@ INV="""rel as materialized (select c.oid,c.relkind::text as kind,c.relrowsecurit
   case when s.nspname='storage' then 'storage' when c.relname in ('shopping_offers','shop_admins') then 'shop' else 'rose' end as grp
  from pg_class c join pg_namespace s on s.oid=c.relnamespace where c.relkind in ('r','p','v','m','f','S') and
   (s.nspname='public' and (c.relname like 'rose\\_exec\\_%' or c.relname in ('shopping_offers','shop_admins','rose_offer_catalog','rose_public_catalog')) or s.nspname='storage' and c.relname in ('objects','buckets'))),
-pol as (select r.grp,r.name,r.name||': '||p.polname as key,p.polcmd::text as cmd,p.polpermissive as adds,@ROLES@ as roles,@Q@ as q,@C@ as c from pg_policy p join rel r on r.oid=p.polrelid),
+pol as (select p.oid,r.grp,r.name,r.name||': '||p.polname as key,p.polcmd::text as cmd,p.polpermissive as adds,@ROLES@ as roles,@Q@ as q,@C@ as c from pg_policy p join rel r on r.oid=p.polrelid),
 inv(grp,kind,key,val) as materialized (
- select grp,'table',name,case kind when 'r' then 'table, row security '||case when rls then 'on' else 'OFF' end||case when forced and grp='rose' then ', forced' else '' end when 'v' then 'view' when 'S' then 'sequence' else 'kind '||kind end from rel
+ select grp,'table',name,case kind when 'r' then 'table, row security '||case when rls then 'on' else 'OFF' end||case when forced and grp='rose' then ', forced' else '' end when 'v' then 'view' when 'S' then 'sequence' else 'kind '||kind end||case when exists(select 1 from pg_roles w where w.rolname in ('anon','authenticated','authenticator','service_role') and (w.oid=relowner or w.rolname in ('anon','authenticated') and pg_has_role(w.oid,relowner,'MEMBER') and not w.rolsuper)) then ', OWNED BY '||relowner::regrole||', which the website can act as' else '' end from rel
  union all select grp,'rule',key,case cmd when 'r' then 'read' when 'a' then 'insert' when 'w' then 'update' when 'd' then 'delete' else 'all actions' end||case when adds then '' else ' (restrictive)' end||' for '||roles||coalesce(' using '||q,'')||coalesce(' with check '||c,'') from pol
  union all select grp,'grant',r.name||' for '||o.rolname,case when r.kind='S' then concat(case when has_sequence_privilege(o.oid,r.oid,'USAGE') then 'U' end,case when has_sequence_privilege(o.oid,r.oid,'SELECT') then 'r' end,case when has_sequence_privilege(o.oid,r.oid,'UPDATE') then 'w' end)
    else concat(case when has_table_privilege(o.oid,r.oid,'SELECT') then 'r' end,case when has_table_privilege(o.oid,r.oid,'INSERT') then 'a' end,case when has_table_privilege(o.oid,r.oid,'UPDATE') then 'w' end,case when has_table_privilege(o.oid,r.oid,'DELETE') then 'd' end,
@@ -65,7 +65,7 @@ inv(grp,kind,key,val) as materialized (
  union all select grp,'other grant',r.name||' for '||case when x.grantee=0 then 'public' else x.grantee::regrole::text end,string_agg(x.privilege_type,',' order by x.privilege_type collate "C") from rel r cross join lateral aclexplode(r.relacl) x
   where x.grantee<>r.relowner and not exists(select 1 from pg_roles o where o.oid=x.grantee and o.rolname in ('anon','authenticated','service_role')) group by 1,2,3
  union all select grp,'column grant',r.name||'.'||a.attname||' for '||case when x.grantee=0 then 'public' else x.grantee::regrole::text end,string_agg(x.privilege_type,',' order by x.privilege_type collate "C") from rel r join pg_attribute a on a.attrelid=r.oid and not a.attisdropped cross join lateral aclexplode(a.attacl) x where x.grantee<>r.relowner group by 1,2,3
- union all select grp,'trigger',r.name||': '||t.tgname,@TRG@||case t.tgenabled when 'O' then '' when 'D' then ' DISABLED' else ' enabled as '||t.tgenabled::text end||' [function in '||s.nspname||case when r.grp='rose' then '' else ', '||left(md5(f.prosrc),12) end||']'
+ union all select grp,'trigger',r.name||': '||t.tgname,@TRG@||case t.tgenabled when 'O' then '' when 'D' then ' DISABLED' else ' enabled as '||t.tgenabled::text end||' [function in '||s.nspname||case when r.grp='rose' then '' else ', '||left(md5(pg_get_functiondef(f.oid)),12) end||']'
   from rel r join pg_trigger t on t.tgrelid=r.oid and not t.tgisinternal join pg_proc f on f.oid=t.tgfoid join pg_namespace s on s.oid=f.pronamespace
  union all select grp,'constraint',r.name||': '||c.conname||' enforcement','DISABLED' from rel r join pg_trigger t on t.tgrelid=r.oid and t.tgisinternal and t.tgenabled not in ('O','A') join pg_constraint c on c.oid=t.tgconstraint group by 1,2,3
  union all select grp,'rewrite rule',r.name||': '||w.rulename,pg_get_ruledef(w.oid) from rel r join pg_rewrite w on w.ev_class=r.oid and w.rulename<>'_RETURN'
@@ -73,68 +73,138 @@ inv(grp,kind,key,val) as materialized (
  union all select grp,'constraint',r.name||': '||c.conname,@CON@ from rel r join pg_constraint c on c.conrelid=r.oid and c.contype in ('p','u','f','c','x')
  union all select grp,'index',r.name||': '||i.indexrelid::regclass,@IDX@||case when i.indisvalid and i.indisready and i.indislive then '' else ' NOT USABLE' end from rel r join pg_index i on i.indrelid=r.oid where r.grp='rose' or i.indisunique
  union all select grp,'column',r.name||'.'||a.attname,format_type(a.atttypid,a.atttypmod)||case when a.attnotnull then ' not null' else '' end||case a.attidentity when '' then '' else ' identity '||a.attidentity::text end||case a.attgenerated when '' then '' else ' generated' end||coalesce(' default '||pg_get_expr(d.adbin,d.adrelid),'')
-  from rel r join pg_attribute a on a.attrelid=r.oid and a.attnum>0 and not a.attisdropped left join pg_attrdef d on d.adrelid=r.oid and d.adnum=a.attnum where r.kind='r' and r.name<>'public.shopping_offers' and r.grp<>'storage'
+  from rel r join pg_attribute a on a.attrelid=r.oid and a.attnum>0 and not a.attisdropped left join pg_attrdef d on d.adrelid=r.oid and d.adnum=a.attnum where r.kind='r' and r.grp<>'storage'
  union all select grp,'view',r.name,@VIEW@||' options '||coalesce(array_to_string(r.reloptions,','),'none')||case when r.relowner=(select relowner from pg_class where oid=to_regclass('public.rose_exec_campaigns')) then '' else ' owned by '||r.relowner::regrole end from rel r where r.kind='v'
 )"""
 for a,b in (('@ROLES@',rolelist('p.polroles')),('@Q@',nrm('pg_get_expr(p.polqual,p.polrelid)')),('@C@',nrm('pg_get_expr(p.polwithcheck,p.polrelid)')),('@TRG@',nrm('pg_get_triggerdef(t.oid)')),('@CON@',nrm('pg_get_constraintdef(c.oid)')),('@IDX@',nrm('pg_get_indexdef(i.indexrelid)')),('@VIEW@',nrm('pg_get_viewdef(r.oid)'))): INV=INV.replace(a,b)
 if len(sys.argv)>2: print('with '+INV); sys.exit()   # used to record the lists
 
-ONE="(\\(@ = '[^']+'::text\\)|\\(@ = ANY \\(ARRAY\\['[^']+'::text(, '[^']+'::text)*\\]\\)\\))"
-def limited(e):
-    one="replace($r$"+ONE+"$r$,'@',case when name='storage.buckets' then 'id' else 'bucket_id' end)"
-    return f"({e} !~ 'rose-executive-assets|rose-campaign-public' and ({e} ~ ('^'||{one}||'$') or {e} ~ ('^\\('||{one}||' AND ') or {e} ~ ('^\\(.* AND '||{one}||'\\)$')))"
-# Expressions a rule really applies: USING for everything but insert, WITH CHECK (or USING in its place) for writes.
+U="(?:auth\\.uid\\(\\)|\\( SELECT auth\\.uid\\(\\) AS uid\\))".replace('\\\\','\\')
+SEL="(?:1|true|[a-z_]+\\.user_id)"
+# The administrator test in every form PostgreSQL prints for it: with or without an alias, either way round, IN or EXISTS.
+ADMIN="\\(EXISTS \\( SELECT "+SEL+" FROM shop_admins WHERE (?:\\(shop_admins\\.user_id = "+U+"\\)|\\("+U+" = shop_admins\\.user_id\\))\\)\\)|\\(EXISTS \\( SELECT "+SEL+" FROM shop_admins ([a-z_]+) WHERE (?:\\(\\1\\.user_id = "+U+"\\)|\\("+U+" = \\1\\.user_id\\))\\)\\)|\\("+U+" IN \\( SELECT [a-z_]+\\.user_id FROM shop_admins(?: [a-z_]+)?\\)\\)"
+OWNROW="^\\((?:(?:shop_admins\\.)?user_id = "+U+"|"+U+" = (?:shop_admins\\.)?user_id)\\)$"
+PUB="\\(\\(?status\\)?(?:::text)? = 'published'::text\\)".replace("'","''")
+WEB="string_to_array(roles,',')<@array['postgres','service_role','supabase_admin','supabase_storage_admin','supabase_auth_admin']"
+SUPA="'supabase_admin','supabase_auth_admin','supabase_storage_admin','supabase_functions_admin','supabase_realtime_admin','supabase_etl_admin','pgbouncer'"
+def admin(e): return "regexp_replace(replace("+e+",'<administrator>','<admin>'),'"+ADMIN+"','<admin>','g')"
+def weak(e): # provably not limited to administrators
+    return f"""({e}<>'<admin>' and not fns and ({e}='true' or not tabs and {e} !~ 'shop_admins|<admin>' or {e} !~ '<admin>|auth\\.(uid|jwt|email|role)\\(|current_setting|CURRENT_USER|SESSION_USER'
+    or not tabs and {e} ~ '^\\(<admin> OR | OR <admin>\\)$' and {e} !~ 'shop_admins'))"""
+LEAF="\\(@ = (?:'[^']+'::text|ANY \\(ARRAY\\['[^']+'::text(?:, '[^']+'::text)*\\]\\))\\)"
 SEC=INV+f""",
 known as (select kind,key,val from exp where needs is null or to_regclass(needs) is not null),
 wrong(kind,txt) as (
  select i.kind,i.key||' is "'||i.val||'"'||coalesce(' but should be "'||(select string_agg(e.val,'" or "') from known e where e.kind=i.kind and e.key=i.key)||'"',', which this release does not create') from inv i
   where (i.grp='rose' or i.kind='table' or i.grp='storage' and i.kind='rule' and exists(select 1 from known e where e.kind='rule' and e.key=i.key)) and not exists(select 1 from known e where e.kind=i.kind and e.key=i.key and e.val=i.val)
  union all select distinct e.kind,e.key||' is missing' from known e where not exists(select 1 from inv i where i.kind=e.kind and i.key=e.key)),
-others as (select o.grp,o.name,o.key||' is "'||i.val||'"' as txt,case
-  when not adds or roles !~ '(^|,)(public|anon|authenticated)(,|$)' and roles !~ '[^,_a-z]' and string_to_array(roles,',')<@array['postgres','service_role','supabase_admin','supabase_storage_admin'] then 'REVIEW'
-  when o.grp='storage' and {limited('e1')} and {limited('e2')} then 'NOTE'
-  when o.name='storage.buckets' and cmd='r' then 'REVIEW'
-  when o.grp='storage' then 'STOP'
-  when o.name='public.shop_admins' and cmd='r' and e1 !~ 'auth\\.uid\\(\\)' then 'STOP'
-  when o.name='public.shopping_offers' and cmd='r' and e1='true' then 'STOP'
-  -- A write must depend on the administrator list or on a function a person can look up.
-  when cmd<>'r' and (regexp_replace(e1,'auth\\.(uid|role|jwt|email)\\(\\)|now\\(\\)','','g') !~ 'FROM shop_admins|[a-z0-9_"]\\(' or regexp_replace(e2,'auth\\.(uid|role|jwt|email)\\(\\)|now\\(\\)','','g') !~ 'FROM shop_admins|[a-z0-9_"]\\(') then 'STOP'
-  else 'REVIEW' end as result
- from (select *,case when cmd='a' then replace(coalesce(c,'true'),'<administrator>','(EXISTS ( SELECT 1 FROM shop_admins))') else replace(coalesce(q,'true'),'<administrator>','(EXISTS ( SELECT 1 FROM shop_admins WHERE auth.uid()))') end as e1,
-   case when cmd in ('r','d') then replace(coalesce(q,'true'),'<administrator>','(EXISTS ( SELECT 1 FROM shop_admins))') else replace(coalesce(c,q,'true'),'<administrator>','(EXISTS ( SELECT 1 FROM shop_admins))') end as e2 from pol where grp<>'rose') o
- join inv i on i.kind='rule' and i.key=o.key where not exists(select 1 from known e where e.kind='rule' and e.key=o.key)),
-ways(txt) as ( -- views and functions outside this release that can hand out these tables
- select distinct 'view '||w.ev_class::regclass||' reads '||d.refobjid::regclass||' with '||coalesce(array_to_string(v.reloptions,','),'the rights of its owner')||', definition '||left(md5(pg_get_viewdef(v.oid)),12)||', open to '||coalesce((select string_agg(rolname,',' order by rolname) from pg_roles where rolname in ('anon','authenticated') and has_table_privilege(oid,v.oid,'SELECT')),'neither visitors nor signed-in users')
-  from pg_depend d join pg_rewrite w on w.oid=d.objid and d.classid='pg_rewrite'::regclass join pg_class v on v.oid=w.ev_class where d.refclassid='pg_class'::regclass and d.refobjid in (select oid from rel) and w.ev_class not in (select oid from rel)
- union all select 'function '||p.oid::regprocedure||' runs with the rights of its owner '||p.proowner::regrole||', body '||left(md5(p.prosrc),12) from pg_proc p join pg_namespace s on s.oid=p.pronamespace
-  where p.prosecdef and s.nspname not in ('pg_catalog','information_schema') and not (s.nspname='public' and (p.proname like 'rose\\_exec\\_%' or p.proname='rose_public_campaign')) and p.prosrc ~* 'rose_exec|rose_ops|shopping_offers|shop_admins|storage[.](objects|buckets)|execute'
-   and exists(select 1 from pg_roles where rolname in ('anon','authenticated') and has_function_privilege(oid,p.oid,'execute') and has_schema_privilege(oid,s.oid,'usage'))),
+-- Rules this repository does not define. e1 decides which rows are reached, e2 which new rows are accepted.
+rul as materialized (select p.oid,p.grp,p.name,p.key,cmd,adds,roles,{WEB} as inner_only,p.key||' is "'||i.val||'"' as txt,
+  coalesce(case when cmd='a' then c else q end,'true') as r1,coalesce(case when cmd in ('r','d') then q else coalesce(c,q) end,'true') as r2,
+  exists(select 1 from pg_depend d where d.classid='pg_policy'::regclass and d.objid=p.oid and d.refclassid in ('pg_proc'::regclass,'pg_operator'::regclass) and d.refobjid not in (select o.oid from pg_proc o where o.oid in (to_regprocedure('auth.uid()'),to_regprocedure('auth.role()'),to_regprocedure('auth.jwt()'),to_regprocedure('auth.email()')))) as fns,
+  exists(select 1 from pg_depend d where d.classid='pg_policy'::regclass and d.objid=p.oid and d.refclassid='pg_class'::regclass and d.refobjid not in (select r.oid from rel r where r.name in (p.name,'public.shop_admins'))) as tabs
+ from pol p join inv i on i.kind='rule' and i.key=p.key where p.grp<>'rose' and not exists(select 1 from known e where e.kind='rule' and e.key=p.key)),
+-- Is a file rule limited to other buckets? Works from the inner brackets outwards: a bucket test is limited, so is an
+-- AND with one limited part, so is an OR with only limited parts. NOT, CASE, functions and anything else are not.
+bra as materialized (with recursive s(key,side,i,e) as (
+  select key,side,0,case when e ~ 'rose-executive-assets|rose-campaign-public|#' or e ~ '"[^"]*[^A-Za-z0-9_"][^"]*"' or exists(select 1 from regexp_matches(e,$r$'(?:[^']|'')*'$r$,'g') m where m[1] ~ '[()]|bucket_id') then '#U#'
+   else regexp_replace(e,replace($r${LEAF}$r$,'@',case when name='storage.buckets' then 'id' else 'bucket_id' end),'#T#','g') end from rul,lateral (values(1,r1),(2,r2)) v(side,e) where grp='storage'
+  union all select key,side,i+1,case when t<>e then t else regexp_replace(e,'\\([^()]*\\)','#U#','g') end from s cross join lateral (select regexp_replace(e,'\\((?:(?![^()]*(?: OR |SELECT|CASE))(?:[^()]* AND )?#T#(?: AND [^()]*)?|#T#(?: OR #T#)*)\\)','#T#','g') as t) z where e ~ '[()]' and i<99)
+ select key from s group by key having count(*) filter(where e='#T#' and i=(select max(z.i) from s z where z.key=s.key and z.side=s.side))=2),
+others as (select grp,name,key,oid,cmd,txt,fns,tabs,roles,concat(e1,e2) as e,case
+  when not adds or inner_only then 'REVIEW'
+  when grp='storage' and key in (select bra.key from bra) then 'NOTE'
+  when name='storage.buckets' and cmd='r' then 'REVIEW'
+  when grp='storage' then 'STOP'
+  when name='public.shop_admins' and (cmd<>'r' or e1 !~ 'auth\\.uid\\(\\)|<admin>' and not fns) then 'STOP'
+  when name='public.shop_admins' then case when e1='<admin>' or e1 ~ '{OWNROW}' then 'REVIEW' else 'WARN' end
+  when cmd='r' and e1='true' then 'STOP'
+  when cmd='r' then case when e1='<admin>' or e1 ~ '^(?:{PUB}|\\({PUB} AND .*|\\(<admin> OR {PUB}\\)|\\({PUB} OR <admin>\\))$' then 'REVIEW' else 'WARN' end
+  when e1='<admin>' and e2='<admin>' then 'REVIEW'
+  when {weak('e1')} and {weak('e2')} or cmd<>'w' and ({weak('e1')} or {weak('e2')}) then 'STOP'
+  else 'WARN' end as result
+ from (select *,case when grp='shop' then {admin('r1')} else r1 end as e1,case when grp='shop' then {admin('r2')} else r2 end as e2 from rul) o),
 catfn(sig,want,acl) as (values -- shop functions the public view and the administrator pages use
 @CAT@
 ),
-ask(n,item,why,txt) as ( -- things this repository does not define: a person has to read them once
- select 60,'Products: rules and access','Visitors may only read published products, and only administrators may write',string_agg(txt,'; ' order by txt collate "C") from (select txt from others where name='public.shopping_offers' and result<>'STOP' union all select kind||' '||key||' is "'||val||'"' from inv where grp='shop' and key ~ '^public[.]shopping_offers' and kind not in ('table','rule')) z
- union all select 61,'Administrator list: rules and access','A person may at most see their own entry, and nobody may add one from the website',string_agg(txt,'; ' order by txt collate "C") from (select txt from others where name='public.shop_admins' and result<>'STOP' union all select kind||' '||key||' is "'||val||'"' from inv where grp='shop' and key ~ '^public[.]shop_admins' and kind not in ('table','rule')) z
- union all select 62,'Stored files: settings made by Supabase','Normal Supabase settings, plus any rule that this check could not classify',string_agg(txt,'; ' order by txt collate "C") from (select txt from others where grp='storage' and result='REVIEW' union all select kind||' '||key||' is "'||val||'"' from inv where grp='storage' and kind not in ('table','rule')) z
- union all select 63,'Unexpected columns on shopping_offers','Every extra column becomes part of an approval. Confirm that none changes by itself, such as a view counter',string_agg(a.attname||' '||format_type(a.atttypid,a.atttypmod),', ' order by a.attname) from pg_attribute a where a.attrelid=to_regclass('public.shopping_offers') and a.attnum>0 and not a.attisdropped and a.attname not in ({KNOWN})
- union all select 64,'Other ways to these tables','Each must refuse visitors and other signed-in users',string_agg(txt,'; ' order by txt collate "C") from ways
- union all select 65,'Shop functions','Different from this repository, so read them',string_agg(sig||coalesce(' has body '||got||' and access '||a,' is missing'),'; ' order by sig collate "C") from (select sig,want,acl,{FP} as got,{ACL} as a from catfn left join pg_proc p on p.oid=to_regprocedure('public.'||sig)) z where got is distinct from want or a is distinct from acl
- union all select 66,'Sign-in function auth.uid()','It must return the ID in the signed-in person''s token and nothing else',(select regexp_replace(pg_get_functiondef(p.oid),'\\s+',' ','g') from pg_proc p where p.oid=to_regprocedure('auth.uid()') and md5(regexp_replace(p.prosrc,'\\s','','g')||p.prosecdef)<>'@UID@')
+opsfn(sig,want,acl) as (values -- other functions the files in database/ create: whole definition without white space
+@OPS@
 ),
+-- Views and functions outside this release that can reach these tables, followed through each other.
+cand as materialized (select 'f'||p.oid as id,p.oid,p.oid::regprocedure::text as sig,p.proname::text as nm,p.prosecdef as owner_rights,p.proowner::regrole::text as own,pg_get_functiondef(p.oid) as def,{ACL} as acl,{FP} as got,
+   s.nspname in ('auth','storage','extensions','graphql','graphql_public','realtime','vault','pgbouncer','supabase_functions','supabase_migrations','net','cron','pgsodium') and p.proowner::regrole::text in ({SUPA}) and p.oid is distinct from to_regprocedure('auth.uid()')::oid as managed
+  from pg_proc p join pg_namespace s on s.oid=p.pronamespace where p.prokind<>'a' and s.nspname not in ('pg_catalog','information_schema') and s.nspname !~ '^pg_'
+   and not exists(select 1 from pg_depend d where d.classid='pg_proc'::regclass and d.objid=p.oid and d.deptype='e')),
+ours as materialized (select oid from cand c where exists(select 1 from fn where to_regprocedure('public.'||sig)=c.oid) or exists(select 1 from catfn w where to_regprocedure('public.'||w.sig)=c.oid and w.want=c.got and w.acl=c.acl)
+   or exists(select 1 from opsfn w where w.sig=c.sig and w.want=md5(regexp_replace(c.def,'\\s','','g')) and w.acl=c.acl)),
+vw as materialized (select 'v'||c.oid as id,c.oid,c.oid::regclass::text as nm,c.relname::text as short from pg_class c join pg_namespace s on s.oid=c.relnamespace where c.relkind in ('v','m') and s.nspname not in ('pg_catalog','information_schema') and s.nspname !~ '^pg_' and c.oid not in (select oid from rel)
+   and not exists(select 1 from pg_depend d where d.classid='pg_class'::regclass and d.objid=c.oid and d.deptype='e')),
+word as materialized (select distinct c.id,lower(m[1]) as w from cand c,regexp_matches(c.def,'([A-Za-z_][A-Za-z0-9_$]*)','g') m where not c.managed and c.oid not in (select oid from ours)),
+dep as materialized ( -- what PostgreSQL itself records: a names b
+ select case d.classid when 'pg_proc'::regclass then 'f'||d.objid else 'v'||w.ev_class end as a,case when d.refclassid='pg_class'::regclass then 'v'||d.refobjid else 'f'||coalesce(o.oprcode::oid,d.refobjid) end as b
+  from pg_depend d left join pg_rewrite w on d.classid='pg_rewrite'::regclass and w.oid=d.objid left join pg_operator o on d.refclassid='pg_operator'::regclass and o.oid=d.refobjid
+  where d.classid in ('pg_proc'::regclass,'pg_rewrite'::regclass) and d.refclassid in ('pg_proc'::regclass,'pg_class'::regclass,'pg_operator'::regclass)),
+edge as materialized (select a,b from (select a,b from dep join cand c on c.id=a and not c.managed and c.oid not in (select oid from ours) union select a,b from dep join vw on vw.id=a
+ union select word.id,c.id from word join cand c on lower(c.nm)=w union select word.id,vw.id from word join vw on lower(vw.short)=w
+ union select c.id,x.id from cand c join (select id,nm from cand union all select id,short from vw) x on x.nm !~ '^[A-Za-z_][A-Za-z0-9_$]*$' and position(x.nm in c.def)>0 where not c.managed and c.oid not in (select oid from ours)
+ union select dep.b,dep.a from dep join vw on vw.id=dep.a where dep.b like 'v%') z limit 3000), -- the two limits keep the planner's estimate low; reaching one is a STOP below. Last line: upwards: a view that reads a listed view
+used(id,what) as materialized ( -- functions and views named by a rule, trigger, default, constraint or index on these tables
+ select case when d.refclassid='pg_class'::regclass then 'v'||d.refobjid else 'f'||coalesce(o.oprcode::oid,d.refobjid) end,x.what from (
+   select 'pg_policy'::regclass as cls,oid,'rule '||key as what from others where result<>'NOTE'
+   union all select 'pg_trigger'::regclass,t.oid,'trigger '||tgname||' on '||r.name from rel r join pg_trigger t on t.tgrelid=r.oid and not tgisinternal
+   union all select 'pg_attrdef'::regclass,t.oid,'default on '||r.name from rel r join pg_attrdef t on t.adrelid=r.oid
+   union all select 'pg_constraint'::regclass,t.oid,'constraint '||conname||' on '||r.name from rel r join pg_constraint t on t.conrelid=r.oid
+   union all select 'pg_class'::regclass,t.indexrelid,'index on '||r.name from rel r join pg_index t on t.indrelid=r.oid
+   union all select 'pg_rewrite'::regclass,t.oid,'view or rewrite rule '||r.name from rel r join pg_rewrite t on t.ev_class=r.oid) x
+  join pg_depend d on d.classid=x.cls and d.objid=x.oid and d.refclassid in ('pg_proc'::regclass,'pg_class'::regclass,'pg_operator'::regclass) left join pg_operator o on d.refclassid='pg_operator'::regclass and o.oid=d.refobjid),
+reach as materialized (with recursive g(id) as (
+   select id from cand where owner_rights and not managed union select id from used union select 'v'||oid from rel union select 'f'||to_regprocedure('auth.uid()')::oid
+   union select b from g join edge on a=g.id) select id from g limit 300),
+item(n,item,why,show,basis) as ( -- one row each, so that a person can read it
+ select 48,'Unusual rule, '||key,case when name='public.shop_admins' then 'WARNING: this may show the administrator list to other people. Expected: a person''s own entry only' when cmd='r' then 'WARNING: this may show products that are not published'
+    else 'WARNING: this may let people who are not administrators change products. It is not just the administrator test' end||case when e ~ ' OR ' then '. It contains OR, so either side is enough' else '' end||case when roles ~ '(^|,)(anon|public)(,|$)' then '. It also applies to visitors' else '' end
+    ||case when fns then '. It depends on a function: read its row below' else '' end||case when tabs then '. It depends on another table or view whose own rules are not checked here' else '' end,txt,txt from others where result='WARN'
+ union all select 68,'View '||v.nm,'It must not show anyone more than the tables allow'||case when coalesce(array_to_string(c.reloptions,','),'') ~ 'security_invoker=(true|on|1)' then '' else '. It ignores the rules of the tables it reads' end,x.txt||'. Definition: '||left(x.def,2500)||case when length(x.def)>2500 then ' ... '||length(x.def)-2500||' more characters' else '' end,x.txt||x.def||coalesce(x.cols,'')
+  from vw v join reach on reach.id=v.id join pg_class c on c.oid=v.oid cross join lateral (select 'Owner '||c.relowner::regrole||', options '||coalesce(array_to_string(c.reloptions,','),'none')||', rights '||coalesce((select string_agg(z::text,' ' order by z::text collate "C") from unnest(c.relacl) z),'owner only') as txt,
+    regexp_replace(pg_get_viewdef(c.oid),'\\s+',' ','g') as def,(select string_agg(attname||attacl::text,' ' order by attname) from pg_attribute where attrelid=c.oid and attacl is not null) as cols) x
+ union all select case when risk then 49 else 70 end,'Function '||c.sig,case when risk then 'WARNING: it runs with extra rights and names the administrator list together with insert, update, delete or execute. It may let someone become an administrator. ' else '' end||case when c.owner_rights then 'It runs with the rights of its owner '||c.own||', so it can ignore every rule' else 'It runs with the rights of whoever calls it' end||'. Callable by '||case when c.acl ~ '^nn' then 'neither visitors nor signed-in users directly' else concat_ws(' and ',case when c.acl ~ '^y' then 'visitors' end,case when c.acl ~ '^.y' then 'signed-in users' end) end
+    ||coalesce('. Used by '||(select string_agg(distinct what,', ') from used where used.id=c.id),'')||coalesce('. Names '||(select string_agg(w,', ' order by w) from word where word.id=c.id and w ~ '^(rose_exec_(settings|agents|campaigns|tasks|events|assets|reviews|releases|worker_failures)|shopping_offers|shop_admins|objects|buckets|execute)$'),'')||case when exists(select 1 from catfn where to_regprocedure('public.'||catfn.sig)=c.oid) or exists(select 1 from opsfn where opsfn.sig=c.sig) then '. DIFFERENT from the version in this repository' else '' end,
+   left(x.def,2500)||case when length(x.def)>2500 then ' ... '||length(x.def)-2500||' more characters, see pg_get_functiondef' else '' end,x.def||c.own||c.acl
+  from cand c join reach on reach.id=c.id cross join lateral (select regexp_replace(trim(c.def),'\\s*\\n\\s*',' ⏎ ','g') as def,c.owner_rights and c.def ~* 'shop_admins' and c.def ~* '\\m(insert|update|delete|merge|truncate|execute)\\M' as risk) x where c.oid not in (select oid from ours) and c.oid<>coalesce(to_regprocedure('auth.uid()')::oid,0) and (not c.managed or c.id in (select used.id from used where what like 'rule public.%'))
+),
+sets(tab,show,basis) as ( -- rules and triggers first, then settings; the code covers the full text of everything
+ select t,concat_ws('; ',(select string_agg(txt,'; ' order by txt collate "C") from others where name=t and result='REVIEW'),nullif(string_agg(kind||' '||key||' is "'||val||'"','; ' order by kind,key collate "C") filter(where kind in ('trigger','rewrite rule','inheritance') and val !~ '[[]function in storage,'),''),
+   'Settings: '||nullif(concat_ws('; ',string_agg(case kind when 'column grant' then 'on column '||split_part(split_part(key,t||'.',2),' for ',1)||': ' else 'rights ' end||split_part(key,' for ',2)||' '||val,', ' order by kind,key collate "C") filter(where kind in ('grant','column grant','other grant')),
+    'Supabase triggers '||string_agg(split_part(key,': ',2),', ' order by key collate "C") filter(where kind='trigger' and val ~ '[[]function in storage,'),string_agg(split_part(key,t||'.',2)||' '||val,', ' order by key collate "C") filter(where kind='column' and val ~ ' default | generated'),
+    string_agg(split_part(key,': ',2)||' '||val,', ' order by key collate "C") filter(where kind='constraint' and t='public.shopping_offers' and val !~ '^PRIMARY'),'other constraints and indexes: '||string_agg(split_part(key,': ',2),', ' order by kind,key collate "C") filter(where kind='index' or kind='constraint' and not (t='public.shopping_offers' and val !~ '^PRIMARY'))),'')),
+  concat((select string_agg(txt,'; ' order by txt collate "C") from others where name=t and result='REVIEW'),string_agg(kind||key||val,';' order by kind collate "C",key collate "C"))
+  from (values('public.shopping_offers'),('public.shop_admins'),('storage.objects'),('storage.buckets')) v(t) left join inv on inv.grp<>'rose' and inv.kind not in ('table','rule') and (inv.key like t||':%' or inv.key like t||' for %' or inv.key like t||'.%' or inv.key=t) group by t),
+ask(n,item,why,show,basis) as ( -- things this repository does not define: a person has to read them once
+ select 60,'Products: rules and access','Visitors may only read published products, and only administrators may write',show,basis from sets where tab='public.shopping_offers'
+ union all select 61,'Administrator list: rules and access','A person may at most see their own entry, and nobody may add one from the website',show,basis from sets where tab='public.shop_admins'
+ union all select 62,'Stored files: settings made by Supabase','Normal Supabase settings',string_agg(tab||' '||show,'. ' order by tab desc),string_agg(basis,'' order by tab) from sets where tab like 'storage.%'
+ union all select 63,'Unexpected columns on shopping_offers','Every extra column becomes part of an approval. Confirm that none changes by itself, such as a view counter',x,x from (select string_agg(a.attname||' '||format_type(a.atttypid,a.atttypmod),', ' order by a.attname) x from pg_attribute a where a.attrelid=to_regclass('public.shopping_offers') and a.attnum>0 and not a.attisdropped and a.attname not in ({KNOWN})) z
+ union all select 65,'Missing shop functions','The administrator pages use them',x,x from (select string_agg(sig,', ' order by sig collate "C") x from catfn where to_regprocedure('public.'||sig) is null) z
+ union all select 66,'Sign-in function auth.uid()','It must return the ID in the signed-in person''s token and nothing else',x,x from (select regexp_replace(def,'\\s+',' ','g') x from cand where oid=to_regprocedure('auth.uid()') and md5(regexp_replace(def,'\\s','','g'))<>'@UID@') z
+ union all select * from item
+),
+coded as (select n,item,why,show,basis,left(md5(item||basis),12) as code from ask),
 sec(n,item,result,detail) as (
  select 50+o::int,'Exactly as released: '||what,case when count(w.txt)=0 then 'PASS' else 'STOP' end,coalesce(left(string_agg(w.txt,'; ' order by w.txt collate "C"),3000),(select count(*) from known e where e.kind=any(k))||' checked')
   from (values(1,'tables and row security',array['table','inheritance']),(2,'rules on campaign tables and campaign files',array['rule','rewrite rule']),(3,'who may use campaign tables',array['grant','other grant','column grant']),(4,'triggers',array['trigger']),
    (5,'columns and constraints',array['column','constraint']),(6,'indexes',array['index']),(7,'the public product view',array['view'])) v(o,what,k) left join wrong w on w.kind=any(k) group by o,what,k
- union all select 58,'No unsafe rule on products, administrators or stored files',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce(string_agg(grp||' '||txt,'; ' order by txt collate "C")||'. A file rule stops here unless its text proves that it covers only other buckets','None found') from others where result='STOP'
+ union all select 58,'No unsafe rule on products, administrators or stored files',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce(string_agg(grp||' '||txt,'; ' order by txt collate "C")||'. A product rule stops here when it lets in more than administrators, an administrator-list rule when the website could change the list, a file rule unless its text proves that it covers only other buckets. See the runbook','None found') from others where result='STOP'
  union all select 59,'Website roles',case when count(x)=0 then 'PASS' else 'STOP' end,coalesce(string_agg(x,'; '),'Visitors and signed-in users have no extra rights') from (
    select rolname||' bypasses row security or can create roles' as x from pg_roles where rolname in ('anon','authenticated','authenticator') and (rolsuper or rolbypassrls or rolcreaterole)
    union all select member::regrole||' also has the rights of '||roleid::regrole from pg_auth_members where member in (select oid from pg_roles where rolname in ('anon','authenticated'))
    union all select rolname||' may create objects in the public schema' from pg_roles where rolname in ('anon','authenticated') and has_schema_privilege(oid,'public','create')
    union all select 'This session does not look in the public schema first, so names below cannot be trusted. Open a new editor tab' where (current_schemas(false))[1] is distinct from 'public') z
- union all select n,item,case when txt is null or code in (select confirmed.code from confirmed) then 'PASS' else 'REVIEW' end,case when txt is null then 'Nothing to review' else case when code in (select confirmed.code from confirmed) then 'Confirmed by a person, ' else '' end||'code '||code||'. '||why||'. Found: '||txt end from (select *,left(md5(item||txt),12) as code from ask) z
+ union all select n,item,case when show is null or code in (select confirmed.code from confirmed) then 'PASS' else 'REVIEW' end,case when show is null then 'Nothing to review' when code in (select confirmed.code from confirmed) then 'Confirmed by a person, code '||code else 'code '||code||'. '||why||'. Found: '||show end from coded where n between 60 and 66 or code not in (select confirmed.code from confirmed)
+ union all select 69,'Other views, functions and unusual rules','PASS',count(*) filter(where code in (select confirmed.code from confirmed))||' of '||count(*)||' confirmed by a person'||coalesce(': '||string_agg(item,', ' order by item collate "C") filter(where code in (select confirmed.code from confirmed)),'') from coded where n not between 60 and 66
+ union all select 69,'Too many views and functions to follow','STOP','Ask for this check to be extended' where (select count(*) from edge)=3000 or (select count(*) from reach)=300
  union all select 67,'File rules for other buckets only','NOTE',coalesce(string_agg(txt,'; ' order by txt collate "C"),'None') from others where result='NOTE'
 )"""
-SEC=SEC.replace('@CAT@',lines('fn-cat')).replace('@UID@',open(L+'uid').read().strip())
+SEC=SEC.replace('@CAT@',lines('fn-cat')).replace('@OPS@',lines('fn-ops')).replace('@UID@',open(L+'uid').read().strip())
 NEED=['shop_admins.user_id','rose_exec_settings.paused','rose_exec_settings.last_tick','rose_exec_settings.capture_from','rose_exec_agents.id','rose_exec_agents.active',
  'rose_exec_campaigns.id','rose_exec_campaigns.product_id','rose_exec_campaigns.product','rose_exec_campaigns.status','rose_exec_campaigns.updated_at',
  'rose_exec_tasks.id','rose_exec_tasks.campaign_id','rose_exec_tasks.kind','rose_exec_tasks.agent_id','rose_exec_tasks.status','rose_exec_tasks.reason','rose_exec_tasks.output','rose_exec_tasks.updated_at',
@@ -155,14 +225,20 @@ p=f"""-- READ-ONLY check to run BEFORE executive_publication_gate.sql and execut
 -- First row: OVERALL. Apply the files only when it says PASS.
 --   STOP = do not apply; the detail says why.   WAIT = nothing is wrong, do what it says and run this again.
 --   NOTE = read it.   RECORD = keep it, to compare with executive_publication_verify.sql afterwards.
---   REVIEW = this repository cannot say whether it is right. Read what is printed. If it is safe, put its code in the
---   list below and run this again. A code stops working when anything it covers changes. How: see the runbook.
+--   REVIEW = this repository cannot say whether it is right. Read what is printed, the rows with WARNING first. If it is
+--   safe, put its code in the list below and run this again. A code stops working when anything it covers changes,
+--   including the functions and views it depends on. How: see the runbook.
 -- PASS proves, for this database at this moment: every campaign table, campaign file rule, grant, column grant, trigger,
 -- constraint, index and function, and the public product view, is exactly what the files in database/ create, with
--- nothing extra; and a person has confirmed the products table, the administrator list and Supabase's own settings.
--- PASS does not prove: that a backup exists or restores; that a confirmed rule is right; that every listed
+-- nothing extra; and a person has confirmed the products table, the administrator list, Supabase's own settings, and
+-- every function that runs with its owner's rights, and every view, that could reach these tables.
+-- PASS does not prove: that a backup exists or restores; that a confirmed rule or function is right; that every listed
 -- administrator should be one; that sign-in, hosted Storage or the website work; anything about other tables,
--- Edge Functions, API keys or project settings; or that nobody changes something afterwards.
+-- Edge Functions, API keys, scheduled jobs other than the worker, or project settings; or that nobody changes something
+-- afterwards.
+-- Not followed: names a function puts together while running or writes as Unicode escapes; the rules of other tables
+-- that a rule or function reads; what functions of Supabase itself and of extensions do; functions with the caller's
+-- rights that no listed rule, view or function names; triggers on other tables, unless they run with their owner's rights.
 -- See EXECUTIVE_PUBLICATION_RUNBOOK.md. Generated by tests/db/check-files.py, tested by tests/db/rehearsal-checks.sh.
 with confirmed(code) as (values ('') -- REVIEW codes a person has confirmed, for example: (values (''),('0123456789ab'))
 ),
@@ -258,14 +334,20 @@ v=f"""-- READ-ONLY check to run AFTER executive_publication_gate.sql and executi
 --   STOP = something is wrong or only partly applied. Do not release the frontend.
 --   WAIT = correct so far, do what it says and run this again. Expected until the worker is resumed and has run.
 --   RECORD = compare with the RECORD rows of executive_publication_preflight.sql.
---   REVIEW = this repository cannot say whether it is right. Read what is printed. If it is safe, put its code in the
---   list below and run this again. A code stops working when anything it covers changes. How: see the runbook.
+--   REVIEW = this repository cannot say whether it is right. Read what is printed, the rows with WARNING first. If it is
+--   safe, put its code in the list below and run this again. A code stops working when anything it covers changes,
+--   including the functions and views it depends on. How: see the runbook.
 -- PASS proves, for this database at this moment: every campaign table, campaign file rule, grant, column grant, trigger,
 -- constraint, index and function, and the public product view, is exactly what the files in database/ create, with
--- nothing extra; and a person has confirmed the products table, the administrator list and Supabase's own settings.
--- PASS does not prove: that a backup exists or restores; that a confirmed rule is right; that every listed
+-- nothing extra; and a person has confirmed the products table, the administrator list, Supabase's own settings, and
+-- every function that runs with its owner's rights, and every view, that could reach these tables.
+-- PASS does not prove: that a backup exists or restores; that a confirmed rule or function is right; that every listed
 -- administrator should be one; that sign-in, hosted Storage or the website work; anything about other tables,
--- Edge Functions, API keys or project settings; or that nobody changes something afterwards.
+-- Edge Functions, API keys, scheduled jobs other than the worker, or project settings; or that nobody changes something
+-- afterwards.
+-- Not followed: names a function puts together while running or writes as Unicode escapes; the rules of other tables
+-- that a rule or function reads; what functions of Supabase itself and of extensions do; functions with the caller's
+-- rights that no listed rule, view or function names; triggers on other tables, unless they run with their owner's rights.
 -- See EXECUTIVE_PUBLICATION_RUNBOOK.md. Generated by tests/db/check-files.py, tested by tests/db/rehearsal-checks.sh.
 with confirmed(code) as (values ('') -- REVIEW codes a person has confirmed, for example: (values (''),('0123456789ab'))
 ),
@@ -279,11 +361,11 @@ dyn(k,needs,q) as (values{CRONJOBS}{RECORD}
  ('tick age',array['public.rose_exec_settings.last_tick'],'select floor(extract(epoch from now()-last_tick)/60) from public.rose_exec_settings'),
  ('last run',array['cron.job_run_details.status','cron.job_run_details.jobid','cron.job_run_details.start_time','cron.job.command'],$q$select status||coalesce(': '||left(return_message,120),'') from cron.job_run_details where status in ('succeeded','failed') and jobid in (select jobid from cron.job where command ilike '%rose_exec_tick%') order by start_time desc limit 1$q$),
  ('failures',array['public.rose_exec_worker_failures.product_id'],'select count(*) from public.rose_exec_worker_failures'),
- ('false ready',case when exists(select 1 from fn left join have on have.oid=to_regprocedure('public.'||sig) where got is distinct from want) then array['missing.missing.missing'] else array['public.rose_exec_campaigns.status'] end,
+ ('false ready',case when exists(select 1 from fn left join have on have.oid=to_regprocedure('public.'||sig) where got is distinct from want) then array['missing.missing.missing'] else array['public.rose_exec_campaigns.status','public.rose_exec_tasks.kind','public.rose_exec_reviews.id','public.rose_exec_assets.id'] end,
   $q$select count(*) from public.rose_exec_campaigns c where (c.status='ready' or exists(select 1 from public.rose_exec_tasks t where t.campaign_id=c.id and t.kind='quality' and t.status='done')) and not public.rose_exec_publication_approved(c.id)$q$),
  ('live',array['public.rose_exec_releases.state'],$q$select count(*) from public.rose_exec_releases where state='live'$q$),
  ('unfinished',array['public.rose_exec_releases.state'],$q$select count(*) from public.rose_exec_releases where state='preparing'$q$),
- ('false done',array['public.rose_exec_releases.state'],$q$select count(*) from public.rose_exec_tasks t where t.kind='distribution' and t.status='done' and not exists(select 1 from public.rose_exec_releases r where r.campaign_id=t.campaign_id and r.state='live')$q$),
+ ('false done',array['public.rose_exec_releases.state','public.rose_exec_tasks.kind'],$q$select count(*) from public.rose_exec_tasks t where t.kind='distribution' and t.status='done' and not exists(select 1 from public.rose_exec_releases r where r.campaign_id=t.campaign_id and r.state='live')$q$),
  ('cleared',array['public.rose_exec_events.event'],$q$select count(*) from public.rose_exec_events where event='review_gate_reset'$q$),
  ('private bucket',array['storage.buckets.public'],$q$select public from storage.buckets where id='rose-executive-assets'$q$),
  ('public bucket',array['storage.buckets.public'],$q$select case when public and file_size_limit=10485760 and allowed_mime_types=array['image/jpeg','image/png','image/webp'] then 'ok' else 'wrong settings' end from storage.buckets where id='rose-campaign-public'$q$)

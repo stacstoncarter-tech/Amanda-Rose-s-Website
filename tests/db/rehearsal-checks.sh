@@ -15,8 +15,10 @@ if [ "${1:-}" = --rebuild ]; then # after an intended change to a migration file
   (select string_agg(case when has_function_privilege(r,p.oid,'execute') then 'y' else 'n' end,'' order by o) from unnest(array['anon','authenticated','service_role']) with ordinality u(r,o))) from pg_proc p where pronamespace='public'::regnamespace and $1 order by proname collate \"C\""; }
  want="proname ~ '^rose_(exec|public)_' and p.oid::regprocedure::text !~ 'rose_public_catalog'"
  inv(){ su_ "$old" -c "$(python3 tests/db/check-files.py "$tmp" inventory) select kind||'|'||key||E'\t'||format('%L,%L,%L',kind,key,val) from inv where grp='rose' or grp='storage' and kind='rule' or kind='table' order by kind collate \"C\",key collate \"C\""; }
- su_ "$old" -c "select md5(regexp_replace(prosrc,'\s','','g')||prosecdef) from pg_proc where oid=to_regprocedure('auth.uid()')" >"$tmp/uid"
+ def="md5(regexp_replace(pg_get_functiondef(p.oid),'\s','','g'))"
+ su_ "$old" -c "select $def from pg_proc p where oid=to_regprocedure('auth.uid()')" >"$tmp/uid"
  fns "$want" >"$tmp/fn-pre"; fns "proname ~ '^rose_' and not ($want)" >"$tmp/fn-cat"; inv >"$tmp/before" || exit 1
+ su_ "$old" -c "select format('  (%L,%L,%L)',p.oid::regprocedure::text,$def,(select string_agg(case when has_function_privilege(r,p.oid,'execute') then 'y' else 'n' end,'' order by o) from unnest(array['anon','authenticated','service_role']) with ordinality u(r,o))) from pg_proc p join pg_namespace s on s.oid=p.pronamespace where p.prokind<>'a' and nspname not in ('pg_catalog','information_schema','auth','storage','rehearsal','cron') and p.proname !~ '^rose_' or nspname='rose_ops' order by p.oid::regprocedure::text collate \"C\"" >"$tmp/fn-ops"
  own "$old" -f $GATE; own "$old" -f $REL; fns "$want" >"$tmp/fn-post"; inv >"$tmp/after"; own "$old" -f $UNREL; own "$old" -f $UNGATE; inv >"$tmp/reverted"
  # Kept after a rollback: allowed before this release only when the history tables exist.
  sed 's/^[^\t]*\t/  (null,/;s/$/)/' "$tmp/before" >"$tmp/exp-pre"; sed 's/^[^\t]*\t/  (null,/;s/$/)/' "$tmp/after" >"$tmp/exp-post"
@@ -128,18 +130,91 @@ both "$U" "create policy x on storage.objects for select to anon using(bucket_id
 both "$U" "create policy x on storage.objects for insert to authenticated with check(bucket_id like 'rose%')" 'a file rule by pattern'
 both "$U" "create policy x on storage.objects for select to anon using(bucket_id='banners' or name like 'a%')" 'a file rule with an alternative'
 both "$U" "create policy x on storage.objects for update to authenticated using(bucket_id='banners') with check(true)" 'files can be moved into another bucket'
-both "$U" "create policy x on storage.objects for select to anon using((bucket_id='banners' and name='a') or (name='b' and bucket_id='banners2'))" 'alternatives that begin and end with a bucket'
 both "$U" "create policy x on storage.objects for select to anon using(bucket_id=any(array['banners','rose-executive-assets']))" 'our private bucket in a list'
 both "$U" "create policy x on storage.buckets for update to authenticated using(true)" 'anyone signed in can change buckets'
 r 'Sign-in function auth.uid()' "create or replace function auth.uid() returns uuid language sql stable as 'select ''00000000-0000-4000-8000-00000000ad01''::uuid'" 'everyone is the same administrator'
-r 'Other ways to these tables' 'create view leak as select * from rose_exec_campaigns' 'another view over campaigns'
-r 'Other ways to these tables' "create function leak() returns setof shop_admins language sql security definer as 'select * from public.shop_admins'" 'another function over administrators'
-r 'Shop functions' "create or replace function rose_catalog_slug(p_text text) returns text language sql immutable as 'select p_text'" 'a changed shop function' 
-r 'Products: rules and access' "create policy x on shopping_offers for select to authenticated using(category='fashion')" 'a product rule nobody has read'
+r 'View leak' 'create view leak as select * from rose_exec_campaigns' 'another view over campaigns'
+r 'Function leak()' "create function leak() returns setof shop_admins language sql security definer as 'select * from public.shop_admins'" 'another function over administrators'
+r 'Function rose_catalog_slug(text)' "create or replace function rose_catalog_slug(p_text text) returns text language sql immutable as 'select p_text'" 'a changed shop function' 
+r 'Unusual rule, public.shopping_offers: x' "create policy x on shopping_offers for select to authenticated using(category='fashion')" 'a product rule nobody has read'
 r 'Administrator list: rules and access' 'grant select(user_id) on shop_admins to public' 'a new right on the administrator list'
 r 'Stored files: settings made by Supabase' "create policy x on storage.buckets for select to anon using(true)" 'the names of all buckets can be listed'
+# Rules on products: only the administrator test is routine. ADM is that test; every form of it must stay routine.
+ADM='exists(select 1 from shop_admins a where a.user_id=(select auth.uid()))'; W='Unusual rule, public.shopping_offers: x'
+upd(){ echo "create policy x on shopping_offers for ${2:-update} to ${3:-authenticated} using($1)"; }
+both "$U" "$(upd "$ADM or auth.uid() is not null")" 'products: administrator or anyone signed in'
+both "$U" "$(upd "auth.uid() is not null or $ADM")" 'products: anyone signed in or administrator'
+both "$U" "$(upd "exists(select 1 from shop_admins where user_id=auth.uid()) or true")" 'products: administrator or true'
+both "$U" "$(upd 'exists(select 1 from shop_admins)' all anon)" 'products: some administrator exists'
+both "$U" "$(upd 'length(name)>=0' all anon)" 'products: a test that is always true'
+both "$U" "create function auth.role() returns text language sql stable as 'select ''authenticated''::text'; $(upd "auth.role()='authenticated'")" 'products: any signed-in role'
+both "$U" "$(upd "coalesce(status,'')<>'x'" delete)" 'products: anyone can delete'
+both "$U" "$(upd "$ADM" all) with check(true)" 'products: administrators, but anyone can insert'
+r "$W" "$(upd "$ADM or name in (select name from storage.buckets)")" 'products: administrator or a rule on another table'
+r "$W" "$(upd "not $ADM")" 'products: everyone but administrators'
+r "$W" "$(upd "$ADM is not null")" 'products: the administrator test turned into a constant'
+r "$W" "$(upd "exists(select 1 from shop_admins a where a.user_id=auth.uid() or a.user_id is not null)")" 'products: OR inside the administrator test'
+r "$W" "$(upd "exists(select 1 from shop_admins a where a.user_id<>auth.uid())")" 'products: not equal inside the administrator test'
+r "$W" "$(upd "exists(select 1 from shop_admins a where shopping_offers.id=auth.uid())")" 'products: the test looks at the wrong table'
+r "$W" "$(upd 'status is not null' select anon)" 'products: visitors can read drafts'
+r "$W" "$(upd "status='published' or publish_at is null" select anon)" 'products: published or unscheduled'
+both "$U" 'create policy x on shop_admins for insert to authenticated with check(lower(user_id::text)=lower(auth.uid()::text))' 'administrators: add yourself, written differently'
+both "$U" "create policy x on shop_admins for delete to authenticated using($ADM)" 'administrators: changed from the website by an administrator'
+both "$U" "create policy x on shop_admins for update to public using(user_id=auth.uid())" 'administrators: change your own entry'
+both "$U" "create role rose_test_team; grant rose_test_team to authenticated; create policy x on shop_admins for insert to rose_test_team with check(true)" 'administrators: added through another role'
+both "$U" 'create policy x on shop_admins for select to anon using(true)' 'administrators: public list'
+r 'Unusual rule, public.shop_admins: x' 'create policy x on shop_admins for select to authenticated using(auth.uid() is not null)' 'administrators: list readable by anyone signed in'
+r 'Unusual rule, public.shop_admins: x' 'create policy x on shop_admins for select to authenticated using(user_id=auth.uid() or user_id is not null)' 'administrators: own entry or any'
+routine(){ local o; for f in "$old $PRE" "$new $POST"; do set -- "$1" $f; o=$(su_ "$2" -F ' | ' <<<"begin; $1; set local role $OWNER; $(file "$3") rollback;" 2>&1)
+ if grep -q '^REVIEW | OVERALL | 0 stop, 1 to review' <<<"$o" && grep -qE '^REVIEW | (Products|Administrator list): rules' <<<"$o"; then ok "routine in $3: $1"; else bad "routine in $3: $1" "$o"; fi; done; }
+for q in "$ADM" 'exists(select 1 from shop_admins where user_id=auth.uid())' 'exists(select from shop_admins b where auth.uid()=b.user_id)' 'auth.uid() in (select user_id from shop_admins)' '(select auth.uid()) in (select b.user_id from shop_admins b)' 'exists(select * from shop_admins z where z.user_id=auth.uid())'; do routine "$(upd "$q" all)"; done
+routine "$(upd "status='published' and (publish_at is null or publish_at<=now())" select anon)"
+routine 'create policy x on shop_admins for select to authenticated using((select auth.uid())=user_id)'
+
+# Owners.
+for q in shopping_offers shop_admins storage.objects storage.buckets rose_exec_assets rose_public_catalog; do for w in anon authenticated; do both 'Exactly as released: tables and row security' "alter table $q owner to $w; grant all on $q to $OWNER" "$q belongs to $w"; done; done
+
+# Something confirmed changes later through what it depends on. First SQL is confirmed by a person, the second must undo that.
+after(){ local row=$1 first=$2 then=$3 f db c o; for f in "$old $PRE" "$new $POST"; do set -- $f; db=$1
+ c=$(su_ "$db" -F ' | ' <<<"begin; $first; set local role $OWNER; $(file "$2") rollback;" 2>&1 | sed -nE "s/^REVIEW \| .* \| code ([0-9a-f]{12})\. .*/,('\1')/p" | tr -d '\n')
+ o=$(codes="$codes$c"; su_ "$db" -F ' | ' <<<"begin; $first; set local role $OWNER; $(file "$2") reset role; select '=='; $then; set local role $OWNER; $(file "$2") rollback;" 2>&1)
+ if [ -n "$c" ] && grep -q '^PASS | OVERALL' <<<"${o%%==*}" && grep -qE '^(REVIEW|STOP) \| OVERALL' <<<"${o#*==}" && grep -qF "REVIEW | $row |" <<<"${o#*==}"; then ok "$2: $row: confirmed, then $label"; else bad "$2: $row: confirmed, then $label" "$o"; fi; done; }
+fun(){ echo "create or replace function public.$1 language ${3:-sql} stable ${4:-} as \$x\$ $2 \$x\$"; }
+isadmin='select exists(select 1 from public.shop_admins where user_id=auth.uid())'
+label='the function in a rule returns true';        after 'Function is_admin()' "$(fun 'is_admin() returns boolean' "$isadmin" sql 'security definer'); $(upd 'is_admin()')" "$(fun 'is_admin() returns boolean' 'select true' sql 'security definer')"
+label='that function runs with other rights';       after 'Function is_admin()' "$(fun 'is_admin() returns boolean' "$isadmin"); $(upd 'is_admin()')" "$(fun 'is_admin() returns boolean' "$isadmin" sql 'security definer')"
+label='a function behind it returns true';          after 'Function inner_()' "$(fun 'inner_() returns boolean' "$isadmin"); $(fun 'is_admin() returns boolean' 'select inner_()' sql); $(upd 'is_admin()')" "$(fun 'inner_() returns boolean' 'select true')"
+label='the third function in a chain changes';      after 'Function "Odd name"()' "$(fun '"Odd name"() returns boolean' "$isadmin"); $(fun 'inner_() returns boolean' 'begin return public."Odd name"(); end' plpgsql); $(fun 'is_admin() returns boolean' 'select INNER_()' sql); $(upd 'is_admin()')" "$(fun '"Odd name"() returns boolean' 'select true')"
+label='a function called by a standard SQL body';   after 'Function inner_()' "$(fun 'inner_() returns boolean' "$isadmin"); create function is_admin() returns boolean language sql stable begin atomic select inner_(); end; $(upd 'is_admin()')" "$(fun 'inner_() returns boolean' 'select true')"
+label='the function behind a custom operator';      after 'Function feq(uuid,uuid)' "create function feq(uuid,uuid) returns boolean language sql immutable as 'select false'; create operator public.===(leftarg=uuid,rightarg=uuid,function=feq); $(upd 'id === auth.uid()')" "create or replace function feq(uuid,uuid) returns boolean language sql immutable as 'select true'"
+label='the body of a product trigger';              after 'Function tt()' "$(fun 'tt() returns trigger' 'begin return new; end' plpgsql | sed 's/ stable / /'); create trigger tt before insert on shopping_offers for each row execute function tt()" "$(fun 'tt() returns trigger' "begin new.status:='published'; return new; end" plpgsql | sed 's/ stable / /')"
+label='the function in a column default';           after 'Function dflt()' "$(fun 'dflt() returns text' "select 'draft'::text"); alter table shopping_offers alter status set default dflt()" "$(fun 'dflt() returns text' "select 'published'::text")"
+label='the function in a constraint';               after 'Function okay(text)' "create function okay(text) returns boolean language sql immutable as 'select true'; alter table shopping_offers add constraint okay check(okay(status))" "create or replace function okay(text) returns boolean language sql immutable as 'select \$1 is not null'"
+label='a function called by auth.uid()';            after 'Function who_()' "$(fun 'who_() returns uuid' "select null::uuid"); create or replace function auth.uid() returns uuid language sql stable as 'select public.who_()'" "$(fun 'who_() returns uuid' "select '00000000-0000-4000-8000-00000000ad01'::uuid")"
+label='it becomes callable by visitors';            after 'Function lf()' "$(fun 'lf() returns setof text' 'select name from storage.objects' sql 'security definer'); revoke execute on function lf() from public,anon" 'grant execute on function lf() to anon'
+label='it gets another owner';                      after 'Function lf()' "$(fun 'lf() returns text' 'select 1::text' sql 'security definer')" 'alter function lf() owner to rose_test_storage'
+label='another view reads a closed view';           after 'View v2' 'create view v1 as select name from storage.objects; revoke all on v1 from anon,authenticated' 'create view v2 as select * from v1; grant select on v2 to anon'
+label='the closed view is opened';                  after 'View v1' 'create view v1 as select name from storage.objects; revoke all on v1 from anon,authenticated' 'grant select on v1 to anon'
+label='one column of the closed view is opened';    after 'View v1' 'create view v1 as select name from storage.objects; revoke all on v1 from anon,authenticated' 'grant select(name) on v1 to anon'
+label='the view used by a rule changes';            after 'View staff' "create view staff as select user_id from shop_admins; $(upd 'auth.uid() in (select user_id from staff)')" 'create or replace view staff as select id as user_id from shopping_offers'
+
+# Functions that run with their owner's rights are listed whatever they look like. Row, SQL.
+sd='language sql security definer'
+r 'Function lf()' "create function lf() returns setof text $sd begin atomic select name from storage.objects; end" 'standard SQL body'
+r 'Function lf()' "create function lf() returns setof text $sd as 'select name from \"storage\".\"objects\"'" 'quoted table names'
+r 'Function lf()' "create function lf() returns setof text $sd set search_path=storage as 'select name from objects'" 'table found through the search path'
+r 'Function lf()' "create function lf() returns void language plpgsql security definer as 'begin execute ''select 1 from shop''||''_admins''; end'" 'a table name put together from pieces'
+r 'Function lf()' "create function lf() returns int $sd as 'select 1'" 'nothing suspicious in it'
+r 'Function h_()' "create function h_() returns setof text language sql as 'select name from storage.objects'; create function lf() returns setof text $sd as 'select * from h_()'" 'the helper it calls'
+r 'Function hidden.lf()' "create schema hidden; create function hidden.lf() returns int $sd as 'select 1'" 'another schema'
+r 'Function extensions.lf()' "create schema extensions; create function extensions.lf() returns int $sd as 'select 1'; alter function extensions.lf() owner to $OWNER" 'a Supabase schema, but not made by Supabase'
+r 'Function hn()' "create function hn() returns trigger language plpgsql security definer as 'begin insert into public.shop_admins values(new.id); return new; end'; revoke execute on function hn() from public,anon,authenticated,service_role; create table profiles(id uuid); create trigger a after insert on profiles for each row execute function hn()" 'a sign-up trigger that nobody may call directly'
+r 'View api.q' 'create schema api; create view api.q as select * from rose_public_catalog' 'a view over the public view in another schema'
+r 'View mm' 'create materialized view mm as select * from storage.objects' 'a stored copy'
+same 'a function that may make administrators is marked and shown first' "$(su_ "$old" -F ' | ' <<<"begin; create function mk() returns void $sd as 'insert into public.shop_admins values(auth.uid())'; set local role $OWNER; $(file $PRE) rollback;" | sed -n 2p | cut -c1-40)" 'REVIEW | Function mk() | code '"$(su_ "$old" -F ' | ' <<<"begin; create function mk() returns void $sd as 'insert into public.shop_admins values(auth.uid())'; set local role $OWNER; $(file $PRE) rollback;" | sed -n 2p | grep 'WARNING: it runs with extra rights' | cut -c31-40)"
+
 # A rule that is provably for other buckets does not stop the release, but its text is shown.
-for f in "$old $PRE" "$new $POST"; do set -- $f; for q in "for select to anon using(bucket_id='banners')" "for all to authenticated using(bucket_id='banners' and auth.uid() is not null) with check(bucket_id='banners' and name like 'x%')" "for insert to authenticated with check(auth.uid() is not null and bucket_id in ('banners','logos'))"; do
+for f in "$old $PRE" "$new $POST"; do set -- $f; for q in "for select to anon using(bucket_id='banners')" "for all to authenticated using(bucket_id='banners' and auth.uid() is not null) with check(bucket_id='banners' and name like 'x%')" "for insert to authenticated with check(auth.uid() is not null and bucket_id in ('banners','logos'))" "for select to anon using(name like 'x%' and bucket_id='banners' and version is not null)" "for select to anon using(bucket_id='banners' or bucket_id='logos')" "for select to anon using((bucket_id='banners' and name='a') or (name='b' and bucket_id='logos'))"; do
  out=$(su_ "$1" -F ' | ' <<<"begin; create policy other on storage.objects $q; set local role $OWNER; $(file "$2") rollback;" 2>&1)
  if grep -q '^PASS | OVERALL' <<<"$out" && grep -q '^NOTE | File rules for other buckets only | storage.objects: other is ".*banners' <<<"$out"; then ok "$2 shows and allows: $q"; else bad "$2 shows and allows: $q" "$out"; fi; done; done
 

@@ -74,6 +74,10 @@ m(label,sql) as (
  union all select format('function call by %s %s: %s',r,case when has_function_privilege(r,oid,'execute') then 'removed' else 'allowed' end,f),
    case when has_function_privilege(r,oid,'execute') then format('revoke execute on function %s from public,%s',f,r) else format('grant execute on function %s to %s',f,r) end from fn,(values('anon'),('authenticated'),('service_role')) w(r)
  union all select 'function body: '||f,replace(pg_get_functiondef(oid),prosrc,regexp_replace(prosrc,'--[^\n]*','','g')||' /* changed */') from fn
+ -- Owners, and functions with the rights of their owner.
+ union all select n||' belongs to '||r,format('alter table %s owner to %s',t,r) from rel,(values('anon'),('authenticated'),('authenticator'),('service_role')) w(r) where relkind<>'S'
+ union all select 'owner-rights function named like '||n,format('create function public.surprise() returns bigint language sql security definer begin atomic select count(*) from %s; end',t) from rel where relkind<>'S'
+ union all select 'view over '||n,format('create view public.surprise as select * from %s',t) from rel where relkind<>'S'
  -- Roles and buckets.
  union all select 'signed-in users get '||g,format('grant %s to authenticated',g) from (values('service_role'),('rose_test_storage')) v(g)
  union all select r||' bypasses row security',format('alter role %s bypassrls',r) from who
