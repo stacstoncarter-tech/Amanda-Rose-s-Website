@@ -562,3 +562,16 @@ Root cause: Save schedule, Remove scheduling and dragging in the publishing cale
 - DEPLOYED: no. VISUALLY VERIFIED: local desktop browser with synthetic items only.
 - NOT TESTED: Supabase, a phone, Safari, GitHub CI, and the Playwright browser suites (not run; none of them opens this page).
 - NOT COVERED: the database function `rose_advance_schedule_rules()` also publishes recurring drafts. Its fix is separate and has not been applied, so do not add repeat rules until it is.
+
+## Private image upload and library — 2026-12-23 (branch claude/private-image-library)
+
+Outcome: an administrator can record private photos in batches, sort them, and turn one chosen photo into a private likeness or pose reference. Guide: `PRIVATE_IMAGE_LIBRARY.md`.
+
+- IMPLEMENTED: the uploader from PR #22 restored; previews-only storage as the default, unchanged originals as the other setting; batch names and counts; videos listed and set aside; album links refused. New library page and `database/private_image_library.sql`: filters, thumbnails, duplicates, tags, who is in the photo, promotion through the released registration function, removal that names and takes down live campaigns. Creative Production hides removed references and refuses a reference upload of a photo that is in the library.
+- TESTED locally, PostgreSQL 16 with the Supabase stub and Chromium at 390 and 1440 px, made-up pictures: `tests/private-image-intake.sh`, `tests/private-image-library.sh` (including the released campaign tests with both files installed, and two administrators at once), `tests/image-library-browser.cjs` (both pages against the real SQL), `tests/bulk-*`, all Node tests, the site check and the Creative Production browser tests.
+- DEPLOYED: no. The SQL is not applied, so the pages cannot work yet and nothing links to them.
+- VISUALLY VERIFIED: local Chromium screenshots with made-up pictures only.
+- NOT TESTED: live Supabase, Safari and iPhone, real HEIC photos, real iCloud ZIP files or ZIPs over 4 GB, PostgreSQL 17 (CI only), and independent QA of the library.
+- KNOWN LIMITS: checksums are made in the browser; "Amanda alone" is a person's statement; the refusal in Creative Production is not enforced by the database; stored previews cannot be deleted from the page.
+- FOUND, not changed: the campaign pre-flight row "Bulk image intake is not installed" says PASS when this intake is installed, because it looks for other names (`database/executive_publication_preflight.sql`).
+- NEXT: independent QA, then the owner decides where originals are kept.
