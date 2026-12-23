@@ -29,6 +29,12 @@
 -- 4. After a scheduled run: select * from public.rose_exec_worker_failures; it should be empty. last_tick still
 --    advances when individual products fail.
 --
+-- IMAGE TYPE: visitors are told how a campaign image was made, so an administrator records one of three types
+-- with the artwork: 'photo' (a real photo), 'layout' (made from a real photo or product image, no AI) or 'ai'
+-- (any part made or changed with AI). There is no default. Artwork without a type, which includes everything
+-- registered before this file, cannot be reviewed or published. The database cannot tell whether the type is
+-- true: the administrator who records it and the one who reviews it both attest to it.
+--
 -- NEVER wrap rose_exec_review_campaign in a SECURITY DEFINER function: it trusts the signed-in user it
 -- sees, so a wrapper could let someone else's action count as that administrator's review.
 --
@@ -53,6 +59,9 @@ create table if not exists public.rose_exec_reviews(
 create index if not exists rose_exec_reviews_campaign_idx on public.rose_exec_reviews(campaign_id,id desc);
 -- Lets each worker run recheck a bounded batch of ready campaigns, least recently checked first.
 alter table public.rose_exec_campaigns add column if not exists gate_checked_at timestamptz;
+-- How the artwork was made. Null means not recorded. The rollback keeps this column.
+alter table public.rose_exec_assets add column if not exists image_type text constraint rose_exec_assets_image_type_check
+ check(image_type is null or (kind='campaign_image' and image_type in ('photo','layout','ai')));
 -- Products the worker could not process. One row per product and step, removed when the step succeeds, so
 -- a problem is logged once and the product moves to the back of the queue instead of blocking it.
 create table if not exists public.rose_exec_worker_failures(
@@ -146,7 +155,7 @@ language sql stable security invoker set search_path=pg_catalog,pg_temp set time
   'campaign',c.id,'product_id',p.id,'revision',extract(epoch from public.rose_exec_safe_time(c.product->>'source_updated_at'))::text,
   'live',public.rose_exec_content(to_jsonb(p)-array['id','featured','status','publish_at','unpublish_at','created_at','updated_at','catalog_brand_name','catalog_brand_slug','catalog_search_document']),
   'creative',cr.output,'copy',cp.output,'affiliate',f.output,'image',i.output,
-  'artwork',jsonb_build_object('asset',a.id,'path',a.object_path,'note',a.source_note,'object',o.id,'version',to_jsonb(o)->>'version','etag',to_jsonb(o)->'metadata'->>'eTag','updated',extract(epoch from o.updated_at)::text),
+  'artwork',jsonb_build_object('asset',a.id,'path',a.object_path,'note',a.source_note,'type',a.image_type,'object',o.id,'version',to_jsonb(o)->>'version','etag',to_jsonb(o)->'metadata'->>'eTag','updated',extract(epoch from o.updated_at)::text),
   'likeness',jsonb_build_object('asset',r.id,'path',r.object_path,'note',r.source_note,'object',ro.id,'version',to_jsonb(ro)->>'version','etag',to_jsonb(ro)->'metadata'->>'eTag','updated',extract(epoch from ro.updated_at)::text))
  from public.rose_exec_campaigns c
  join public.shopping_offers p on p.id=c.product_id and public.rose_exec_offer_available(to_jsonb(p)) and public.rose_exec_same_product(c.product,p)
@@ -157,7 +166,7 @@ language sql stable security invoker set search_path=pg_catalog,pg_temp set time
   and f.output->>'url' ~* '^https://([a-z0-9-]+[.])?shopmy[.]us/[^[:space:]]+$'
  join public.rose_exec_tasks i on i.campaign_id=c.id and i.kind='image' and i.status='done' and public.rose_exec_evidence_ok(i.output->>'evidence')
  join public.rose_exec_assets a on a.id::text=i.output->>'asset_id' and a.kind='campaign_image' and a.campaign_id=c.id and a.source_revision=public.rose_exec_safe_time(c.product->>'source_updated_at')
-  and public.rose_exec_evidence_ok(a.source_note)
+  and public.rose_exec_evidence_ok(a.source_note) and a.image_type in ('photo','layout','ai')
  join public.rose_exec_assets r on r.id=a.reference_id and r.kind='likeness' and public.rose_exec_evidence_ok(r.source_note)
  join storage.buckets b on b.id='rose-executive-assets' and b.public is false
  join storage.objects o on o.bucket_id=b.id and o.name=a.object_path and o.updated_at is not null
@@ -212,6 +221,7 @@ begin
  foreach k in array array['creative','copy','affiliate','image'] loop
   if not exists(select 1 from public.rose_exec_tasks t where t.campaign_id=c.id and t.kind=k and t.status='done') then missing:=missing||k; end if;
  end loop;
+ if exists(select 1 from public.rose_exec_tasks t join public.rose_exec_assets a on a.id::text=t.output->>'asset_id' where t.campaign_id=c.id and t.kind='image' and t.status='done' and a.image_type is null) then missing:=missing||'image_type'::text; end if;
  if b is null and cardinality(missing)=0 then missing:=missing||'evidence'::text; end if;
  if not is_ready then hold:=hold||'not_ready'::text; end if;
  if p.status is distinct from 'published' then hold:=hold||'not_published'::text; end if;
@@ -222,7 +232,7 @@ begin
    when v.fingerprint=fp and v.decision='rejected' then 'rejected' else 'review_outdated' end,
   'review',case when v.id is null then null else jsonb_build_object('decision',v.decision,'evidence',v.evidence,'created_at',v.created_at,'matches',coalesce(v.fingerprint=fp,false)) end,
   'preview',case when b is null then null else jsonb_build_object('product_id',c.product_id,'name',c.product->>'name','offer_status',p.status,'retailer_url',c.product->>'url',
-   'affiliate_url',b->'affiliate'->>'url','caption',b->'copy'->>'caption','artwork_path',b->'artwork'->>'path','artwork_asset',b->'artwork'->>'asset') end,
+   'affiliate_url',b->'affiliate'->>'url','caption',b->'copy'->>'caption','artwork_path',b->'artwork'->>'path','artwork_asset',b->'artwork'->>'asset','image_type',b->'artwork'->>'type') end,
   'publication',jsonb_build_object('available',false,'owner_decisions',jsonb_build_array('public_artwork_hosting','affiliate_link_placement')));
 end $$;
 -- Entry for signed-in administrators, who may not execute the internal function themselves.
@@ -262,7 +272,7 @@ begin
  if me is null or not exists(select 1 from public.shop_admins a where a.user_id=me) then raise exception 'A signed-in administrator must review' using errcode='42501'; end if;
  if p_decision is null or p_decision not in ('approved','rejected') then raise exception 'Choose approve or reject'; end if;
  if not public.rose_exec_evidence_ok(p_evidence) or length(p_evidence)>1500 then raise exception 'Document the combined review (20 to 1500 readable characters)'; end if;
- foreach k in array array['product_accuracy','authorized_likeness','claims_and_disclosure','affiliate_attribution'] loop
+ foreach k in array array['product_accuracy','authorized_likeness','image_type','claims_and_disclosure','affiliate_attribution'] loop
   if p_decision='approved' and (p_checks->k) is distinct from 'true'::jsonb then raise exception 'Approval requires every check: %',k; end if;
   checks:=checks||jsonb_build_object(k,coalesce(p_checks->k='true'::jsonb,false));
  end loop;
@@ -285,6 +295,29 @@ begin
  insert into public.rose_exec_events(campaign_id,event,detail) values(c.id,'combined_review_'||p_decision,'Administrator review '||rid||' recorded; nothing was published.');
  update public.rose_exec_campaigns set status=case p_decision when 'approved' then 'ready' else 'blocked' end,updated_at=clock_timestamp() where id=c.id;
  return public.rose_exec_publication_state(c.id);
+end $$;
+
+-- Records how campaign artwork was made. Artwork records cannot be edited otherwise. Correcting a recorded
+-- type also takes the artwork off the campaign and empties the review result, so it has to be looked at,
+-- attached and reviewed again, even if the type is changed back.
+create or replace function public.rose_exec_set_image_type(p_asset uuid,p_type text) returns text
+language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $$
+declare me uuid:=(select auth.uid()); c uuid; before text;
+begin
+ if me is null or not exists(select 1 from public.shop_admins a where a.user_id=me) then raise exception 'A signed-in administrator must record the image type' using errcode='42501'; end if;
+ if p_type is null or p_type not in ('photo','layout','ai') then raise exception 'Choose how the image was made: a real photo, a layout made from a photo, or AI'; end if;
+ select campaign_id into c from public.rose_exec_assets where id=p_asset and kind='campaign_image';
+ if not found then raise exception 'Unknown campaign artwork'; end if;
+ perform 1 from public.rose_exec_campaigns where id=c for update;
+ select image_type into before from public.rose_exec_assets where id=p_asset for update;
+ if before is not distinct from p_type then return p_type; end if;
+ update public.rose_exec_assets set image_type=p_type where id=p_asset;
+ insert into public.rose_exec_events(campaign_id,event,detail) values(c,'image_type_recorded','Artwork '||p_asset||': '||coalesce(before,'not recorded')||' to '||p_type||', by administrator '||me||'.');
+ if before is not null and exists(select 1 from public.rose_exec_tasks t where t.campaign_id=c and t.kind='image' and t.output->>'asset_id'=p_asset::text) then
+  update public.rose_exec_tasks set status='blocked',output='{}'::jsonb,reason='The image type was corrected; look at the artwork and attach it again',updated_at=clock_timestamp() where campaign_id=c and kind='image';
+  update public.rose_exec_tasks set status='queued',output='{}'::jsonb,reason='The image type was corrected; combined review required',updated_at=clock_timestamp() where campaign_id=c and kind='quality';
+ end if;
+ return p_type;
 end $$;
 
 -- Guards apply to every writer, including direct administrator table updates.
@@ -496,11 +529,11 @@ begin
      perform public.rose_exec_task_state(t.id,'done','Three-view creative brief prepared',jsonb_build_object('product',name,'reference_image',c.product->>'image','category',cat,'shots',jsonb_build_array(
       case when cat='fashion' then 'Full-length editorial look: exact garments, color, cut and proportions' when cat='beauty' then 'Beauty portrait with accurate packaging and product placement' else 'Lifestyle composition with true product scale and identity' end,
       'Detail view: preserve materials, marks, and styling; no invented features','Everyday lifestyle view using authorized Amanda reference photos'),
-      'requirements','Confirm authorized likeness and source image rights; label digitally generated imagery; do not imply actual use.'));
+      'requirements','Confirm authorized likeness and source image rights; record truthfully whether the finished image is a real photo, a layout made from a photo, or made or changed with AI; do not imply actual use.'));
     when 'copy' then
-     perform public.rose_exec_task_state(t.id,'done','Disclosure-ready draft created',jsonb_build_object('caption','Discover '||name||' in the Amanda Rose shop. Affiliate disclosure: Amanda may earn a commission if you purchase through an affiliate link. Digitally generated product illustration where applicable.','note','Use only after affiliate verification; no claims of personal experience.'));
+     perform public.rose_exec_task_state(t.id,'done','Disclosure-ready draft created',jsonb_build_object('caption','Discover '||name||' in the Amanda Rose shop. Affiliate disclosure: Amanda may earn a commission if you purchase through an affiliate link.','note','Use only after affiliate verification; no claims of personal experience.'));
     when 'affiliate' then perform public.rose_exec_task_state(t.id,'blocked','Requires authorized ShopMy connection and verified commissionable link');
-    when 'image' then perform public.rose_exec_task_state(t.id,'blocked','Requires approved Amanda reference assets and real image generation provider/output');
+    when 'image' then perform public.rose_exec_task_state(t.id,'blocked','Requires an authorized likeness reference and finished campaign artwork with its image type');
     when 'quality' then
      if t.output->>'decision' is distinct from 'rejected' then
       perform public.rose_exec_task_state(t.id,'blocked','Requires combined review of the current image, product fidelity, authorized likeness and affiliate attribution');
@@ -541,11 +574,16 @@ begin
  end loop;
 end $$;
 
+-- Captions drafted earlier called every image digitally generated. The label shown with the image says how it was made.
+-- After the reset above, whose log entry must hold the old campaign label.
+update public.rose_exec_tasks set output=jsonb_set(output,'{caption}',to_jsonb(replace(output->>'caption',' Digitally generated product illustration where applicable.',''))),updated_at=clock_timestamp()
+ where kind='copy' and output->>'caption' like '% Digitally generated product illustration where applicable.%';
+
 revoke all on function public.rose_exec_worker_failed(uuid,text,text),public.rose_exec_try_same_product(jsonb,public.shopping_offers),public.rose_exec_guard_caller(),public.rose_exec_publication_state(uuid),public.rose_exec_publication_admin(uuid),
  public.rose_exec_evidence_ok(text),public.rose_exec_content(jsonb),public.rose_exec_same_product(jsonb,public.shopping_offers),public.rose_exec_plain_text(text),public.rose_exec_safe_time(text),public.rose_exec_offer_available(jsonb),
  public.rose_exec_valid_review(uuid),public.rose_exec_publication_approved(uuid),public.rose_exec_publication_binding(uuid),public.rose_exec_binding_fingerprint(jsonb),
  public.rose_exec_publication_ready(uuid),public.rose_exec_guard_campaign(),public.rose_exec_guard_task(),public.rose_exec_demote_campaign(),
- public.rose_exec_publication_status(uuid),public.rose_exec_publication_queue(uuid[]),public.rose_exec_review_campaign(uuid,text,text,jsonb,text)
+ public.rose_exec_publication_status(uuid),public.rose_exec_publication_queue(uuid[]),public.rose_exec_review_campaign(uuid,text,text,jsonb,text),public.rose_exec_set_image_type(uuid,text)
  from public,anon,authenticated,service_role;
 -- The worker and older entry points run as the caller and need these; they only compare their arguments.
 grant execute on function public.rose_exec_plain_text(text),public.rose_exec_evidence_ok(text),public.rose_exec_safe_time(text),public.rose_exec_content(jsonb),
@@ -553,6 +591,6 @@ grant execute on function public.rose_exec_plain_text(text),public.rose_exec_evi
 grant execute on function public.rose_exec_publication_state(uuid) to service_role;
 grant execute on function public.rose_exec_publication_admin(uuid) to authenticated;
 grant execute on function public.rose_exec_publication_status(uuid),public.rose_exec_publication_queue(uuid[]) to authenticated,service_role;
-grant execute on function public.rose_exec_review_campaign(uuid,text,text,jsonb,text) to authenticated;
+grant execute on function public.rose_exec_review_campaign(uuid,text,text,jsonb,text),public.rose_exec_set_image_type(uuid,text) to authenticated;
 notify pgrst,'reload schema';
 commit;

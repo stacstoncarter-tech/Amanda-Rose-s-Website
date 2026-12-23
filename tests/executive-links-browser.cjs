@@ -29,7 +29,8 @@ async function open(browser,name,width,state={}){
   if(p.includes('/object/list/'))return ok(fileList([...s.assets.map(a=>[a.object_path,png])]));
   if(method==='POST'&&!p.endsWith('/rose_exec_publication_queue')&&!p.endsWith('/rose_exec_release_problems')){
    const storage=p.startsWith('/storage/');writes.push({path:p,body:storage?req.postDataBuffer():req.postDataJSON()});
-   if(p.endsWith('/rose_exec_register_asset')){const b=req.postDataJSON();s.assets.push({...asset('saved-'+s.assets.length,b.p_kind,b.p_note),object_path:b.p_path})}
+   if(p.endsWith('/rose_exec_register_asset')){const b=req.postDataJSON();s.assets.push({...asset('saved-'+s.assets.length,b.p_kind,b.p_note),object_path:b.p_path});return ok('saved-'+(s.assets.length-1))}
+   if(p.endsWith('/rose_exec_set_image_type')){const b=req.postDataJSON();s.assets.find(a=>a.id===b.p_asset).image_type=b.p_type;return ok(b.p_type)}
    return ok(p.endsWith('/rose_exec_review_campaign')?{ready:true}:storage?{Key:p}:null);
   }
   if(p.endsWith('/rose_exec_settings'))return ok([{id:true,paused:false,mission:'QA',additional_budget_cents:0}]);
@@ -40,7 +41,7 @@ async function open(browser,name,width,state={}){
   if(p.endsWith('/rose_exec_tasks'))return ok([task('creative','done',{shots:['Full look']}),task('copy','done',{caption:'QA caption'}),task('affiliate','done',{url:'https://go.shopmy.us/p/TEST-FIXTURE',...s.output}),task('image','blocked')]);
   if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
   if(p.endsWith('/rose_exec_release_problems'))return ok({files:[],next:null});
-  if(p.endsWith('/rose_exec_publication_queue'))return ok([{campaign_id:cid,ready:false,approved:false,state:'review_required',missing:[],fingerprint:fp,review:s.review||null,preview:{product_id:user,name:'QA Blazer Dress',retailer_url:'https://example.com/test',affiliate_url:'https://go.shopmy.us/p/TEST-FIXTURE',caption:'QA caption',artwork_path:'campaigns/'+cid+'/art.png'}}]);
+  if(p.endsWith('/rose_exec_publication_queue'))return ok([{campaign_id:cid,ready:false,approved:false,state:'review_required',missing:[],fingerprint:fp,review:s.review||null,preview:{product_id:user,name:'QA Blazer Dress',retailer_url:'https://example.com/test',affiliate_url:'https://go.shopmy.us/p/TEST-FIXTURE',caption:'QA caption',image_type:'ai',artwork_path:'campaigns/'+cid+'/art.png'}}]);
   return ok({message:'Unexpected mocked request '+p},404);
  });
  const where=name+' '+width+'px';await page.goto('http://127.0.0.1:'+server.address().port+'/'+name);await page.locator('#workspace').waitFor();await page.waitForFunction(()=>document.querySelector('#campaign option,#campaigns article'));
@@ -66,21 +67,21 @@ async function requirements(browser,width){
  t.s.assets=[];const saved=await reference('likeness');await page.waitForFunction(()=>!document.querySelector('#image-form button').disabled);
  assert.deepEqual(Object.keys(saved).sort(),['p_campaign','p_kind','p_note','p_path','p_reference']);assert.equal(saved.p_note,note);assert.match(saved.p_path,/^references\/[0-9a-f-]{36}\.png$/);
  const upload=t.writes.filter(w=>w.path.startsWith('/storage/'));assert.equal(upload.length,2);assert(upload[1].body.equals(png),'the chosen file is stored unchanged');assert(!t.sent.join('\n').includes('private-file-name'),'the file name must not be sent');
- await page.selectOption('#likeness',{index:1});await page.locator('#image-file').setInputFiles({...file('art.png'),buffer:Buffer.concat([png,Buffer.from('artwork')])});await page.locator('#image-note').fill(note);
+ await page.selectOption('#likeness',{index:1});await page.locator('#image-file').setInputFiles({...file('art.png'),buffer:Buffer.concat([png,Buffer.from('artwork')])});await page.locator('#image-note').fill(note);await page.check('#image-type [value=photo]');
  const imported=await t.saves(()=>button.click(),'/rose_exec_register_asset');assert.equal(imported.p_reference,t.s.assets[0].id);assert.equal(imported.p_kind,'campaign_image');
  const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#packet').click()]),brief=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
  assert.deepEqual(Object.keys(brief),['campaign_id','product','creative_brief','caption','authorized_reference_ids','instructions']);assert.deepEqual(brief.authorized_reference_ids,[t.s.assets[0].id]);assert(!JSON.stringify(brief).includes('references/'));assert(!JSON.stringify(brief).includes(note));
  await t.clean();console.log('PASS '+width+'px one likeness is required, a pose is optional; stored: the file unchanged, a random path and the note; brief: reference ids only');
 }
 async function creative(browser,width){
- const t=await open(browser,'executive-creative.html',width,{assets:[asset('likeness-1','likeness','Synthetic authorized likeness'),asset('art-1','campaign_image','Synthetic imported artwork')]}),{page}=t;
+ const t=await open(browser,'executive-creative.html',width,{assets:[asset('likeness-1','likeness','Synthetic authorized likeness'),{...asset('art-1','campaign_image','Synthetic imported artwork'),image_type:'ai'}]}),{page}=t;
  await page.locator('#artwork button').click();await page.locator('#attach-form').waitFor();
  for(const [kind,link] of Object.entries(links)){
   const text='Synthetic note with '+link+' in it';
   await page.locator('#reference-file').setInputFiles(file('a.png'));await page.locator('#reference-note').fill(text);await page.locator('#reference-confirm').check();await t.refused('reference source note',kind,()=>page.locator('#reference-form button').click());
   if(!await page.locator('#attach-form').isVisible()){await page.locator('#artwork button').first().click();await page.locator('#attach-form').waitFor()}
   await page.locator('#image-evidence').fill(text);await page.locator('#image-confirm').check();await t.refused('image review evidence',kind,()=>page.locator('#attach-form button').click());
-  await page.selectOption('#likeness','likeness-1');await page.locator('#image-file').setInputFiles(file('a.png'));await page.locator('#image-note').fill(text);await t.refused('artwork provenance',kind,()=>page.locator('#image-form button').click());
+  await page.selectOption('#likeness','likeness-1');await page.locator('#image-file').setInputFiles(file('a.png'));await page.locator('#image-note').fill(text);await page.check('#image-type [value=ai]');await t.refused('artwork provenance',kind,()=>page.locator('#image-form button').click());
   await page.locator('#affiliate-url').fill('https://go.shopmy.us/p/TEST-FIXTURE');await page.locator('#affiliate-note').fill(text);await page.locator('#affiliate-confirm').check();await t.refused('ShopMy evidence',kind,()=>page.locator('#affiliate-form button').click());
   await page.locator('#affiliate-url').fill('https://go.shopmy.us/p/x?u='+encodeURIComponent(link));await page.locator('#affiliate-note').fill(note);await page.locator('#affiliate-confirm').check();await t.refused('ShopMy address',kind,()=>page.locator('#affiliate-form button').click());
  }
@@ -103,7 +104,7 @@ async function command(browser,width){
   await page.locator('#search').fill('');await page.waitForTimeout(300);
  }
  if(process.env.SHOT_DIR){await fill('See '+album);await form.getByRole('button',{name:'Reject'}).click();await page.waitForFunction(()=>/Remove the/.test(document.querySelector('#status').textContent));await page.screenshot({path:path.join(process.env.SHOT_DIR,'links-executive-'+width+'.png')})}
- await fill(note);await t.saves(()=>form.getByRole('button',{name:'Approve campaign'}).click(),'/rose_exec_review_campaign').then(b=>assert.deepEqual(b,{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note}));
+ await fill(note);await t.saves(()=>form.getByRole('button',{name:'Approve campaign'}).click(),'/rose_exec_review_campaign').then(b=>assert.deepEqual(b,{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,image_type:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note}));
  await t.clean();console.log('DONE '+width+'px Command Center: specialist title and mission, both review decisions, product search');
 }
 // Links that were saved before this check, or directly in the database.

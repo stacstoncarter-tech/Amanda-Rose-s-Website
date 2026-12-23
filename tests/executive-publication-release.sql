@@ -79,10 +79,10 @@ do $$ declare c uuid:=current_setting('rel.a')::uuid; begin
  perform pg_temp.become('nobody'); perform public.rose_exec_tick();
  perform pg_temp.want(pg_temp.site(c)='live' and pg_temp.dist(c)='done','Worker disturbed the publication');
 end $$;
--- A visitor sees two values and nothing private; other products and drafts return null.
+-- A visitor sees three values and nothing private; other products and drafts return null.
 set role anon;
 do $$ declare j jsonb:=public.rose_public_campaign(current_setting('rel.p')::uuid); begin
- perform pg_temp.want(j=jsonb_build_object('artwork',current_setting('rel.path'),'shop_url','https://go.shopmy.us/p/TEST-FIXTURE'),'Public answer: '||coalesce(j::text,'null'));
+ perform pg_temp.want(j=jsonb_build_object('artwork',current_setting('rel.path'),'shop_url','https://go.shopmy.us/p/TEST-FIXTURE','image_type','ai'),'Public answer: '||coalesce(j::text,'null'));
  perform pg_temp.want(public.rose_public_campaign(gen_random_uuid()) is null and public.rose_public_campaign(null) is null,'Unknown product answered');
  perform pg_temp.want((select url like 'https://example.com/%' from public.rose_public_catalog where id=current_setting('rel.p')::uuid),'Retailer link was changed');
 end $$;
@@ -116,6 +116,7 @@ do $$ declare c uuid:=current_setting('rel.lapse')::uuid; p uuid; x text; begin
   'update public.rose_exec_campaigns set status=''blocked'' where product_id=$1','update public.rose_exec_campaigns set status=''archived'' where product_id=$1',
   'update public.rose_exec_tasks set output=output||''{"url":"https://go.shopmy.us/p/OTHER"}'' where kind=''affiliate'' and campaign_id=(select id from public.rose_exec_campaigns where product_id=$1)',
   'update public.rose_exec_tasks set output=output||''{"caption":"Unreviewed"}'' where kind=''copy'' and campaign_id=(select id from public.rose_exec_campaigns where product_id=$1)',
+  'update public.rose_exec_assets set image_type=''photo'' where campaign_id=(select id from public.rose_exec_campaigns where product_id=$1)','update public.rose_exec_assets set image_type=null where campaign_id=(select id from public.rose_exec_campaigns where product_id=$1)',
   'delete from public.shop_admins where $1 is not null and user_id=''00000000-0000-4000-8000-00000000ad01''',
   'update storage.buckets set public=true where $1 is not null and id=''rose-executive-assets''','update storage.buckets set public=false where $1 is not null and id=''rose-campaign-public''',
   'update storage.objects set metadata=metadata||''{"eTag":"swapped"}'' where bucket_id=''rose-executive-assets'' and name=(select source_path from public.rose_exec_releases where product_id=$1 and state=''live'')',

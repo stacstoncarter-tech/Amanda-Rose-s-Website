@@ -28,6 +28,7 @@ owner -f database/executive_publication_release.sql
 echo 'PASS release installs and reapplies as a non-superuser owner'
 runtest tests/executive-publication-release.sql
 runtest tests/executive-single-reference.sql
+runtest tests/executive-image-type.sql
 runtest tests/executive-publication-gate.sql
 runtest tests/executive-publication-hardening.sql
 bash tests/db/release-concurrency.sh "$db"

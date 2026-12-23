@@ -12,10 +12,11 @@ create function pg_temp.camp(n integer) returns uuid language sql as $$ select i
 create function pg_temp.likeness() returns uuid language sql as $$ select id from public.rose_exec_assets where object_path=current_setting('one.path') $$;
 create function pg_temp.upload_private(p_path text) returns void language sql as $$ insert into storage.objects(bucket_id,name,metadata) values('rose-executive-assets',p_path,jsonb_build_object('eTag','"'||md5(p_path)||'"','size',68,'mimetype','image/png')) $$;
 -- New artwork made with the saved likeness, as the signed-in administrator, up to the combined review.
-create function pg_temp.artwork(n integer) returns uuid language plpgsql as $$ declare c uuid; f text; begin
+create function pg_temp.artwork(n integer) returns uuid language plpgsql as $$ declare c uuid; f text; a uuid; begin
  c:=public.rose_exec_enqueue(pg_temp.offer(n)); perform public.rose_exec_tick();
  f:='campaigns/'||c||'/'||gen_random_uuid()||'.png'; perform pg_temp.upload_private(f);
- perform public.rose_exec_attach_asset(c,public.rose_exec_register_asset(f,'campaign_image',c,pg_temp.likeness(),'Synthetic artwork provenance'),'Synthetic visual inspection only');
+ a:=public.rose_exec_register_asset(f,'campaign_image',c,pg_temp.likeness(),'Synthetic artwork provenance'); perform public.rose_exec_set_image_type(a,'photo');
+ perform public.rose_exec_attach_asset(c,a,'Synthetic visual inspection only');
  perform public.rose_exec_attach_affiliate(c,'https://go.shopmy.us/p/TEST-FIXTURE','Synthetic attribution; never a live link');
  return c; end $$;
 
@@ -85,7 +86,7 @@ do $$ declare p text; j jsonb; begin
  perform pg_temp.become('nobody');
  foreach p in array string_to_array(current_setting('one.products'),',') loop
   j:=public.rose_public_campaign(p::uuid);
-  perform pg_temp.want((select array_agg(k order by k) from jsonb_object_keys(j) k)=array['artwork','shop_url'],'Unexpected public values: '||coalesce(j::text,'null'));
+  perform pg_temp.want((select array_agg(k order by k) from jsonb_object_keys(j) k)=array['artwork','image_type','shop_url'],'Unexpected public values: '||coalesce(j::text,'null'));
   perform pg_temp.want((j::text||(select to_jsonb(o)::text from public.rose_public_catalog o where o.id=p::uuid)) !~ (current_setting('one.id')||'|references/|agreed to creative use'),'The public answer reveals the likeness');
  end loop;
 end $$;

@@ -51,18 +51,24 @@ function relatedContent(o){const ids=meta(o).related_content_ids||[];if(!ids.len
 // An approved campaign for this product, or null. The database decides on every call; any error, delay or
 // unexpected answer means null, and the page is then exactly the ordinary product page.
 let campaign=null;
+// How the image was made, as recorded and reviewed by administrators. An answer with any other type, or none,
+// shows no campaign: a wrong label is worse than the ordinary page.
+const imageTypes=new Map([
+ ['photo',{alt:'Campaign photo for ',label:'Campaign photo.'}],
+ ['layout',{alt:'Campaign image for ',label:'Campaign image made from a photo.'}],
+ ['ai',{alt:'AI-generated illustration for ',label:'AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.'}]]);
 const artworkUrl=name=>window.ROSE_SUPABASE.url+'/storage/v1/object/public/rose-campaign-public/'+name;
 async function findCampaign(id){
  const stop=new AbortController(),timer=setTimeout(()=>stop.abort(),4000);
  try{
   const {rows:c}=await api.read('rpc/rose_public_campaign',{method:'POST',body:{p_product:id},signal:stop.signal}),to=new URL(c.shop_url);
-  return /^[0-9a-f]{64}\.(png|jpeg|webp)$/.test(c.artwork)&&/^https:\/\/([a-z0-9-]+\.)?shopmy\.us\/\S+$/i.test(c.shop_url)&&to.protocol==='https:'&&/^([a-z0-9-]+\.)?shopmy\.us$/.test(to.host)&&!to.username?{artwork:c.artwork,shop_url:c.shop_url}:null;
+  return /^[0-9a-f]{64}\.(png|jpeg|webp)$/.test(c.artwork)&&/^https:\/\/([a-z0-9-]+\.)?shopmy\.us\/\S+$/i.test(c.shop_url)&&to.protocol==='https:'&&/^([a-z0-9-]+\.)?shopmy\.us$/.test(to.host)&&!to.username&&imageTypes.has(c.image_type)?{artwork:c.artwork,shop_url:c.shop_url,image_type:c.image_type}:null;
  }catch{return null}finally{clearTimeout(timer)}
 }
 // Artwork and link were approved together, so if the artwork cannot be shown the page drops both.
 function campaignArtwork(o,photo){
- const box=el('div',null,'map-campaign'),figure=el('figure'),img=el('img');img.alt='AI-generated illustration for '+o.name;img.onerror=()=>{if(img.isConnected){campaign=null;render()}};img.src=artworkUrl(campaign.artwork);
- figure.append(img,el('figcaption','AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.'));box.append(figure);if(photo)box.append(photo);return box;
+ const box=el('div',null,'map-campaign'),figure=el('figure'),img=el('img'),type=imageTypes.get(campaign.image_type);img.alt=type.alt+o.name;img.onerror=()=>{if(img.isConnected){campaign=null;render()}};img.src=artworkUrl(campaign.artwork);
+ figure.append(img,el('figcaption',type.label));box.append(figure);if(photo)box.append(photo);return box;
 }
 // A page restored from the background may show a campaign that has since ended.
 async function recheckCampaign(){const shown=campaign;if(!shown)return;const now=await findCampaign(params.get('id'));if(campaign===shown&&JSON.stringify(now)!==JSON.stringify(shown)){campaign=now;render()}}

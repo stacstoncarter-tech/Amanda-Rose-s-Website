@@ -29,6 +29,7 @@ async function admin(browser,width,s,who){
   if(name&&method==='POST'){assert.equal(req.headers()['x-upsert'],'false');if(s.objects.has(name))return ok({statusCode:'409',error:'Duplicate',message:'exists'},400);s.objects.set(name,req.postDataBuffer());return s.lost('upload')?route.abort('failed'):ok({Key:name})}
   if(p.endsWith('/rose_exec_register_asset')){const b=req.postDataJSON();if(s.lost('refused'))return ok({message:'unavailable'},503);assert(s.objects.has(b.p_path));
    let a=s.assets.find(a=>a.object_path===b.p_path);if(!a)s.assets.push(a={id:'asset-'+(s.assets.length+1),object_path:b.p_path,kind:b.p_kind,campaign_id:b.p_campaign,reference_id:b.p_reference,source_revision:b.p_campaign&&s.revision[b.p_campaign],source_note:b.p_note,created_by:who,created_at:new Date().toISOString()});return s.lost('register')?route.abort('failed'):ok(a.id)}
+  if(p.endsWith('/rose_exec_set_image_type')){const b=req.postDataJSON();s.assets.find(a=>a.id===b.p_asset).image_type=b.p_type;return ok(b.p_type)}
   if(p.endsWith('/rose_exec_attach_asset')){s.attached.push(req.postDataJSON().p_asset);return ok(null)}
   return ok({message:'Unexpected mocked request '+p},404);
  });
@@ -38,7 +39,7 @@ async function admin(browser,width,s,who){
  const listed=()=>page.waitForFunction(n=>document.querySelectorAll('#likeness option').length===n,1+s.likeness().length,{timeout:8000});
  return {page,open,listed,
   async reference(f,text='Reference saved privately.',type='likeness'){await page.selectOption('#reference-type',type);await page.locator('#reference-file').setInputFiles(f);await page.locator('#reference-note').fill(note);await page.locator('#reference-confirm').check();await press('reference-form',text)},
-  async artwork(campaign,f,text='Image stored privately'){await page.selectOption('#campaign',campaign);await listed();await page.selectOption('#likeness',s.likeness()[0].id);await page.locator('#image-file').setInputFiles(f);await page.locator('#image-note').fill('Synthetic artwork made with the saved likeness');await press('image-form',text)},
+  async artwork(campaign,f,text='Image stored privately'){await page.selectOption('#campaign',campaign);await listed();await page.selectOption('#likeness',s.likeness()[0].id);await page.locator('#image-file').setInputFiles(f);await page.locator('#image-note').fill('Synthetic artwork made with the saved likeness');await page.check('#image-type [value=layout]');await press('image-form',text)},
   async close(){assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);await ctx.close()}};
 }
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await launch();try{

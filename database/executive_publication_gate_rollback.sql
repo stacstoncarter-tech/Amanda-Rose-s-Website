@@ -4,7 +4,9 @@
 -- RESTORES: previous functions, grants and triggers.
 -- DOES NOT RESTORE: quality results and ready labels cleared when the gate was applied. Their previous values
 -- are in rose_exec_events (event 'review_gate_reset') and can only be put back by hand. Evidence cleared by
--- later product refreshes is not recoverable, and the worker failure list is dropped.
+-- later product refreshes is not recoverable, and the worker failure list is dropped. The sentence removed from
+-- drafted captions is not put back.
+-- KEEPS: the image types recorded with artwork, so applying the gate again does not lose them.
 begin;
 set local lock_timeout='3s';
 drop trigger if exists rose_exec_a_caller on public.rose_exec_campaigns;
@@ -126,6 +128,7 @@ begin
  end if;
  return c;
 end $$;
+drop function if exists public.rose_exec_set_image_type(uuid,text);
 drop function if exists public.rose_exec_review_campaign(uuid,text,text,jsonb,text);
 drop function if exists public.rose_exec_publication_queue(uuid[]);
 drop function if exists public.rose_exec_publication_status(uuid);
