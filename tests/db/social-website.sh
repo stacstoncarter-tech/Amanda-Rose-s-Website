@@ -14,6 +14,8 @@ break_rights='revoke all on public.rose_social_posts from rose_test_owner;'; men
 for fault in missing rights history locked; do for action in takedown emergency republish; do
  n="$fault $action"; c=$(echo "select pg_temp.jpeg('social website $n');" | s); echo "select pg_temp.publish('$c');" | as=authenticated s >/dev/null
  p=$(echo "select pg_temp.approve('$c');" | as=authenticated s); echo "select pg_temp.shift('$p','61 minutes');" | s >/dev/null
+ # Posts left over from other tests would otherwise be handed out first.
+ raw -c "update public.rose_social_posts set state='cancelled' where state in ('scheduled','preparing') and id<>'$p'"
  k=$(echo "select j->>'claim' from public.rose_social_next() j;" | as=service_role s)
  old=$(raw -c "select id from public.rose_exec_releases where campaign_id='$c' and state='live'")
  case $action in
@@ -38,6 +40,7 @@ done; done
 # A sender stuck on a locked social table must not keep a campaign locked for long either.
 c=$(echo "select pg_temp.jpeg('social website stuck');" | s); echo "select pg_temp.publish('$c');" | as=authenticated s >/dev/null
 p=$(echo "select pg_temp.approve('$c');" | as=authenticated s); echo "select pg_temp.shift('$p','61 minutes');" | s >/dev/null; r=$(raw -c "select id from public.rose_exec_releases where campaign_id='$c' and state='live'")
+raw -c "update public.rose_social_posts set state='cancelled' where state in ('scheduled','preparing') and id<>'$p'"
 raw -c "begin; select 1 from public.rose_social_posts where id='$p' for update; select pg_sleep(8); commit" >/dev/null & hold=$!
 sleep .5; echo "select public.rose_social_next();" | as=service_role s >/dev/null & sleep 1
 check 'website: a stuck sender holds a take down back for at most a few seconds' "$(echo "set statement_timeout='6s'; select public.rose_exec_release_takedown('$r')->>'state';" | as=authenticated s | tail -1)/$(kill -0 $hold 2>/dev/null && echo 'still locked')" 'down/still locked'
