@@ -65,7 +65,7 @@ test('the worker sends its credential only to an https address',()=>{
 const job=()=>({job_id:'j1',token:'t',attempt:1,engine:testAdapter(),prompt:'p',...size,seed:1,subject:'no_person',product_fingerprint:'f',result_path:'x/y.png',references:[]});
 const fake=(o={})=>{const calls=[];return {calls,api:{claim:async()=>job(),rpc:async(n,b)=>{calls.push([n,b]);return o[n]?o[n](b):n==='rose_image_heartbeat'?'running':n==='rose_image_fail'?'queued':{status:'succeeded'}},upload:async()=>calls.push(['upload']),...o.api}}};
 test('a lost claim stops the engine and uploads nothing, even if the engine ignores the signal',async()=>{
- const f=fake({rose_image_heartbeat:()=>{throw Object.assign(Error(),{lost:true})}}),a={...testAdapter(),generate:()=>new Promise(()=>{})};
+ let beats=0;const f=fake({rose_image_heartbeat:()=>{if(!beats++)return 'running';throw Object.assign(Error(),{lost:true})}}),a={...testAdapter(),generate:()=>new Promise(()=>{})};
  assert.equal(await runOnce({api:f.api,adapter:a,beat:5}),'lost');assert(!f.calls.some(c=>c[0]==='upload'||c[0]==='rose_image_fail'));
 });
 test('time limits, stopping, changed products and mismatched engines are reported by code',async()=>{
@@ -73,7 +73,8 @@ test('time limits, stopping, changed products and mismatched engines are reporte
  let f=fake();await runOnce({api:f.api,adapter:slow,limit:10});assert.equal(last(f),'engine_timeout');
  f=fake();const s=new AbortController();setTimeout(()=>s.abort(),10);await runOnce({api:f.api,adapter:slow,signal:s.signal});assert.equal(last(f),'worker_stopped');
  f=fake();await runOnce({api:f.api,adapter:{...testAdapter(),model:'other'}});assert.equal(last(f),'engine_mismatch');
- f=fake({rose_image_heartbeat:()=>'stale'});assert.equal(await runOnce({api:f.api,adapter:slow,beat:5}),'lost');
+ let beats=0;f=fake({rose_image_heartbeat:()=>beats++?'stale':'running'});assert.equal(await runOnce({api:f.api,adapter:slow,beat:5}),'lost');
+ for(const v of ['deferred','stale']){let drew=false;f=fake({rose_image_heartbeat:()=>v});assert.equal(await runOnce({api:f.api,adapter:{...testAdapter(),generate:async()=>{drew=true}}}),v);assert(!drew)}
 });
 test('the program opens no port, signs in again when needed and logs nothing private',async t=>{
  const seen=[];let signs=0,claims=0;const server=http.createServer(async(q,r)=>{const b=await body(q);seen.push(q.url);r.setHeader('content-type','application/json');

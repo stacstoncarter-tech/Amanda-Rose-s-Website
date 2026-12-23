@@ -28,8 +28,13 @@ jobs:
           PGHOST: 127.0.0.1
           PGPORT: '5432'
           PGUSER: postgres
-      # The same steps as the live script, with a stand-in for the provider. No real call is possible here.
-      - run: bash tests/db/image-live.sh --rehearse
+      # The live script with a stand-in for the provider, and its limits. No real call is possible here.
+      - run: bash tests/db/image-live-limits.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      - run: bash tests/db/image-release-checks.sh
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'

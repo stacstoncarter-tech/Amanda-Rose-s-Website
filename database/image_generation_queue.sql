@@ -1,6 +1,7 @@
 -- Private, automatic queue for AI campaign images. OPTIONAL: nothing in the website or the release needs it.
 -- Apply as "postgres" after executive_publication_release.sql (the version with image types). Reverse with
--- image_generation_queue_rollback.sql.
+-- image_generation_queue_rollback.sql. While it is applied, executive_publication_verify.sql shows two STOP rows, for the
+-- trigger rose_image_asset_source and the Storage rules rose_image_worker_*. See workers/image-generation/README.md.
 --
 -- FLOW: the Executive worker prepares a campaign's brief and assigns its image task. When the image worker asks
 -- for work, each such campaign that the standing permissions allow becomes ONE request, built from the
@@ -10,10 +11,18 @@
 --
 -- STANDING PERMISSIONS, each given once by a signed-in administrator:
 --   product reference: an authorized picture of the exact product, for one product. Missing: nothing is made.
+--   brand rule AND retailer rule. Both are required: without either, nothing is made. A rule says whether AI
+--   images are allowed and whether they may show people. Names and addresses are compared in a simplified form
+--   (rose_image_brand_key, rose_image_host_key); one that cannot be simplified is refused, never ignored.
+--   Any matching rule that forbids wins.
 --   likeness reference: written consent for AI use and for sending the photo to the provider.
---   brand rule, by brand name or retailer address. Unlisted: allowed, but never with a person. A rule can forbid
---   AI images or allow people. If several rules match, the strictest wins.
---   A person appears only if every matching rule allows it AND a likeness is authorized for AI use.
+--   A person appears only if the brand rule and every matching retailer rule allow it, a likeness is authorized,
+--   AND the owner has set likeness_transfer for the provider in rose_image_limits. It is off by default and has
+--   no function: the provider terms on uploaded photos are unresolved (see README.md). ComfyUI sends nothing out.
+--
+-- PRIVATE PHOTOS: an exact copy of anything in references/ or of any saved likeness is refused as a product
+-- picture, when it is authorized and again before each call. A re-saved, cropped or resized copy is a different
+-- file to the database: ONLY A PERSON can catch that, which is why no_person must be confirmed.
 --
 -- $0 LIMIT for Cloudflare Workers AI. The free allowance is 10,000 neurons a day for the whole account; on the
 -- Workers Free plan further calls fail, on Workers Paid they are BILLED. This database cannot see the plan: the
@@ -42,7 +51,7 @@
 begin;
 set local lock_timeout='3s';
 do $$ begin
- if to_regprocedure('public.rose_exec_release_prepare(uuid,text)') is null or to_regprocedure('public.rose_exec_set_image_type(uuid,text)') is null or to_regprocedure('public.rose_catalog_brand(uuid,jsonb,text)') is null then
+ if to_regprocedure('public.rose_exec_release_prepare(uuid,text)') is null or to_regprocedure('public.rose_exec_set_image_type(uuid,text)') is null or to_regprocedure('public.rose_catalog_meta(uuid,jsonb)') is null then
   raise exception 'Apply executive_publication_gate.sql and executive_publication_release.sql, with image types, and the catalog, first'; end if;
 end $$;
 
@@ -75,15 +84,18 @@ insert into public.rose_image_engines(id,kind,model,licence,workflow_sha256,max_
  ('test','test','test-pattern-1','none: test pattern, not generated artwork',encode(sha256('rose-test-pattern-1'),'hex'),4,0,0),
  ('cloudflare-klein-4b','cloudflare','@cf/black-forest-labs/flux-2-klein-4b','Apache-2.0 weights; provider terms bfl.ai',encode(sha256('cloudflare:@cf/black-forest-labs/flux-2-klein-4b:rest-multipart-1'),'hex'),4,26.05,5.37) on conflict(id) do nothing;
 create table if not exists public.rose_image_limits(
- provider text primary key check(provider='cloudflare'), daily_neurons integer not null default 2000 check(daily_neurons between 0 and 5000), stopped_until timestamptz, stop_reason text
+ provider text primary key check(provider='cloudflare'), daily_neurons integer not null default 2000 check(daily_neurons between 0 and 5000), stopped_until timestamptz, stop_reason text,
+ -- The owner's separate decision that likeness photos may be sent to this provider. Off until the owner sets it.
+ likeness_transfer boolean not null default false, likeness_transfer_note text,
+ check(not likeness_transfer or length(trim(coalesce(likeness_transfer_note,'')))>=20)
 );
 insert into public.rose_image_limits(provider) values('cloudflare') on conflict do nothing;
 create table if not exists public.rose_image_usage(provider text not null references public.rose_image_limits(provider), day date not null, calls integer not null, neurons numeric not null, primary key(provider,day));
 
 create table if not exists public.rose_image_brand_rules(
- brand text primary key check(brand=lower(btrim(brand)) and length(brand) between 2 and 100),
+ kind text not null check(kind in ('brand','retailer')), key text not null check(length(key) between 2 and 250), entered_as text not null,
  ai_images boolean not null, people boolean not null, note text not null, confirmed_by uuid not null, confirmed_at timestamptz not null default clock_timestamp(),
- check(ai_images or not people)
+ primary key(kind,key), check(ai_images or not people)
 );
 create table if not exists public.rose_image_references(
  id uuid primary key default gen_random_uuid(), role text not null check(role in ('product','likeness')),
@@ -126,6 +138,7 @@ create table if not exists public.rose_image_audit(
  event text not null, actor uuid, attempt integer, detail jsonb not null default '{}', at timestamptz not null default clock_timestamp()
 );
 create index if not exists rose_image_audit_job_idx on public.rose_image_audit(job_id,id);
+create index if not exists rose_image_audit_left_idx on public.rose_image_audit((detail->>'md5')) where event='file_left';
 create index if not exists rose_image_audit_path_idx on public.rose_image_audit((detail->>'path')) where event='claimed';
 
 do $$ declare t text; begin
@@ -164,20 +177,54 @@ create or replace function public.rose_image_next_day(p_at timestamptz) returns 
  select ((public.rose_image_day(p_at)+1)::timestamp at time zone 'UTC')+interval '5 minutes' $$;
 
 -- Standing permissions -----------------------------------------------------------------------------------
-create or replace function public.rose_image_set_brand_rule(p_brand text,p_ai_images boolean,p_people boolean,p_note text) returns void
+-- One simple form for every way of writing a brand: no accents, case, spaces, punctuation, trade marks or company
+-- endings. Null when letters are left that are not plain Latin, so a look-alike cannot pass as another brand.
+create or replace function public.rose_image_brand_key(p_name text) returns text language plpgsql immutable set search_path=pg_catalog,pg_temp as $$
+declare t text:=lower(public.rose_exec_plain_text(regexp_replace(p_name,E'[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]','','g'))); before text; begin
+ if t ~ '://|^www[.]' then return null; end if;
+ t:=translate(t,E'\u2122\u2120\u00ae\u00a9\u00f8\u0142\u0111\u0131',E'    oldi'); t:=replace(replace(replace(t,E'\u00df','ss'),E'\u00e6','ae'),E'\u0153','oe');
+ t:=lower(regexp_replace(normalize(t,NFKD),E'[\u0300-\u036f\u0027\u0060\u00b4\u02b0-\u02ff\u2018-\u201f\u2032-\u2037.]','','g'));
+ t:=btrim(regexp_replace(t,E'[\u0001-\u002f\u003a-\u0060\u007b-\u00bf\u2000-\u206f\u2100-\u214f\u2190-\u2bff\u3000-\u303f]+',' ','g'));
+ loop before:=t; t:=regexp_replace(t,' (inc|incorporated|llc|ltd|limited|corp|corporation|company|co|gmbh|plc|llp|sa|ag|bv|srl|spa)$',''); exit when t=before; end loop;
+ t:=replace(t,' ',''); return case when t ~ '^[a-z0-9]{2,100}$' then t end; end $$;
+-- The host of a web address or bare domain, without www, sign-in part, port or final dot. Null if it is not plain.
+create or replace function public.rose_image_host_key(p_address text) returns text language plpgsql immutable set search_path=pg_catalog,pg_temp as $$
+declare t text:=lower(public.rose_exec_plain_text(p_address)); begin
+ t:=regexp_replace(t,'^https?:[/\\]*',''); t:=regexp_replace(t,'[/\\?#].*$',''); t:=regexp_replace(t,'^.*@',''); t:=regexp_replace(t,':[0-9]*$',''); t:=regexp_replace(rtrim(t,'.'),'^(www[.])+','');
+ return case when length(t)<=250 and t ~ '^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]([a-z0-9-]*[a-z0-9])$' then t end; end $$;
+create or replace function public.rose_image_host_matches(p_host text,p_rule text) returns boolean language sql immutable set search_path=pg_catalog,pg_temp as $$
+ select coalesce(p_host=p_rule or right(p_host,length(p_rule)+1)='.'||p_rule,false) $$;
+-- The brand saved for a product, or null. The catalog also knows brands that are not saved with older products.
+create or replace function public.rose_image_maker(p_product uuid,p_catalog jsonb) returns text language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
+ select public.rose_image_brand_key(public.rose_catalog_meta(p_product,p_catalog)->>'brand') $$;
+-- Saves one rule and answers with the products it covers now, so that a rule matching nothing is noticed.
+create or replace function public.rose_image_set_brand_rule(p_kind text,p_name text,p_ai_images boolean,p_people boolean,p_note text) returns jsonb
 language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
-declare me uuid:=public.rose_image_admin(); b text:=lower(public.rose_exec_plain_text(p_brand)); begin
- if length(b) not between 2 and 100 or p_ai_images is null or p_people is null then raise exception 'Name the brand or retailer address and choose both answers'; end if;
+declare me uuid:=public.rose_image_admin(); k text; hits jsonb; n integer; begin
+ if p_kind is null or p_kind not in ('brand','retailer') or p_ai_images is null or p_people is null then raise exception 'Choose brand or retailer, and both answers'; end if;
+ k:=case p_kind when 'brand' then public.rose_image_brand_key(p_name) else public.rose_image_host_key(p_name) end;
+ if k is null then raise exception '%',case p_kind when 'brand' then 'This brand name cannot be compared safely. Use its name in plain letters, not a web address' else 'This is not a plain web address. Use a form like shop.example.com' end; end if;
  if p_people and not p_ai_images then raise exception 'People cannot be allowed where AI images are not'; end if;
  if not public.rose_exec_evidence_ok(p_note) or length(p_note)>1500 then raise exception 'Document the brand rule you checked and where'; end if;
- insert into public.rose_image_brand_rules(brand,ai_images,people,note,confirmed_by) values(b,p_ai_images,p_people,btrim(p_note),me)
-  on conflict(brand) do update set ai_images=excluded.ai_images,people=excluded.people,note=excluded.note,confirmed_by=excluded.confirmed_by,confirmed_at=clock_timestamp();
- insert into public.rose_image_audit(event,actor,detail) values('brand_rule_set',me,jsonb_build_object('brand',b,'ai_images',p_ai_images,'people',p_people,'note',btrim(p_note)));
+ insert into public.rose_image_brand_rules(kind,key,entered_as,ai_images,people,note,confirmed_by) values(p_kind,k,left(btrim(p_name),300),p_ai_images,p_people,btrim(p_note),me)
+  on conflict(kind,key) do update set entered_as=excluded.entered_as,ai_images=excluded.ai_images,people=excluded.people,note=excluded.note,confirmed_by=excluded.confirmed_by,confirmed_at=clock_timestamp();
+ select count(*),coalesce(jsonb_agg(jsonb_build_object('id',x.id,'name',x.name) order by x.name,x.id) filter(where x.at<=50),'[]') into n,hits from (select p.id,p.name,row_number() over(order by p.name,p.id) as at from public.shopping_offers p
+  where p.category<>'codes' and case p_kind when 'brand' then public.rose_image_maker(p.id,p.catalog)=k else public.rose_image_host_matches(public.rose_image_host_key(p.url),k) end) x;
+ insert into public.rose_image_audit(event,actor,detail) values('brand_rule_set',me,jsonb_build_object('kind',p_kind,'key',k,'ai_images',p_ai_images,'people',p_people,'note',btrim(p_note),'products',n));
+ return jsonb_build_object('kind',p_kind,'key',k,'product_count',n,'products',hits);
 end $$;
+-- Is this file an exact copy of a private photo, or of a picture the worker made? Files whose checksum Storage
+-- does not give as a plain MD5 are compared by size alone, so that doubt means refusal.
+create or replace function public.rose_image_private_copy(p_path text,p_etag text,p_size text) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
+ select exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name<>p_path and (o.name like 'references/%' or exists(select 1 from public.rose_exec_assets a where a.kind='likeness' and a.object_path=o.name))
+   and coalesce(o.metadata->>'size',p_size)=p_size and (btrim(o.metadata->>'eTag','"')=p_etag or coalesce(btrim(o.metadata->>'eTag','"'),'') !~ '^[0-9a-f]{32}$'))
+  or exists(select 1 from public.rose_image_references r where r.role='likeness' and r.etag=p_etag and r.size::text=p_size) $$;
+create or replace function public.rose_image_worker_copy(p_etag text,p_size text) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
+ select exists(select 1 from public.rose_image_jobs j where j.result_md5=p_etag and j.result_size::text=p_size) or exists(select 1 from public.rose_image_audit a where a.event='file_left' and a.detail->>'md5'=p_etag and a.detail->>'size'=p_size) $$;
 create or replace function public.rose_image_authorize_reference(p_role text,p_product uuid,p_path text,p_asset uuid,p_confirmations jsonb,p_note text) returns uuid
 language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
 declare me uuid:=public.rose_image_admin(); need text[]; k text; confirmed jsonb:='{}'; path text:=p_path; o storage.objects; p public.shopping_offers; r uuid; begin
- if p_role='product' then need:=array['rights','exact_product','provider_transfer'];
+ if p_role='product' then need:=array['rights','exact_product','no_person','provider_transfer'];
   if p_asset is not null or coalesce(p_path,'') !~ '^generation-references/[0-9a-f-]{36}[.](png|jpeg)$' then raise exception 'Upload the product picture to generation-references first'; end if;
   select * into p from public.shopping_offers where id=p_product and category<>'codes'; if not found then raise exception 'Unknown product'; end if;
  elsif p_role='likeness' then need:=array['rights','likeness_consent','ai_use','provider_transfer'];
@@ -191,6 +238,8 @@ declare me uuid:=public.rose_image_admin(); need text[]; k text; confirmed jsonb
  select x.* into o from storage.objects x join storage.buckets b on b.id=x.bucket_id and b.public is false where x.bucket_id='rose-executive-assets' and x.name=path;
  if not found then raise exception 'Private upload not found'; end if;
  if coalesce(btrim(o.metadata->>'eTag','"'),'') !~ '^[0-9a-f]{32}$' or coalesce(o.metadata->>'size','') !~ '^[1-9][0-9]{0,7}$' or coalesce(o.metadata->>'mimetype','') not in ('image/png','image/jpeg') then raise exception 'The reference must be a finished PNG or JPEG upload'; end if;
+ if p_role='product' and public.rose_image_private_copy(path,btrim(o.metadata->>'eTag','"'),o.metadata->>'size') then raise exception 'This file is a private reference photo, not a product picture'; end if;
+ if p_role='product' and public.rose_image_worker_copy(btrim(o.metadata->>'eTag','"'),o.metadata->>'size') then raise exception 'This picture was made with AI and does not show the exact product'; end if;
  update public.rose_image_references set withdrawn_at=clock_timestamp() where role=p_role and withdrawn_at is null and (p_role='likeness' or product_id=p_product);
  insert into public.rose_image_references(role,product_id,product_name,product_url,asset_id,object_path,etag,size,mimetype,confirmations,note,confirmed_by)
   values(p_role,p.id,p.name,p.url,p_asset,path,btrim(o.metadata->>'eTag','"'),(o.metadata->>'size')::bigint,o.metadata->>'mimetype',confirmed,btrim(p_note),me) returning id into r;
@@ -204,27 +253,28 @@ declare me uuid:=public.rose_image_admin(); begin
 -- Still authorized, and still the same stored file for the same product?
 create or replace function public.rose_image_reference_ok(p_ref public.rose_image_references) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
  select coalesce(p_ref.id is not null and p_ref.withdrawn_at is null and exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=p_ref.object_path and btrim(o.metadata->>'eTag','"')=p_ref.etag and o.metadata->>'size'=p_ref.size::text)
-  and (p_ref.role='likeness' or exists(select 1 from public.shopping_offers p where p.id=p_ref.product_id and p.name=p_ref.product_name and p.url=p_ref.product_url)),false) $$;
+  and (p_ref.role='likeness' or exists(select 1 from public.shopping_offers p where p.id=p_ref.product_id and p.name=p_ref.product_name and p.url=p_ref.product_url) and not public.rose_image_private_copy(p_ref.object_path,p_ref.etag,p_ref.size::text)),false) $$;
 
 -- What may be made for a campaign right now, or the reasons why nothing may.
 create or replace function public.rose_image_plan(p_campaign uuid,p_engine text default null) returns jsonb language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $$
 declare c public.rose_exec_campaigns; p public.shopping_offers; e public.rose_image_engines; product public.rose_image_references; person public.rose_image_references;
- why text[]:='{}'; maker text; host text; ai boolean; people boolean; gate uuid; txt text; begin
+ why text[]:='{}'; maker text; host text; ai boolean; people boolean; brands integer; shops integer; gate uuid; txt text; begin
  select * into c from public.rose_exec_campaigns where id=p_campaign; if not found or c.status='archived' then return jsonb_build_object('allowed',false,'reasons',jsonb_build_array('campaign')); end if;
  select * into p from public.shopping_offers where id=c.product_id;
  if not public.rose_exec_offer_available(to_jsonb(p)) or not coalesce(public.rose_exec_try_same_product(c.product,p),false) then why:=why||'product_changed'::text; end if;
  if not exists(select 1 from public.rose_exec_tasks t where t.campaign_id=c.id and t.kind='creative' and t.status='done') then why:=why||'brief'::text; end if;
  if not exists(select 1 from public.rose_exec_tasks t join public.rose_exec_agents a on a.id=t.agent_id and a.active and a.capability='image' where t.campaign_id=c.id and t.kind='image') then why:=why||'image_agent'::text; end if;
  select * into e from public.rose_image_engines where enabled and (id=p_engine or (p_engine is null and automatic)); if not found then why:=why||'engine'::text; end if;
- -- The catalog's own answer: it also knows brands that are not saved with older products.
- maker:=lower(public.rose_exec_plain_text(public.rose_catalog_brand(c.product_id,c.product->'catalog',c.product->>'url')));
- host:=lower(substring(c.product->>'url' from '^[hH][tT][tT][pP][sS]?://([^/:?#@]+)'));
- select coalesce(bool_and(r.ai_images),true),coalesce(bool_and(r.people),false) into ai,people from public.rose_image_brand_rules r where r.brand=maker or host=r.brand or right(host,length(r.brand)+1)='.'||r.brand;
- if not ai then why:=why||'brand_forbids_ai'::text; end if;
+ maker:=public.rose_image_maker(c.product_id,c.product->'catalog'); host:=public.rose_image_host_key(c.product->>'url');
+ select coalesce(bool_and(r.ai_images),false),coalesce(bool_and(r.people),false),count(*) filter(where r.kind='brand'),count(*) filter(where r.kind='retailer') into ai,people,brands,shops
+  from public.rose_image_brand_rules r where (r.kind='brand' and r.key=maker) or (r.kind='retailer' and public.rose_image_host_matches(host,r.key));
+ if brands=0 then why:=why||'brand_rule_missing'::text; end if; if shops=0 then why:=why||'retailer_rule_missing'::text; end if;
+ if brands+shops>0 and not ai then why:=why||'brand_forbids_ai'::text; end if;
  select * into product from public.rose_image_references r where r.role='product' and r.product_id=c.product_id and r.withdrawn_at is null;
  if not public.rose_image_reference_ok(product) then why:=why||'product_reference'::text; end if;
  select * into person from public.rose_image_references r where r.role='likeness' and r.withdrawn_at is null;
- people:=people and public.rose_image_reference_ok(person);
+ people:=people and brands>0 and shops>0 and public.rose_image_reference_ok(person)
+  and (e.kind is distinct from 'cloudflare' or coalesce((select l.likeness_transfer from public.rose_image_limits l where l.provider='cloudflare'),false));
  if coalesce(e.max_references,0)<(case when people then 2 else 1 end) then why:=why||'engine_references'::text; end if;
  -- The publishing rules link every artwork to one saved likeness, even when it is not used.
  gate:=case when people then person.asset_id else (select a.id from public.rose_exec_assets a join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=a.object_path where a.kind='likeness' order by a.created_at,a.id limit 1) end;
@@ -253,8 +303,11 @@ language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $
 end $$;
 
 -- Queue internals ------------------------------------------------------------------------------------------
+-- A file already stored by an attempt that did not finish is recorded: it stays private and is not removed here.
 create or replace function public.rose_image_release(p_job public.rose_image_jobs,p_status text,p_code text,p_next timestamptz,p_attempts integer) returns void
 language sql security invoker set search_path=pg_catalog,pg_temp as $$
+ insert into public.rose_image_audit(job_id,event,actor,attempt,detail) select p_job.id,'file_left',(select auth.uid()),p_job.attempts,jsonb_build_object('path',o.name,'md5',btrim(o.metadata->>'eTag','"'),'size',o.metadata->>'size')
+  from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=p_job.result_path;
  update public.rose_image_jobs set status=p_status,error_code=p_code,next_attempt_at=coalesce(p_next,next_attempt_at),attempts=p_attempts,finished_at=case when p_status='queued' then null else clock_timestamp() end,
   lease_worker=null,lease_token_hash=null,lease_expires_at=null,deadline_at=null,result_path=null,neurons_reserved=null where id=p_job.id; $$;
 -- Ends one running attempt: another try after a growing delay, or a final failure.
@@ -328,6 +381,17 @@ declare j public.rose_image_jobs; begin
  if j.status not in ('queued','running') then return j.status; end if;
  perform public.rose_image_release(j,'cancelled',j.error_code,null,j.attempts); perform public.rose_image_log(j,'cancelled'); return 'cancelled'; end $$;
 
+-- Stored files that no campaign and no authorized reference uses, for an administrator to look at and remove by
+-- hand in Storage. Nothing here deletes a file.
+create or replace function public.rose_image_leftovers() returns table(path text,size text,stored_at timestamptz,job_id uuid,reason text)
+language plpgsql stable security definer set search_path=pg_catalog,pg_temp as $$ begin
+ perform public.rose_image_admin();
+ return query select o.name::text,o.metadata->>'size',o.created_at,a.job_id,case when o.name like 'generation-tests/%' then 'test pattern' when o.name like 'generation-references/%' then 'product picture not in use' else 'unfinished or refused image' end
+  from storage.objects o left join lateral (select x.job_id from public.rose_image_audit x where x.event='claimed' and x.detail->>'path'=o.name limit 1) a on true
+  where o.bucket_id='rose-executive-assets' and (a.job_id is not null or o.name like 'generation-tests/%' or o.name like 'generation-references/%')
+   and not exists(select 1 from public.rose_exec_assets s where s.object_path=o.name) and not exists(select 1 from public.rose_image_jobs j where j.status='running' and j.result_path=o.name)
+   and not exists(select 1 from public.rose_image_references r where r.object_path=o.name and r.withdrawn_at is null) order by o.created_at,o.name; end $$;
+
 -- Worker functions -----------------------------------------------------------------------------------------
 -- One job at a time per worker identity. The token is returned once and only its hash is stored.
 create or replace function public.rose_image_claim(p_engines text[],p_lease_seconds integer default 120) returns jsonb
@@ -361,10 +425,13 @@ declare me uuid:=public.rose_image_worker(); j public.rose_image_jobs; begin
  if not found or j.lease_worker is distinct from me or j.lease_token_hash is distinct from encode(sha256(convert_to(coalesce(p_token,''),'UTF8')),'hex')
   or (j.status<>'succeeded' and (j.status<>'running' or least(j.lease_expires_at,j.deadline_at)<=clock_timestamp())) then raise exception 'Lease lost' using errcode='55000'; end if;
  return j; end $$;
+-- Also asked right before drawing starts. Pausing stops a held request at once, without using an attempt, unless its
+-- call was already made: that picture is still saved as a draft.
 create or replace function public.rose_image_heartbeat(p_job uuid,p_token text,p_lease_seconds integer default 120) returns text language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
 declare j public.rose_image_jobs:=public.rose_image_held(p_job,p_token); begin
  if p_lease_seconds is null or p_lease_seconds not between 30 and 600 then raise exception 'Choose a lease from 30 to 600 seconds'; end if;
  if j.status<>'running' then return j.status; end if;
+ if j.neurons_reserved is null and (select paused from public.rose_exec_settings where id) then return public.rose_image_defer(j,'paused',clock_timestamp()); end if;
  if not public.rose_image_current(j) then perform public.rose_image_mark_stale(j); return 'stale'; end if;
  update public.rose_image_jobs set lease_expires_at=least(deadline_at,clock_timestamp()+make_interval(secs=>p_lease_seconds)) where id=j.id; return 'running'; end $$;
 -- Called immediately before each provider call. The price is computed here, not by the worker, and counted for
@@ -373,6 +440,7 @@ create or replace function public.rose_image_spend(p_job uuid,p_token text) retu
 declare j public.rose_image_jobs:=public.rose_image_held(p_job,p_token); l public.rose_image_limits; e public.rose_image_engines; cost numeric; used numeric; today date; begin
  if j.status<>'running' then return j.status; end if;
  if j.neurons_reserved is not null then return 'already_spent'; end if;
+ if (select paused from public.rose_exec_settings where id) then return public.rose_image_defer(j,'paused',clock_timestamp()); end if;
  if not public.rose_image_current(j) then perform public.rose_image_mark_stale(j); return 'stale'; end if;
  select * into e from public.rose_image_engines where id=j.engine_id and enabled and kind='cloudflare'; if not found then raise exception 'That image engine is not enabled'; end if;
  select * into l from public.rose_image_limits where provider='cloudflare' for update; today:=public.rose_image_day(clock_timestamp());
@@ -457,15 +525,19 @@ drop policy if exists rose_image_worker_read on storage.objects;
 create policy rose_image_worker_read on storage.objects for select to authenticated using(bucket_id='rose-executive-assets' and public.rose_image_object_allowed(name,false));
 
 -- Refuses test output as artwork, including a copy imported by hand; refuses a file a worker was given a path for
--- unless it arrives through rose_image_complete; and keeps every worker image, or exact copy of one, typed 'ai'.
+-- unless it arrives through rose_image_complete; keeps every worker image, or exact copy of one, typed 'ai'; and
+-- refuses one as a likeness. A copy that was edited, resized or saved again is a different file: only the reviewer
+-- can catch that.
 create or replace function public.rose_image_asset_guard() returns trigger language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
-declare issued boolean:=exists(select 1 from public.rose_image_audit a where a.event='claimed' and a.detail->>'path'=new.object_path); made jsonb; begin
- select j.engine into made from storage.objects o join public.rose_image_jobs j on j.result_md5=btrim(o.metadata->>'eTag','"') and j.result_size::text=o.metadata->>'size'
-  where o.bucket_id='rose-executive-assets' and o.name=new.object_path order by (j.engine->>'kind'='test') desc limit 1;
- if new.object_path like 'generation-tests/%' or made->>'kind'='test' then raise exception 'Test pattern images cannot be used as artwork'; end if;
+declare issued boolean:=exists(select 1 from public.rose_image_audit a where a.event='claimed' and a.detail->>'path'=new.object_path); made boolean; test boolean; begin
+ select coalesce(bool_or(public.rose_image_worker_copy(btrim(o.metadata->>'eTag','"'),o.metadata->>'size')),false),
+  coalesce(bool_or(exists(select 1 from public.rose_image_jobs j where j.engine->>'kind'='test' and j.result_md5=btrim(o.metadata->>'eTag','"') and j.result_size::text=o.metadata->>'size')),false)
+  into made,test from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=new.object_path;
+ if new.object_path like 'generation-tests/%' or test then raise exception 'Test pattern images cannot be used as artwork'; end if;
+ if new.kind<>'campaign_image' and (issued or made) then raise exception 'This image was made with AI and cannot be a reference photo'; end if;
  if issued and (tg_op='INSERT' or new.object_path is distinct from old.object_path)
   and not exists(select 1 from public.rose_image_jobs j where j.result_path=new.object_path and j.status='running' and j.lease_worker=(select auth.uid())) then raise exception 'This file belongs to an unfinished image request'; end if;
- if new.kind='campaign_image' and ((issued and new.image_type is distinct from 'ai') or (made is not null and new.image_type in ('photo','layout'))) then raise exception 'This image was made with AI; its type cannot be changed'; end if;
+ if new.kind='campaign_image' and ((issued and new.image_type is distinct from 'ai') or (made and new.image_type in ('photo','layout'))) then raise exception 'This image was made with AI; its type cannot be changed'; end if;
  return new; end $$;
 drop trigger if exists rose_image_asset_source on public.rose_exec_assets;
 create trigger rose_image_asset_source before insert or update on public.rose_exec_assets for each row execute function public.rose_image_asset_guard();
@@ -474,7 +546,7 @@ do $$ declare f regprocedure; begin
  for f in select p.oid::regprocedure from pg_proc p where p.pronamespace='public'::regnamespace and p.proname like 'rose\_image\_%' loop
   execute format('revoke all on function %s from public,anon,authenticated,service_role',f); end loop;
 end $$;
-grant execute on function public.rose_image_set_brand_rule(text,boolean,boolean,text),public.rose_image_authorize_reference(text,uuid,text,uuid,jsonb,text),public.rose_image_withdraw_reference(uuid),public.rose_image_outlook(uuid),
+grant execute on function public.rose_image_set_brand_rule(text,text,boolean,boolean,text),public.rose_image_leftovers(),public.rose_image_authorize_reference(text,uuid,text,uuid,jsonb,text),public.rose_image_withdraw_reference(uuid),public.rose_image_outlook(uuid),
  public.rose_image_request(text,uuid,bigint,text),public.rose_image_cancel(uuid),
  public.rose_image_claim(text[],integer),public.rose_image_heartbeat(uuid,text,integer),public.rose_image_spend(uuid,text),public.rose_image_fail(uuid,text,text),public.rose_image_complete(uuid,text,jsonb),
  public.rose_image_object_allowed(text,boolean) to authenticated;

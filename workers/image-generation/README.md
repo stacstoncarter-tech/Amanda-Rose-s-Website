@@ -16,13 +16,27 @@ A changed product, withdrawn permission or changed brand rule cancels the reques
 
 | What | Function | Without it |
 |---|---|---|
-| Picture of the exact product, with rights and permission to send it to the provider | `rose_image_authorize_reference('product', …)` after uploading to `generation-references/` | No image of that product |
-| Brand or retailer rule: AI images yes or no, people yes or no | `rose_image_set_brand_rule` | AI images allowed, never with a person |
+| Picture of the exact product, with rights, no person in it, and permission to send it to the provider | `rose_image_authorize_reference('product', …)` after uploading to `generation-references/` | No image of that product |
+| Brand rule: AI images yes or no, people yes or no | `rose_image_set_brand_rule('brand', …)` | No image for that brand |
+| Retailer rule, by web address: the same two answers | `rose_image_set_brand_rule('retailer', …)` | No image for that shop |
 | Likeness photo, with consent for AI use and for sending it to the provider | `rose_image_authorize_reference('likeness', …)` | No person in any image |
 
-The strictest matching rule wins. A person appears only when every matching rule and the likeness consent allow it. `rose_image_outlook(campaign)` says what would be made, or why not. A renamed product or new product link needs its picture confirmed again. Photos stored sideways are refused; save them upright first. There is no page for these permissions yet.
+- **Any matching rule that forbids wins.** People need a yes from the brand rule and from every matching retailer rule. A shop rule alone is never enough.
+- Spelling does not matter: accents, case, spaces, punctuation, trade mark signs, "Inc.", `www.` and full links are all reduced to one form. A name or address that cannot be reduced safely is refused.
+- Saving a rule returns the products it covers. **Check that list**: an empty one usually means a wrong name.
+- `rose_image_outlook(campaign)` says what would be made, or why not. A renamed product or new product link needs its picture confirmed again. Photos stored sideways are refused.
+- There is no page for these permissions yet.
 
-The no-person rule is an instruction to the model, not a guarantee. The reviewer must check for people, and compare every detail of the product.
+## What only a person can catch
+
+- **A changed copy.** The database refuses an exact copy of a private photo as a product picture, and an exact copy of a worker image as a photo, layout or likeness. A copy that was cropped, resized, edited or saved again is a different file, and nothing here recognises it. That covers both a private photo offered as a product picture and an AI image relabelled as a photo.
+- **A person in the result.** The no-person rule is an instruction to the model, not a guarantee.
+- **The product itself.** Compare every detail with the real one.
+
+## Pausing, and files left behind
+
+- Pausing the Executive worker stops new requests and any request whose call has not been made. A call already made is still counted, and its picture is still saved as a draft.
+- If a request ends after its picture was stored, the file stays in the private bucket. It is recorded in the history (`file_left`), and `rose_image_leftovers()` lists every stored file that nothing uses. Nothing is deleted automatically; an administrator removes files in Storage.
 
 ## Engines
 
@@ -42,14 +56,40 @@ Facts read in Cloudflare's documentation on 2026-12-23: 10,000 free neurons a da
 - Every call is counted at full price before it is made and never given back, retries and unknown outcomes included. Default budget 2,000 neurons a day (about 18 images); it cannot be set above 5,000.
 - At the budget, or when Cloudflare says the allowance is used, calls stop until the next UTC day. Waiting requests keep their attempts.
 - A wrong token or account (400 with 6003 or 6111, 401, 403) stops calls for an hour with the code `provider_configuration`. "Paid plan required" switches the engine off.
-- No AI Gateway: its logging would keep prompts and pictures. Without it, Cloudflare states that it does not keep or train on them.
+- No AI Gateway: its logging can keep prompts and pictures.
 - Anything else using the same account or token is not counted here.
 
-**Commercial use:** the model's weights are Apache-2.0. Cloudflare's data page says the customer owns the output, and also that a model may have its own terms; it links to `bfl.ai/legal/terms-of-service`. The owner must read those terms and record it (`terms_confirmation`) before the engine can be enabled.
+### Privacy and rights: what the published terms say
+
+Read on 2026-12-23. This is a summary, not legal advice.
+
+- **Cloudflare's data page:** it does not train on inputs or outputs, and for ordinary requests does not keep them after answering. Exceptions: features that store data, and what it must analyse or keep for legal obligations and its commitments.
+- **Cloudflare's developer platform terms:** the customer keeps the rights in inputs and outputs. Cloudflare **and model providers** may scan both with automated tools for fraud, abuse, security threats and breaches of terms. Third-party models also come under their provider's terms.
+- **Black Forest Labs' terms** (`bfl.ai/legal/terms-of-service`, revised 2026-08-01), which Cloudflare names for this model:
+  - They claim no ownership, but take a perpetual, worldwide, sub-licensable licence over inputs and outputs, **including for training**.
+  - Training can be opted out of by email to the address in the terms. That covers future training only, not what was already used, or kept for safety, security or legal reasons.
+  - Real, identifiable people shown must have consented to the use of the input and output.
+  - Commercial use of the service is restricted, except use of your own output as the terms permit. Output may not be used to train other AI models.
+- **Unclear:** whether the Black Forest Labs terms apply when Cloudflare runs the model, since its weights are published under Apache-2.0. Until that is settled, assume they do for anything private.
+
+**So a likeness photo is not sent.** The database refuses it, whatever consent and rules exist, until the owner has resolved this and sets it themselves in SQL. It is off by default, needs a written note, and no page or function can switch it on:
+
+`update rose_image_limits set likeness_transfer=true, likeness_transfer_note='who decided, on what basis, and when' where provider='cloudflare';`
+
+Product pictures are sent under the same terms. Authorize only pictures whose rights allow that. The engine itself also stays off until the owner records having read these terms (`terms_confirmation`).
 
 Settings: `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN` with permission for Workers AI only. Keep both in the worker's environment, never in the database or this repository. Behind a proxy, also set `NODE_USE_ENV_PROXY=1`.
 
-`tests/db/image-live.sh` makes one real image of a made-up mug in a disposable local database. It refuses to start without explicit settings and stops at 1,000 neurons over all its runs. `--rehearse` runs the same steps with a stand-in.
+`tests/db/image-live.sh` makes one real image of a made-up mug in a disposable local database. It refuses to start without explicit settings and stops at 1,000 neurons over all runs for the account: one run at a time, with its cost written down before the call. `--rehearse` runs the same steps with a stand-in.
+
+## The release check files will say STOP
+
+`executive_publication_verify.sql` compares the database with the release alone. Once this queue is applied it shows **exactly two STOP rows**, and marks the queue's functions for review:
+
+- *Exactly as released: triggers*: `rose_image_asset_source` on `rose_exec_assets`
+- *No unsafe rule on products, administrators or stored files*: `rose_image_worker_insert` and `rose_image_worker_read` on `storage.objects`
+
+Any other STOP row, or anything in those two that does not start with `rose_image_`, is a real problem. Both go away after this queue's rollback. So finish and verify the release first, and roll the queue back before checking or changing the release. `tests/db/image-release-checks.sh` proves this.
 
 ## Database credential: propose, do not create without the owner
 

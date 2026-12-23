@@ -54,6 +54,8 @@ async function runOnce({api,adapter,lease=120,beat=lease*1000/3,limit=20*60000,l
   // The database counts the cost of a call before it is made. Any answer but 'allowed' means: do not call.
   const reserve=async()=>{let v;try{v=await api.rpc('rose_image_spend',held)}catch(e){throw new EngineError(e.lost?'gone':'engine_unavailable')}
    if(v==='already_spent')throw new EngineError('engine_unavailable');if(v!=='allowed'){released=v;throw new EngineError('gone')}note('neurons_reserved')};
+  // A last look before drawing: pausing, or a withdrawn permission, stops the request here.
+  let go;try{go=await api.rpc('rose_image_heartbeat',{...held,p_lease_seconds:lease})}catch(e){throw new EngineError(e.lost?'gone':'engine_unavailable')}if(go!=='running'){released=go;throw new EngineError('gone')}
   // Engines get what they need to draw and nothing else.
   const {prompt,width,height,seed,subject}=job,made=await Promise.race([adapter.generate({prompt,width,height,seed,subject},{signal:stop.signal,references,reserve,answered:status=>note('engine_answered',status)}),ended]);
   const image=normalize(made,{width,height});note('generated');
