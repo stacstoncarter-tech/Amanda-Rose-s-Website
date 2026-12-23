@@ -14,4 +14,7 @@ async function launch(options={}){
  browser.close=async()=>{await close();if(unmocked.length)throw Error('Unmocked Supabase requests: '+[...new Set(unmocked)].join(', '))};
  return browser;
 }
-module.exports={launch,offlineArgs,isApi};
+// Storage's file list for references/, from [[path, bytes]], and the REST filters the pages use on asset rows.
+const fileList=files=>[...files].filter(([path])=>path.startsWith('references/')).map(([path,bytes])=>({name:path.slice(11),id:'object-'+path,metadata:{size:bytes.length,mimetype:'image/png'}}));
+const assetRows=(rows,url)=>rows.filter(row=>['id','kind','object_path'].every(k=>{const v=url.searchParams.get(k);return !v?.startsWith('eq.')||row[k]===v.slice(3)}));
+module.exports={launch,offlineArgs,isApi,fileList,assetRows};

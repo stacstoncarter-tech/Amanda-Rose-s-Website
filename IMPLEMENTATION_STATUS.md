@@ -490,3 +490,33 @@ Live Supabase checks required before release, in order:
 8. Take the test campaign down. Time how long the file's address keeps working, and correct the five-minute statement if needed.
 9. Confirm that a scheduled worker run succeeds afterwards and leaves `rose_exec_worker_failures` empty.
 10. Check one published product page on a preview deployment, in Safari and on an iPhone.
+
+## Creative reference dependency and album links (AR-CREATIVE-REF-1222-11, 2026-12-22)
+
+Based on candidate `2e793bd` and the automatic run's `7a86352` (draft #32), which this extends.
+
+- **Settled, no change:** importing artwork and the publication gate need ONE saved likeness reference. The owner approved storing one likeness privately on 2026-12-22, so this is intended. It supersedes the "REMAINING CONFLICT" note above. A pose reference is optional. The #22 original intake is absent since #27.
+- **IMPLEMENTED:** one shared check, `rose-executive-links.js`, for iCloud, Google Photos and Dropbox links, including encoded, spaced and disguised ones. Email addresses and mentions are allowed. It covers every typed field that Creative Production and Executive Command Center save, plus the ShopMy address and the product search. Notes saved earlier that contain such a link are shown as hidden, and the production brief leaves them out.
+- **Limits:** browser only; **the database does not enforce it.** It does not read links inside image files, other services such as Google Drive, or a share code without its address. Shop Manager, Content Studio and Mobile capture do not use it.
+- **TESTED:** local, synthetic data, Chromium at 390 and 1440 px: `tests/executive-links.test.cjs` and `tests/executive-links-browser.cjs`, which fails on `2e793bd` and on `7a86352`. Node tests 71 of 71; site check and the executive, creative, session, publish and mobile browser suites pass. Database tests were not rerun (no SQL changed). GitHub CI, live Supabase, Safari and iPhone not tested.
+- **DEPLOYED:** no.
+- **VISUALLY VERIFIED:** developer looked at two local screenshots of the refusal (Creative Production at 390 px, Command Center at 1440 px). Not on a preview or a phone.
+
+## Launch with one private likeness (AR-SINGLE-REFERENCE-LAUNCH-1222-15, 2026-12-22)
+
+- **Result:** existing functionality is enough for launch with one saved likeness and iCloud as the photo library. No SQL or gate change was made.
+- **IMPLEMENTED:** two tests, `tests/executive-single-reference.sql` (run by `tests/db/release.sh`) and `tests/executive-single-reference-browser.cjs`, and the guide "Choosing and using the likeness photo" in EXECUTIVE_AGENT.md.
+- **TESTED:** local PostgreSQL 16 with the Supabase STUB and Chromium at 390 and 1440 px, synthetic data. One likeness serves several campaigns and two administrators, and again after a product edit. Anonymous and non-administrator users cannot read, list, change or delete it. Administrators cannot overwrite, move or delete it. Publishing does not copy or reveal it.
+- **Known limits:** saving the same photo again stores another copy. Reloading during an interrupted save leaves an unregistered private file that no page lists. The page accepted the likeness itself as finished artwork; the next section adds a safeguard. Location and camera details in the photo are stored without a warning.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable, no page changed.
+- **NOT TESTED:** live Supabase permissions, storage use and plan limits, a real photo, Safari, iPhone, GitHub CI.
+
+## Private reference photo refused as artwork — 2026-12-23
+
+- **IMPLEMENTED:** `rose-executive-reference.js`, used by Creative Production before artwork is uploaded and by Publish to website before a public name is reserved. It refuses artwork whose SHA-256 equals that of any file in the private `references/` folder, and refuses when the comparison cannot be completed. It reads the file list first and downloads only references of exactly the same size. The review form says the artwork must not be the private reference photo.
+- **Limits:** only an exact copy is found. A cropped, resized or exported-again photo is not, so **the reviewer remains the real safeguard.** Browser only; **the database does not enforce it.** A reference whose file was deleted from Storage can no longer be compared.
+- **TESTED:** local, synthetic data, Chromium at 390 and 1440 px: match, no match, second reference, same size but different bytes, failed comparisons, and sign-out plus a different administrator during the check. Node tests, site check, and the executive, creative, links, single-reference, session, publish and mobile browser suites pass. Database tests were not rerun (no SQL changed).
+- **DEPLOYED:** no.
+- **VISUALLY VERIFIED:** developer looked at local screenshots of the review form and one refusal. Not on a preview or a phone.
+- **NOT TESTED:** Supabase's real file list reply (`POST /storage/v1/object/list/rose-executive-assets`) for a signed-in administrator. If it does not answer as expected, artwork import and publishing are refused, so check it before release.
+- **Post-launch option, not built:** in `rose_exec_release_check`, also refuse when the artwork's Storage eTag and size equal those of any object under `references/`. This would enforce the same exact-copy rule in the database.

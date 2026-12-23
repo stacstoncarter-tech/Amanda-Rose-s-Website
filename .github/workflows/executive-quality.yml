@@ -70,4 +70,8 @@ jobs:
       - run: node tests/executive-mobile-browser.cjs
       - run: node tests/executive-session-browser.cjs
       - run: node --test tests/image-metadata.test.cjs
+      - run: node --test tests/executive-links.test.cjs
+      - run: node --test tests/executive-reference.test.cjs
+      - run: node tests/executive-links-browser.cjs
+      - run: node tests/executive-single-reference-browser.cjs
       - run: node tests/executive-publish-browser.cjs
