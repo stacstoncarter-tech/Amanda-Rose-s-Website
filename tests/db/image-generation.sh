@@ -18,7 +18,10 @@ owner -f database/image_generation_queue_rollback.sql
 owner -f database/image_generation_queue.sql; echo 'PASS installs without superuser rights, reapplies, and rolls back completely when unused'
 # The existing release tests must behave the same with the queue installed.
 for t in executive-publication-release executive-single-reference executive-publication-gate executive-publication-hardening; do out=$(q -f "tests/$t.sql" 2>&1) || { echo "$out"; exit 1; }; ! grep -q '^FAIL' <<<"$out" || { echo "$out"; exit 1; }; echo "PASS $t with the queue installed ($(grep -c '^PASS' <<<"$out") checks)"; done
+# On Supabase every function belongs to postgres, which the release's task checks accept. Match that here.
+q -c 'alter function rose_image_complete(uuid,text,jsonb) owner to postgres'
 node tests/db/image-generation.cjs "$db"
+q -c 'alter function rose_image_complete(uuid,text,jsonb) owner to rose_test_owner'
 jobs=$(q -c 'select count(*) from rose_image_audit'); owner -f database/image_generation_queue_rollback.sql
 [ "$(shape)" = "$before" ] && [ "$(q -c 'select count(*) from rose_image_audit')" = "$jobs" ] && [ "$(q -c "select count(*) from rose_image_jobs where status in ('queued','running')")" = 0 ] || { echo 'FAIL rollback'; exit 1; }
 if q -c 'delete from rose_image_audit' 2>/dev/null; then echo 'FAIL history became editable'; exit 1; fi

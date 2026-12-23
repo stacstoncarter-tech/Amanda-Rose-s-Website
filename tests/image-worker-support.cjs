@@ -10,7 +10,7 @@ async function fakeComfy(){
  const state={mode:'ok',graphs:[],uploads:[],tidied:[],last:null};
  const server=http.createServer(async(q,r)=>{const u=new URL(q.url,'http://x'),data=await body(q),json=v=>{r.setHeader('content-type','application/json');r.end(JSON.stringify(v))};
   if(state.mode==='off'){r.statusCode=500;return r.end('prompt text repeated in an error')}
-  if(u.pathname==='/upload/image'){state.uploads.push(data);return json({name:'rose-reference.img'})}
+  if(u.pathname==='/upload/image'){state.uploads.push(data);return json({name:'rose-reference-0.img'})}
   if(q.method==='POST'&&u.pathname==='/prompt'){state.graphs.push(JSON.parse(data).prompt);return json({prompt_id:'run-'+state.graphs.length})}
   if(q.method==='POST'){state.tidied.push(u.pathname);return json({})}
   if(u.pathname.startsWith('/history/')){const id=u.pathname.split('/').pop();if(state.mode==='hang')return json({});if(state.mode==='error')return json({[id]:{status:{status_str:'error'},outputs:{}}});
@@ -22,4 +22,18 @@ async function fakeComfy(){
   r.statusCode=404;r.end()});
  return {state,server,url:await listen(server)};
 }
-module.exports={fakeComfy,withChunk,listen,body};
+// A STAND-IN for the Cloudflare address: documented answers only, with a drawn picture. Never image generation.
+// mode: ok, jpeg, raw, hang, or [status, code].
+const jpg=require('node:fs').readFileSync(require('node:path').join(__dirname,'fixtures/synthetic-gradient.jpg'));
+async function fakeCloudflare(){
+ const state={mode:'ok',calls:[],salt:0},account='0123456789abcdef0123456789abcdef',token='placeholder-token';
+ const server=http.createServer(async(q,r)=>{const data=await body(q),form=await new Response(data,{headers:{'content-type':q.headers['content-type']||''}}).formData().catch(()=>null);
+  const call={path:decodeURIComponent(q.url),auth:q.headers.authorization,fields:{},images:[]};for(const [k,v] of form||[])if(typeof v==='string')call.fields[k]=v;else call.images.push([k,Buffer.from(await v.arrayBuffer())]);state.calls.push(call);await state.during?.();
+  const json=(status,v)=>{r.statusCode=status;r.setHeader('content-type','application/json');r.end(typeof v==='string'?v:JSON.stringify(v))},m=state.mode;
+  if(m==='hang')return;if(m==='drop')return r.destroy();if(Array.isArray(m))return json(m[0],{success:false,result:null,messages:[],errors:m[1]?[{code:m[1],message:'refused: '+call.fields.prompt}]:[]});
+  if(m==='text')return json(200,'<html>');if(m==='empty')return json(200,{success:true,errors:[],messages:[],result:{}});if(m==='junk')return json(200,{success:true,errors:[],messages:[],result:{image:Buffer.alloc(300,7).toString('base64')}});
+  const n=++state.salt,w=+call.fields.width,h=+call.fields.height,png=encode(w,h,(x,y)=>[x&255,y&255,n&255]);
+  if(m==='raw'){r.setHeader('content-type','image/png');return r.end(png)}json(200,{success:true,errors:[],messages:[],result:{image:(m==='jpeg'?jpg:png).toString('base64')}})});
+ return {state,server,account,token,url:await listen(server)};
+}
+module.exports={fakeCloudflare,jpg,fakeComfy,withChunk,listen,body};

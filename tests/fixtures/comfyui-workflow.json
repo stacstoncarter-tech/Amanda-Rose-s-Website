@@ -1,4 +1,4 @@
-{"id":"comfyui-fixture","model":"fixture-model.safetensors","licence":"Fixture only","nodes":{"prompt":["6","text"],"seed":["3","seed"],"width":["5","width"],"height":["5","height"],"reference":["10","image"],"output":"9"},
+{"id":"comfyui-fixture","model":"fixture-model.safetensors","licence":"Fixture only","nodes":{"prompt":["6","text"],"seed":["3","seed"],"width":["5","width"],"height":["5","height"],"references":[["10","image"]],"output":"9"},
 "workflow":{
 "3":{"class_type":"KSampler","inputs":{"seed":0,"steps":20,"cfg":7,"sampler_name":"euler","scheduler":"normal","denoise":1,"model":["4",0],"positive":["6",0],"negative":["7",0],"latent_image":["5",0]}},
 "4":{"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"fixture-model.safetensors"}},

@@ -2,7 +2,7 @@
 'use strict';
 // Private image worker. It only makes outbound requests and opens no port. See README.md.
 // Log lines hold an event, a job number and a fixed code. Never add prompts, products, paths or error text.
-const {chooseAdapter,EngineError}=require('./adapters.cjs'),{inspect,ImageError,MAX}=require('./png.cjs');
+const {chooseAdapter,EngineError}=require('./adapters.cjs'),{normalize,ImageError,MAX}=require('./png.cjs'),crypto=require('crypto');
 const pause=(ms,signal)=>new Promise(done=>{if(signal?.aborted)return done();const end=()=>{clearTimeout(t);signal?.removeEventListener('abort',end);done()},t=setTimeout(end,ms);signal?.addEventListener('abort',end)});
 class ApiError extends Error{constructor(status,lost){super('api '+status);this.status=status;this.lost=lost}}
 
@@ -44,23 +44,28 @@ async function runOnce({api,adapter,lease=120,beat=lease*1000/3,limit=20*60000,l
   try{if(await api.rpc('rose_image_heartbeat',{...held,p_lease_seconds:lease})!=='running')end('gone')}catch(e){if(e.lost||e.status===403)end('gone')}}})();
  // An engine that ignores the stop signal must not hold the worker.
  const ended=new Promise((_,no)=>stop.signal.addEventListener('abort',()=>no(stop.signal.reason)));ended.catch(()=>{});
- let code;
+ let code,released;
  try{
   if(['id','model','licence','workflow_sha256'].some(k=>job.engine[k]!==adapter[k]))throw new EngineError('engine_mismatch');
   stop.signal.throwIfAborted();
-  let reference;if(job.reference_path)try{reference=await api.download(job.reference_path)}catch{throw new EngineError('reference_unavailable')}
+  const references=[];for(const r of job.references||[]){let b;try{b=await api.download(r.path)}catch{throw new EngineError('reference_unavailable')}
+   if(b.length!==Number(r.size)||crypto.createHash('md5').update(b).digest('hex')!==r.md5)throw new EngineError('reference_unusable');references.push(b)}
   stop.signal.throwIfAborted();
+  // The database counts the cost of a call before it is made. Any answer but 'allowed' means: do not call.
+  const reserve=async()=>{let v;try{v=await api.rpc('rose_image_spend',held)}catch(e){throw new EngineError(e.lost?'gone':'engine_unavailable')}
+   if(v==='already_spent')throw new EngineError('engine_unavailable');if(v!=='allowed'){released=v;throw new EngineError('gone')}note('neurons_reserved')};
   // Engines get what they need to draw and nothing else.
-  const {prompt,width,height,seed,subject}=job,made=await Promise.race([adapter.generate({prompt,width,height,seed,subject},{signal:stop.signal,reference}),ended]);
-  const image=inspect(made,{width,height});note('generated');
+  const {prompt,width,height,seed,subject}=job,made=await Promise.race([adapter.generate({prompt,width,height,seed,subject},{signal:stop.signal,references,reserve}),ended]);
+  const image=normalize(made,{width,height});note('generated');
   try{await api.upload(job.result_path,image.bytes)}catch(e){throw new EngineError('upload_failed')}
   stop.signal.throwIfAborted();
-  const {sha256,md5,size}=image;let done;
-  try{done=await api.rpc('rose_image_complete',{...held,p_result:{engine:adapter.id,model:adapter.model,licence:adapter.licence,workflow_sha256:adapter.workflow_sha256,seed,sha256,md5,size,width,height,product_fingerprint:job.product_fingerprint}})}
+  const {sha256,md5,size,source_sha256,source_type}=image;let done;
+  try{done=await api.rpc('rose_image_complete',{...held,p_result:{engine:adapter.id,model:adapter.model,licence:adapter.licence,workflow_sha256:adapter.workflow_sha256,seed,sha256,md5,size,source_sha256,source_type,width,height,product_fingerprint:job.product_fingerprint}})}
   catch(e){if(e.lost)throw new EngineError('gone');throw new EngineError(e.status>=400&&e.status<500?'result_refused':'upload_failed')}
   note(done.status);return done.status;
  }catch(e){code=e instanceof EngineError||e instanceof ImageError?e.code:'engine_error'}
  finally{beating=false;clearTimeout(timer);signal?.removeEventListener('abort',stopped);end('finished');await beats}
+ if(released){note(released);return released}
  if(code==='gone'){note('lease_lost');return 'lost'}
  let state='unreported';try{state=await api.rpc('rose_image_fail',{...held,p_code:code})}catch(e){if(e.lost)state='lost'}
  note(state,code);return state;
@@ -76,5 +81,5 @@ async function main(env,args){
   if(state==='idle'||state==='offline')await pause(wait,stop.signal)}while(!stop.signal.aborted);
  log({event:'stopped'});
 }
-if(require.main===module)main(process.env,process.argv.slice(2)).catch(e=>{console.error(e instanceof Error&&/^(Missing settings|Set |The cloud|COMFYUI_URL|ROSE_API_URL|The workflow)/.test(e.message)?e.message:'The image worker could not start');process.exitCode=1});
+if(require.main===module)main(process.env,process.argv.slice(2)).catch(e=>{console.error(e instanceof Error&&/^(Missing settings|Set |Only the official|COMFYUI_URL|ROSE_API_URL|The workflow)/.test(e.message)?e.message:'The image worker could not start');process.exitCode=1});
 module.exports={client,runOnce};
