@@ -558,10 +558,6 @@ begin
  return jsonb_build_object('status','ran','enqueued',new_count,'processed',n,'failed',failed);
 end $$;
 
--- Captions drafted earlier called every image digitally generated. The label shown with the image says how it was made.
-update public.rose_exec_tasks set output=jsonb_set(output,'{caption}',to_jsonb(replace(output->>'caption',' Digitally generated product illustration where applicable.',''))),updated_at=clock_timestamp()
- where kind='copy' and output->>'caption' like '% Digitally generated product illustration where applicable.%';
-
 -- Remove quality results and readiness that no valid combined review supports. What was there, including
 -- people's notes, is first copied to the administrator-only activity log; the rollback does not put it back.
 do $$
@@ -577,6 +573,11 @@ begin
   update public.rose_exec_tasks set status='queued',output='{}'::jsonb,reason='No valid combined review; review again',updated_at=clock_timestamp() where id=c.task and status='done';
  end loop;
 end $$;
+
+-- Captions drafted earlier called every image digitally generated. The label shown with the image says how it was made.
+-- After the reset above, whose log entry must hold the old campaign label.
+update public.rose_exec_tasks set output=jsonb_set(output,'{caption}',to_jsonb(replace(output->>'caption',' Digitally generated product illustration where applicable.',''))),updated_at=clock_timestamp()
+ where kind='copy' and output->>'caption' like '% Digitally generated product illustration where applicable.%';
 
 revoke all on function public.rose_exec_worker_failed(uuid,text,text),public.rose_exec_try_same_product(jsonb,public.shopping_offers),public.rose_exec_guard_caller(),public.rose_exec_publication_state(uuid),public.rose_exec_publication_admin(uuid),
  public.rose_exec_evidence_ok(text),public.rose_exec_content(jsonb),public.rose_exec_same_product(jsonb,public.shopping_offers),public.rose_exec_plain_text(text),public.rose_exec_safe_time(text),public.rose_exec_offer_available(jsonb),

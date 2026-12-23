@@ -50,7 +50,7 @@ create or replace function rehearsal.diff(a text,b text) returns setof text lang
  select line||' x'||count(*) from (
   select coalesce(o.tbl,n.tbl)||case when o.pk is null then ' ADDED' when n.pk is null then ' REMOVED' else ' CHANGED '||(select string_agg(k,',' order by k collate \"C\") from jsonb_object_keys(o.row||n.row) k where o.row->>k is distinct from n.row->>k) end as line
   from (select * from rehearsal.snap where step=a) o full join (select * from rehearsal.snap where step=b) n on n.tbl=o.tbl and n.pk=o.pk
-  where o.row is distinct from (n.row-case when o.row is null or o.row ? 'gate_checked_at' or n.row->>'gate_checked_at' is not null then '' else 'gate_checked_at' end)) x group by line order by line collate \"C\" \$f\$;"
+  where o.row is distinct from (n.row-coalesce((select array_agg(k) from unnest(array['gate_checked_at','image_type']) k where o.row is not null and not o.row ? k and n.row->>k is null),'{}'))) x group by line order by line collate \"C\" \$f\$;"
 snap(){ su_ "$1" -c "select rehearsal.take('$2')" >/dev/null; }
 diff_(){ su_ "$1" -c "select rehearsal.diff('$2','$3')"; }
 sum_(){ snap "$1" now; su_ "$1" -c "select md5(string_agg(tbl||n||sum,'' order by tbl)) from rehearsal.sums where step='now'"; }

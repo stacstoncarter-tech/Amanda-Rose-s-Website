@@ -20,9 +20,9 @@ if [ "${1:-}" = --rebuild ]; then # after an intended change to a migration file
  fns "$want" >"$tmp/fn-pre"; fns "proname ~ '^rose_' and not ($want)" >"$tmp/fn-cat"; inv >"$tmp/before" || exit 1
  su_ "$old" -c "select format('  (%L,%L,%L)',p.oid::regprocedure::text,$def,(select string_agg(case when has_function_privilege(r,p.oid,'execute') then 'y' else 'n' end,'' order by o) from unnest(array['anon','authenticated','service_role']) with ordinality u(r,o))) from pg_proc p join pg_namespace s on s.oid=p.pronamespace where p.prokind<>'a' and nspname not in ('pg_catalog','information_schema','auth','storage','rehearsal','cron') and p.proname !~ '^rose_' or nspname='rose_ops' order by p.oid::regprocedure::text collate \"C\"" >"$tmp/fn-ops"
  own "$old" -f $GATE; own "$old" -f $REL; fns "$want" >"$tmp/fn-post"; inv >"$tmp/after"; own "$old" -f $UNREL; own "$old" -f $UNGATE; inv >"$tmp/reverted"
- # Kept after a rollback: allowed before this release only when the history tables exist.
+ # Kept after a rollback: allowed before this release only when the history tables exist (the image type with the reviews).
  sed 's/^[^\t]*\t/  (null,/;s/$/)/' "$tmp/before" >"$tmp/exp-pre"; sed 's/^[^\t]*\t/  (null,/;s/$/)/' "$tmp/after" >"$tmp/exp-post"
- grep -vxFf "$tmp/before" "$tmp/reverted" | sed -E "s/^[^\t]*(rose_exec_(reviews|releases))[^\t]*\t/  ('public.\1',/;s/\$/)/" >>"$tmp/exp-pre"
+ grep -vxFf "$tmp/before" "$tmp/reverted" | sed -E "s/^[^\t]*rose_exec_assets[^\t]*image_type[^\t]*\t/  ('public.rose_exec_reviews',/;s/^[^\t]*(rose_exec_(reviews|releases))[^\t]*\t/  ('public.\1',/;s/\$/)/" >>"$tmp/exp-pre"
  grep -v "^  (\(null\|'public\)" "$tmp/exp-pre" && { echo 'A rollback leaves something unexpected'; exit 1; }
  python3 tests/db/check-files.py "$tmp" && wc -l $PRE $POST; exit; fi
 psql -X -q -U postgres -d "$old" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1
@@ -71,6 +71,9 @@ p 'Distribution not already marked done' "update rose_exec_tasks set status='don
 p 'Exactly as released: columns and constraints' 'create table rose_exec_reviews(id int)' 'an older table with a name this needs'
 p 'Exactly as released: tables and row security' "$(sed -n '/^create table if not exists public.rose_exec_reviews/,/^);/p' $GATE)" 'the first table of a piecewise run, open to visitors'
 p 'Exactly as released: columns and constraints' 'alter table rose_exec_campaigns add gate_checked_at timestamptz' 'the column of a piecewise run'
+p 'Exactly as released: columns and constraints' 'alter table rose_exec_assets add image_type text' 'the image type of a piecewise run'
+v 'Exactly as released: columns and constraints' 'alter table rose_exec_assets drop constraint rose_exec_assets_image_type_check' 'any word allowed as image type'
+v 'Functions are the released versions' "create or replace function rose_public_campaign(p_product uuid) returns jsonb language sql stable security definer as 'select null::jsonb'" 'a changed public answer'
 p 'Roles' "alter role authenticator rename to rose_test_gone" 'the API login role is missing'
 taken="alter table storage.objects owner to $PGUSER; grant select,update on storage.objects to $OWNER"
 [ "$OWNER" = postgres ] && p 'May create storage policies' "$taken; drop policy rose_exec_storage_read on storage.objects" 'no ownership and no earlier policy'

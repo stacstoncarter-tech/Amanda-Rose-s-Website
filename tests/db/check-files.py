@@ -20,7 +20,7 @@ RECORD="""
  ('sum offers',array['public.shopping_offers.id'],$q$select count(*)||' rows, '||coalesce(left(md5(string_agg(md5(x::text),'' order by x.id)),12),'-') from public.shopping_offers x$q$),
  ('sum admins',array['public.shop_admins.user_id'],$q$select count(*)||' rows, '||coalesce(left(md5(string_agg(md5(x::text),'' order by x.user_id)),12),'-') from public.shop_admins x$q$),
  ('sum agents',array['public.rose_exec_agents.id'],$q$select count(*)||' rows, '||coalesce(left(md5(string_agg(md5(x::text),'' order by x.id collate \"C\")),12),'-') from public.rose_exec_agents x$q$),
- ('sum assets',array['public.rose_exec_assets.id'],$q$select count(*)||' rows, '||coalesce(left(md5(string_agg(md5(x::text),'' order by x.id)),12),'-') from public.rose_exec_assets x$q$),
+ ('sum assets',array['public.rose_exec_assets.id'],$q$select count(*)||' rows, '||coalesce(left(md5(string_agg(md5((to_jsonb(x)-'image_type')::text),'' order by x.id)),12),'-') from public.rose_exec_assets x$q$),
  ('sum files',array['storage.objects.id','storage.objects.bucket_id','storage.objects.name','storage.objects.metadata'],$q$select count(*)||' rows, '||coalesce(left(md5(string_agg(md5(concat_ws('|',x.id,x.name,x.metadata)),'' order by x.id)),12),'-') from storage.objects x where bucket_id<>'rose-campaign-public'$q$),
  ('n campaigns',array['public.rose_exec_campaigns.id'],'select count(*) from public.rose_exec_campaigns'),
  ('n tasks',array['public.rose_exec_tasks.id'],'select count(*) from public.rose_exec_tasks'),

@@ -28,9 +28,12 @@ check "$d" $PRE | grep ^RECORD >"$tmp/before"
 
 editor "$d" $GATE >/dev/null && ok 'gate file applied' || bad 'gate file'
 step gate
-same 'gate changes exactly: 2 false ready labels, 3 unreviewed quality results, 3 log entries keeping the old values' "$(diff_ "$d" paused gate)" 'rose_exec_campaigns CHANGED status,updated_at x2
+typed(){ su_ "$d" -c "select public.rose_exec_publication_status(c.id)->>'state'||'/'||(public.rose_exec_publication_status(c.id)->'missing')::text from rose_exec_campaigns c join shopping_offers o on o.id=c.product_id where o.name='Rehearsal full-ready'"; }
+same 'gate changes exactly: 2 false ready labels, 3 unreviewed quality results, 3 log entries keeping the old values, 6 drafted captions' "$(diff_ "$d" paused gate)" 'rose_exec_campaigns CHANGED status,updated_at x2
 rose_exec_events ADDED x3
-rose_exec_tasks CHANGED output,reason,status,updated_at x3'
+rose_exec_tasks CHANGED output,reason,status,updated_at x3
+rose_exec_tasks CHANGED output,updated_at x6'
+same 'the 6 captions lose one sentence and nothing else' "$(su_ "$d" -c "select count(*) from rehearsal.snap a join rehearsal.snap b using(tbl,pk) where a.step='paused' and b.step='gate' and tbl='rose_exec_tasks' and a.row->>'kind'='copy' and replace(a.row->'output'->>'caption',' Digitally generated product illustration where applicable.','')=b.row->'output'->>'caption' and a.row->'output'<>b.row->'output' and (a.row->'output')-'caption'=(b.row->'output')-'caption'")" 6
 same 'the log holds the person'"'"'s note, old status and old label' "$(su_ "$d" -c "select count(*) from rose_exec_events where event='review_gate_reset' and detail like '%checked by a person%' and detail like '%\"quality_status\": \"done\"%' and detail ~ '\"campaign_status\": \"(ready|blocked)\"'")" 3
 same 'verification stops between the two files' "$(overall "$d" $POST)" STOP
 editor "$d" $REL >/dev/null && ok 'release file applied' || bad 'release file'
@@ -49,6 +52,9 @@ same 'products, files, assets, administrators and ledger are untouched by the fi
 diff_ "$d" release firstrun | sed 's/^/   first run: /'
 echo "-- campaigns after the first run: full-ready=$(state 'Rehearsal full-ready'); edited=$(state 'Rehearsal edited')"
 same 'a campaign with complete evidence keeps it and waits for the new review' "$(state 'Rehearsal full-ready')" 'blocked/aff:done cop:done cre:done dis:blocked ima:done qua:blocked'
+same 'its artwork has no recorded type, so it cannot be reviewed yet' "$(typed)" 'incomplete/["image_type"]'
+echo "select public.rose_exec_set_image_type((select (output->>'asset_id')::uuid from public.rose_exec_tasks t join public.rose_exec_campaigns c on c.id=t.campaign_id where t.kind='image' and c.product->>'name'='Rehearsal full-ready'),'layout');" | api=1 s >/dev/null
+same 'recording the type is all it needs before the review' "$(typed)" 'review_required/[]'
 same 'a campaign whose product was edited unnoticed loses its evidence, as the pre-flight warned' "$(state 'Rehearsal edited')" 'blocked/aff:blocked cop:done cre:done dis:blocked ima:blocked qua:blocked'
 same 'verification says PASS after a run' "$(overall "$d" $POST)" PASS
 
@@ -79,7 +85,7 @@ editor "$d" $UNGATE >/dev/null && ok 'gate rolled back' || bad 'gate rollback'
 step ungated
 same 'gate rollback changes no row except the removed column' "$(diff_ "$d" unreleased ungated | grep -v 'CHANGED gate_checked_at x')" ''
 same 'reviews and publication history are kept' "$(su_ "$d" -c "select (select count(*) from rose_exec_reviews)||'/'||(select count(*) from rose_exec_releases)||'/'||(select count(*) from rose_exec_releases where state='down')")" 3/2/2
-same 'only the two history tables are left over' "$(su_ "$d" <<<"begin; drop table rose_exec_releases,rose_exec_reviews; $SHAPE; rollback;")" "$old"
+same 'only the two history tables and the recorded image types are left over' "$(su_ "$d" <<<"begin; drop table rose_exec_releases,rose_exec_reviews; alter table rose_exec_assets drop image_type; $SHAPE; rollback;")" "$old"
 same 'pre-flight refuses to apply again while public files remain' "$(overall "$d" $PRE)/$(check "$d" $PRE | grep -c '^STOP | Public campaign bucket')" STOP/1
 editor "$d" $REL >/dev/null 2>&1 && bad 'release applied without the gate' || ok 'release file refuses without the gate'
 
