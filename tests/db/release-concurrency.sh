@@ -11,12 +11,12 @@ plan(){ api=1 s <<<"with p as materialized (select public.rose_exec_release_prep
 go="select public.rose_exec_release_publish"; out=$(mktemp); trap 'rm -f "$out"' EXIT
 
 c=$(campaign double); r=$(plan "$c"); f=$(echo "select pg_temp.fp('$c');" | s)
-echo "begin; $go('$r','$f')->>'published_at'; select pg_sleep(1); commit;" | api=1 s | grep . >"$out" & held
+: >"$out"; echo "begin; $go('$r','$f')->>'published_at'; select pg_sleep(1); commit;" | api=1 s | grep . >>"$out" & held
 echo "$go('$r','$f')->>'published_at';" | api=1 who=two s >>"$out"; wait
 check 'double publish by two administrators is one publication' "$(sort -u "$out" | wc -l)/$(echo "select count(*) from public.rose_exec_events where campaign_id='$c' and event='website_published';" | s)" 1/1
 
 c=$(campaign prepare)
-echo "begin; select public.rose_exec_release_prepare('$c',pg_temp.fp('$c'))->>'public_path'; select pg_sleep(1); commit;" | api=1 s | grep . >"$out" & held
+: >"$out"; echo "begin; select public.rose_exec_release_prepare('$c',pg_temp.fp('$c'))->>'public_path'; select pg_sleep(1); commit;" | api=1 s | grep . >>"$out" & held
 echo "select public.rose_exec_release_prepare('$c',pg_temp.fp('$c'))->>'public_path';" | api=1 s >>"$out"; wait
 check 'two tabs preparing share one public name' "$(sort -u "$out" | wc -l)" 1
 

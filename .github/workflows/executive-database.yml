@@ -1,10 +1,10 @@
 name: Executive database checks
 on:
   pull_request:
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/social-*', 'supabase/functions/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
   push:
     branches: [main]
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/social-*', 'supabase/functions/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
 permissions:
   contents: read
 jobs:
@@ -39,6 +39,16 @@ jobs:
       - run: sudo apt-get install -y postgresql-client-17 && echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
         continue-on-error: true
       - run: bash tests/db/run.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      - run: bash tests/db/social.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      - run: bash tests/db/social-verify.sh
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'

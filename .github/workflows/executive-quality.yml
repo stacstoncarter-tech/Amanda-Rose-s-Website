@@ -24,6 +24,8 @@ on:
       - 'tests/image-metadata.test.cjs'
       - 'tests/fixtures/product-page-47d59a8.html'
       - 'tests/executive-*'
+      - 'tests/social-*'
+      - 'supabase/functions/**'
       - '.github/workflows/executive-quality.yml'
   push:
     branches: [main]
@@ -50,6 +52,8 @@ on:
       - 'tests/image-metadata.test.cjs'
       - 'tests/fixtures/product-page-47d59a8.html'
       - 'tests/executive-*'
+      - 'tests/social-*'
+      - 'supabase/functions/**'
       - '.github/workflows/executive-quality.yml'
 permissions:
   contents: read
@@ -76,3 +80,5 @@ jobs:
       - run: node tests/executive-single-reference-browser.cjs
       - run: node tests/executive-publish-browser.cjs
       - run: node tests/executive-image-type-browser.cjs
+      - run: node --test tests/social-sender.test.cjs
+      - run: node tests/executive-social-browser.cjs
