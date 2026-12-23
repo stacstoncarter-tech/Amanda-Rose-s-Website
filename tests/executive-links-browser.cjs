@@ -24,6 +24,7 @@ async function open(browser,name,width,state={}){
   const ok=(v,status=200)=>route.fulfill({status,contentType:'application/json',headers,body:JSON.stringify(v)}),task=(kind,status,output)=>({campaign_id:cid,kind,status,output,reason:''});
   if(method==='OPTIONS')return ok(null);
   if(p==='/auth/v1/user')return ok({id:user,email:'qa@example.com'});
+  if(p.endsWith('/rpc/rose_private_image_lookup'))return ok({code:'PGRST202',message:'Could not find the function'},404);
   if(p.endsWith('/shop_admins'))return ok([{user_id:user}]);
   if(p.startsWith('/storage/v1/object/authenticated/'))return route.fulfill({status:200,contentType:'image/png',headers,body:png});
   if(p.includes('/object/list/'))return ok(fileList([...s.assets.map(a=>[a.object_path,png])]));
