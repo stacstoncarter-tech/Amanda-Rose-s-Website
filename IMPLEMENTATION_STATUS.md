@@ -562,3 +562,11 @@ Root cause: Save schedule, Remove scheduling and dragging in the publishing cale
 - DEPLOYED: no. VISUALLY VERIFIED: local desktop browser with synthetic items only.
 - NOT TESTED: Supabase, a phone, Safari, GitHub CI, and the Playwright browser suites (not run; none of them opens this page).
 - NOT COVERED: the database function `rose_advance_schedule_rules()` also publishes recurring drafts. Its fix is separate and has not been applied, so do not add repeat rules until it is.
+
+## Social publishing: dry run only — 2026-12-22
+
+- **IMPLEMENTED:** `scripts/social-dry-run/`, an isolated simulation of approval, scheduling, disclosure, retry and audit rules for Instagram, Facebook, Pinterest and TikTok. It has no network code or live adapter, and no page loads it.
+- **TESTED:** `tests/social-publish.test.cjs`, 25 tests, synthetic data only. Not tested against a real database or any platform. Platform limits are unverified.
+- **DEPLOYED:** no. No social account is connected, and social posting is still not built.
+- **VISUALLY VERIFIED:** not applicable; there is no interface.
+- **Next:** owner decisions in `scripts/social-dry-run/PLATFORM_REQUIREMENTS.md`.
