@@ -1,4 +1,4 @@
-const {launch,fileList}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList,variant}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/executive-creative.html';const browser=await launch();try{
@@ -48,7 +48,7 @@ for(const width of [390,1440]){
  assert(await page.locator('#image-form button').isDisabled());
  const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=20;c.height=20;const x=c.getContext('2d');x.fillStyle='red';x.fillRect(0,0,20,20);return c.toDataURL('image/png').split(',')[1]});
  const file={name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
- const art={...file,buffer:Buffer.concat([file.buffer,Buffer.from('artwork')])};
+ const art={...file,buffer:variant(file.buffer,'artwork')};
  const status=t=>page.waitForFunction(t=>document.querySelector('#status').textContent.includes(t),t,{timeout:8000}).catch(async()=>{throw Error('Expected status "'+t+'", saw "'+await page.locator('#status').textContent()+'"')});
  await page.locator('#reference-file').setInputFiles({name:'broken.png',mimeType:'image/png',buffer:Buffer.from('not an image')});await page.locator('#reference-note').fill('Synthetic image authorization for test only');await page.locator('#reference-confirm').check();await page.locator('#reference-form button').click();await status('“broken.png” was not saved: the image is damaged');assert.equal(calls.length,0);assert.equal(await page.locator('#reference-note').inputValue(),'Synthetic image authorization for test only');
  // A shared-album link in a note is refused before anything is uploaded.

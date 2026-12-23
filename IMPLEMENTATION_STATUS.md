@@ -562,3 +562,12 @@ Root cause: Save schedule, Remove scheduling and dragging in the publishing cale
 - DEPLOYED: no. VISUALLY VERIFIED: local desktop browser with synthetic items only.
 - NOT TESTED: Supabase, a phone, Safari, GitHub CI, and the Playwright browser suites (not run; none of them opens this page).
 - NOT COVERED: the database function `rose_advance_schedule_rules()` also publishes recurring drafts. Its fix is separate and has not been applied, so do not add repeat rules until it is.
+
+## First campaign fixes — 2026-12-23 (branch claude/first-campaign-fixes)
+
+Found by acceptance testing of the released version. No database change.
+
+- IMPLEMENTED: Shop Manager records today's date when a price or currency changes; before, the new price kept the old date and shoppers saw it. Creative Production no longer asks for an untrue statement when the image is a product photo without Amanda, and it asks about permission to use the image. Artwork with location, camera or other hidden data is refused at import; before, only publishing refused it, after the review.
+- TESTED locally, synthetic data: the Shop Manager form, and the Creative Production, single reference, links, session, publishing and image type browser suites at 390 and 1440 px, and all Node tests. Test pictures with bytes after the image were replaced by clean ones.
+- DEPLOYED: no. Independent QA pending.
+- FOUND, not changed: if the campaign photo is also the shop picture, shoppers see it twice. A ShopMy link to another product is accepted, so a person must open it. Saving an unchanged price keeps its earlier date.
