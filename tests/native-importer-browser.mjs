@@ -18,12 +18,18 @@ const manifest=JSON.parse(await readFile(join(extension,'manifest.json'),'utf8')
 manifest.commands={...manifest.commands,_execute_action:{suggested_key:{default:'Ctrl+Shift+Y'}}};
 await writeFile(join(extension,'manifest.json'),JSON.stringify(manifest));
 
+const origin='https://amanda-rose-website.vercel.app';
+const liveVendor=process.env.LIVE_VENDOR_URL;
 const chrome=spawn(chromium.executablePath(),[
  '--no-sandbox','--no-first-run','--no-default-browser-check',
  '--disable-default-apps','--disable-background-networking','--window-size=1320,960',
  '--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',
  '--user-data-dir='+profile,'--disable-extensions-except='+extension,
- '--load-extension='+extension,'about:blank'
+ '--load-extension='+extension,
+ // Backstop: if the fixture ever misses a request, it fails instead of reaching production. Chrome lets a
+ // proxy resolve hosts, so the DNS rule only counts without one.
+ ...(liveVendor?[]:['--no-proxy-server','--host-resolver-rules=MAP '+new URL(origin).hostname+' ~NOTFOUND, MAP *.supabase.co ~NOTFOUND']),
+ 'about:blank'
 ],{stdio:['ignore','ignore','pipe']});
 let chromeLog='';
 chrome.stderr.on('data',d=>{chromeLog=(chromeLog+d).slice(-4500);});
@@ -36,8 +42,6 @@ async function until(fn,label){
  throw Error('Timed out waiting for '+label);
 }
 
-const origin='https://amanda-rose-website.vercel.app';
-const liveVendor=process.env.LIVE_VENDOR_URL;
 const batchMode=process.env.IMPORTER_BATCH==='1' && !liveVendor;
 const vendorTwo='https://vendor-fixture.example/item/second?variant=red&affiliate=fixture';
 const vendor=liveVendor||'https://vendor-fixture.example/item/test-dress?variant=cream&affiliate=fixture';
@@ -59,6 +63,7 @@ try {
  let nextId=0;
  socket.on('message',data=>{
   const response=JSON.parse(data);
+  if(response.method==='Fetch.requestPaused')return void serveFixture(response.params);
   const cb=pending.get(response.id);
   if(!cb)return;
   pending.delete(response.id);
@@ -88,34 +93,49 @@ try {
   if(route.request().url()===vendor)return route.fulfill({contentType:'text/html',body:'<title>'+fixtureName+'</title><h1>Native QA Dress</h1><script type="application/ld+json">'+JSON.stringify(product)+'</script>'});
   return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAIAAAUAASOKph4AAAAASUVORK5CYII=','base64')});
  });
- const fixturePages=new WeakSet();let fixtureNavigationCount=0;
- const serveCandidate=async route=>{
-  const target=new URL(route.request().url());
-  if(target.pathname==='/offer-editor.html'&&route.request().isNavigationRequest()){fixtureNavigationCount++;try{fixturePages.add(route.request().frame().page())}catch{}}
-  if(target.pathname==='/offer-editor.html'||target.pathname.includes('queue.js')||target.pathname.includes('batch-import'))console.log('Fixture resource '+target.pathname);
-  const file=join(app,target.pathname);
-  try{await route.fulfill({body:await readFile(file),contentType:media[extname(file).slice(1)]||'application/octet-stream'});}
-  catch{await route.fulfill({status:404,body:'Fixture resource missing'});}
- };
- if(!liveVendor)await context.route(origin+'/**',serveCandidate);
- if(!liveVendor)await context.route('**/*.supabase.co/**',async route=>{
-  const req=route.request();
-  const url=new URL(req.url());
+ // The extension opens Shop Manager in a new tab whose first navigation can start before Playwright
+ // attaches, so Playwright routes may miss it. Interception on the browser itself covers every tab from
+ // its first request, and sees the exact handoff URL before any page script can clear the fragment.
+ const handoffs=new Map();
+ async function serveFixture({requestId,request,resourceType,frameId}){
+  const url=new URL(request.url);
+  const reply=({status=200,headers={},type='application/json',body=''})=>send('Fetch.fulfillRequest',{requestId,responseCode:status,responseHeaders:Object.entries({'content-type':type,...headers}).map(([name,value])=>({name,value})),body:Buffer.from(body).toString('base64')}).catch(error=>{if(!/InterceptionId/i.test(error.message))throw error;});
+  if(url.origin!==origin)return supabase(request,url,reply);
+  if(resourceType==='Document'){
+   handoffs.set(frameId,[...(handoffs.get(frameId)||[]),request.url+(request.urlFragment||'')]);
+   console.log('Fixture document '+url.pathname);
+  }
+  const body=await readFile(join(app,url.pathname)).catch(()=>null);
+  return body?reply({body,type:media[extname(url.pathname).slice(1)]||'application/octet-stream'}):reply({status:404,type:'text/plain',body:'Fixture resource missing'});
+ }
+ function supabase(req,url,respond){
   const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'authorization,apikey,content-type,prefer','access-control-allow-methods':'GET,OPTIONS,POST,PATCH','access-control-expose-headers':'content-range','content-range':'*/0'};
-  const reply=(json,status=200)=>route.fulfill({status,headers,json});
-  if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+  const reply=(json,status=200)=>respond({status,headers,body:JSON.stringify(json)});
+  if(req.method==='OPTIONS')return respond({status:204,headers});
   if(url.pathname==='/auth/v1/token'){signedIn=true;return reply({access_token:'isolated-token',refresh_token:'isolated-refresh',expires_in:3600});}
   if(url.pathname==='/auth/v1/user')return reply({id:'fixture-admin'});
   if(url.pathname.endsWith('/shop_admins'))return reply([{user_id:'fixture-admin'}]);
-  if(url.pathname.endsWith('/rpc/rose_find_offer_url')){assert.ok(signedIn);const identity=v=>new URL(v).pathname.replace(/\/$/,'');return reply(rows.filter(x=>identity(x.url)===identity(req.postDataJSON().p_url)));}
+  if(url.pathname.endsWith('/rpc/rose_find_offer_url')){assert.ok(signedIn);const identity=v=>new URL(v).pathname.replace(/\/$/,'');return reply(rows.filter(x=>identity(x.url)===identity(JSON.parse(req.postData).p_url)));}
   if(url.pathname.endsWith('/shopping_offers')){
    assert.ok(signedIn);
-   if(req.method()==='POST'){stored={id:'qa-offer-'+(rows.length+1),...req.postDataJSON()};rows.push(stored);return reply([stored]);}
+   if(req.method==='POST'){stored={id:'qa-offer-'+(rows.length+1),...JSON.parse(req.postData)};rows.push(stored);return reply([stored]);}
    return reply(url.searchParams.has('id')?rows.filter(x=>'eq.'+x.id===url.searchParams.get('id')):rows);
   }
   if(url.pathname.endsWith('/rose_offer_catalog'))return reply(rows);
   return reply([]);
- });
+ }
+ if(!liveVendor)await send('Fetch.enable',{patterns:[{urlPattern:origin+'/*'},{urlPattern:'https://*.supabase.co/*'}]});
+ // The URL the extension really opened in this tab, proven to have been answered by the fixture.
+ async function nativeHandoff(editor,prefix){
+  const cdp=await context.newCDPSession(editor);
+  const {targetInfo}=await cdp.send('Target.getTargetInfo');await cdp.detach();
+  const first=handoffs.get(targetInfo.targetId)?.[0];
+  assert.ok(first,'Candidate fixture not intercepted; refusing authentication or save');
+  const url=new URL(first);
+  assert.equal(url.origin+url.pathname,origin+'/offer-editor.html');
+  assert.ok(url.hash.startsWith(prefix),'Native handoff has no '+prefix+' fragment');
+  return JSON.parse(decodeURIComponent(url.hash.slice(prefix.length)));
+ }
  const page=context.pages()[0]||await context.newPage();
  const response=await page.goto(vendor,{waitUntil:'domcontentloaded',timeout:20000});
  if(liveVendor){
@@ -143,26 +163,14 @@ try {
   execFileSync('xdotool',['key','Escape']);
   await until(async()=>!(await send('Target.getTargets')).targetInfos.some(t=>t.url.startsWith('chrome-extension://')&&t.url.endsWith('/popup.html')),'popup closed');
  }
- async function verifyBatchHandoff(editor,beforeNavigationCount) {
+ async function verifyBatchHandoff(editor) {
   editor.on('pageerror',error=>console.error('Editor script error: '+error.message));
   await editor.waitForURL(u=>u.origin===origin&&u.pathname==='/offer-editor.html',{timeout:12000});
   await editor.waitForLoadState('domcontentloaded');
+  const payload=await nativeHandoff(editor,'#rose-batch=');
+  assert.equal(payload.version,1);
+  assert.deepEqual(payload.items.map(x=>x.url),[vendor,vendorTwo]);
   const panel=editor.locator('#capture-batch');
-  // Extension-created tabs may navigate before Playwright attaches context routing.
-  // Never substitute a generated payload: retry only the exact real native URL if
-  // it reached the live read-only page instead of the checked-out fixture.
-  const routed=()=>fixturePages.has(editor)||fixtureNavigationCount>beforeNavigationCount;
-  if(!routed()){
-   const nativeURL=new URL(editor.url());
-   assert.ok(nativeURL.hash.startsWith('#rose-batch='),'Native handoff lost its batch fragment; not a fixture-routing retry');
-   const payload=JSON.parse(decodeURIComponent(nativeURL.hash.slice('#rose-batch='.length)));
-   assert.equal(payload.version,1);
-   assert.deepEqual(payload.items.map(x=>x.url),[vendor,vendorTwo]);
-   console.log('Native batch URL independently verified; first navigation missed fixture interception. Reloading exact handoff against isolated candidate.');
-   await editor.route(origin+'/**',serveCandidate);
-   await editor.reload({waitUntil:'domcontentloaded'});
-  }
-  assert.ok(routed(),'Candidate fixture not intercepted; refusing authentication or save');
   await panel.getByRole('heading',{name:'Review capture batch'}).waitFor({timeout:12000});
   return panel;
  }
@@ -193,10 +201,10 @@ try {
   assert.equal(await until(()=>popupResult(sessionId,"document.querySelector('#name')?.textContent"),'second capture'),'Native QA Second');
   await popupClick(sessionId,'#queue-add');
   await until(async()=>await popupResult(sessionId,"document.querySelector('#queue-count').textContent")==='2','second queued capture');
-  const beforeBatch=fixtureNavigationCount,editorPromise=context.waitForEvent('page');
+  const editorPromise=context.waitForEvent('page');
   await popupClick(sessionId,'#queue-open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
   const editor=await editorPromise;
-  const panel=await verifyBatchHandoff(editor,beforeBatch);
+  const panel=await verifyBatchHandoff(editor);
   assert.equal(await panel.locator('article').count(),2);
   assert.equal(await panel.getByRole('link',{name:'View retailer'}).first().getAttribute('href'),vendor);
   assert.equal(await panel.getByRole('link',{name:'View retailer'}).last().getAttribute('href'),vendorTwo);
@@ -223,10 +231,10 @@ try {
   await page.bringToFront();
   sessionId=await openPopup(page);
   assert.equal(await popupResult(sessionId,"document.querySelector('#queue-count').textContent"),'2');
-  const beforeRepeat=fixtureNavigationCount,repeatPromise=context.waitForEvent('page');
+  const repeatPromise=context.waitForEvent('page');
   await popupClick(sessionId,'#queue-open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
   const repeat=await repeatPromise;
-  const again=await verifyBatchHandoff(repeat,beforeRepeat);
+  const again=await verifyBatchHandoff(repeat);
   await repeat.locator('#workspace').waitFor();
   await again.locator('select').first().selectOption('fashion');
   await again.getByRole('button',{name:'Save selected as drafts'}).click();
@@ -245,6 +253,7 @@ try {
  await popupClick(sessionId,'#open').catch(error=>{if(!/session|target/i.test(error.message))throw error;});
  const editor=await editorPromise;
  await editor.getByRole('heading',{name:'Product captured from vendor'}).waitFor({timeout:12000});
+ if(!liveVendor)assert.equal((await nativeHandoff(editor,'#rose-import=')).url,vendor);
  await editor.getByRole('button',{name:'Use captured product',exact:true}).click();
  await editor.getByText('Sign in to Shop Manager first, then use the captured product.',{exact:true}).waitFor({timeout:8000});
  assert.equal(stored,null);

@@ -4,9 +4,11 @@ on:
     paths:
       - 'extension/product-importer/**'
       - 'offer-editor.html'
+      - 'rose-admin-session.js'
       - 'rose-product-import*.js'
       - 'rose-batch-import*.js'
       - 'tests/importer-batch-browser.cjs'
+      - 'tests/executive-browser-support.cjs'
       - 'tests/native-importer-browser.mjs'
       - 'downloads/amanda-rose-product-importer.zip'
       - '.github/workflows/importer-quality.yml'
@@ -15,9 +17,11 @@ on:
     paths:
       - 'extension/product-importer/**'
       - 'offer-editor.html'
+      - 'rose-admin-session.js'
       - 'rose-product-import*.js'
       - 'rose-batch-import*.js'
       - 'tests/importer-batch-browser.cjs'
+      - 'tests/executive-browser-support.cjs'
       - 'tests/native-importer-browser.mjs'
       - 'downloads/amanda-rose-product-importer.zip'
       - '.github/workflows/importer-quality.yml'

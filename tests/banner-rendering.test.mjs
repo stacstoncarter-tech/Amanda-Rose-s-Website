@@ -203,7 +203,7 @@ async function testViewport(width){
 }
 
 try {
-  browser=await chromium.launch({headless:true,executablePath:process.env.BANNER_CHROMIUM||undefined});
+  browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP *.supabase.co ~NOTFOUND'],executablePath:process.env.BANNER_CHROMIUM||undefined});
   for(const width of [1440,390])await testViewport(width);
 }finally{
   await browser?.close();

@@ -15,6 +15,8 @@ Approved by Stacston Carter on 2026-11-08. This is the required structure for al
 
 shop.html → departments.html → department.html?department=ID → category.html?department=ID&category=ID → optional &subcategory=SLUG → product.html?id=EXISTING_RECORD_ID → external retailer.
 
+While a product has a published campaign, its page shows the approved image, labelled as a photo, an image made from a photo, or AI-generated, beside the retailer photo, and its shop button opens the reviewed ShopMy link (owner decision, 2026-12-22). The retailer link stays on the product record and returns by itself when the campaign ends. No other page changes, and no second product page is created. See EXECUTIVE_AGENT.md, Website publication.
+
 Other discovery paths converge on the same product ID:
 - brands.html → brand.html?brand=SLUG → product.
 - deals.html → discount-codes.html or deals.html?type=sales|freebies|exclusive → product.

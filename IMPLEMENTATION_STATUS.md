@@ -288,3 +288,277 @@ The user approved public release of the shopping highlights and circular photogr
 - Failure logs showed the new-tab destination loaded the sign-in page with no candidate fixture resource trace; likely first-navigation interception race. Updated native test harness to independently verify the exact real extension-generated batch fragment (including both original URLs) and explicitly reload that same native URL through the checked-out fixture if interception was missed. Refuse authentication/save unless fixture interception is observed; do not mask missing payload or candidate rendering failures. Native test and release remain pending until rerun. No app, package, production record, or permission change in this QA fix.
 
 - Rerun 50703811000 passed native single capture but failed batch at second vendor popup reopen: expected one persisted item, observed static initial count zero. Native popup harness now waits for actual capture and queue handlers to be registered after synchronous queue restoration, rather than the static HTML element alone. The exact persisted-count assertions remain unchanged. All release gates still required.
+
+
+### Creative Admin access candidate
+- Private workspace now has an email magic-link sign-in with a same-browser PKCE verifier and a password fallback. Requests prohibit automatic account creation; sessions are verified against `shop_admins` before saving and on reuse. Shared session refresh is serialized where browser locks are supported.
+- Local synthetic test: `node tests/creative-admin-auth.test.cjs` passed. No real link was sent, and the existing Supabase email sender and redirect allowlist have not been exercised. Before rollout, verify the exact production `/executive-creative.html` callback in Supabase Auth configuration and complete an authorized email round trip; do not open private content to anonymous users. No production data or publication gate changes.
+
+### Creative Agent integration — 2026-12-22
+- IMPLEMENTED (branch claude/creative-agent-integration, stacked on PR #21). Sessions: a network failure, 429 or 5xx now locks the page but keeps the stored session; only a definitive rejection or missing `shop_admins` membership clears it. A rotated refresh token is stored before the admin check. A resent link reuses the live PKCE verifier, and a refused resend or stray callback no longer destroys a pending link. Link errors in the URL fragment are reported and removed. Shop Manager and Content Studio renew through the shared session instead of racing other tabs.
+- IMPLEMENTED, intake: retries reuse one storage path; an unconfirmed save can be resumed with the same image without storing it twice while the page stays open; a rejected registration removes its unregistered object; errors name the file and entries are kept. Review: attached, awaiting-review and stale artwork are labelled, and a lost reply is checked against the saved task. Handoff: all six campaign steps, their blocker and the next action are listed. Nothing on this page publishes.
+- TESTED, synthetic data and mocked API only: `tests/creative-admin-auth.test.cjs` (15 new checks; 10 fail against the PR #21 session code, all pass now); `tests/executive-creative-browser.cjs` at 390 and 1440 px, including the password section, email-link callback, non-admin rejection, outage, interrupted uploads and stale revisions, plus both editors. The earlier CI failure was the test filling a password form that is now collapsed; the test opens it as a user would.
+- NOT TESTED: a real sign-in email, the Supabase redirect allowlist, live database or storage, physical devices and Safari. There is no database action to reject or delete a registered draft; unwanted artwork can only be left unattached.
+- DEPLOYED: no. VISUALLY VERIFIED: local Chromium screenshots with synthetic data only. The private operations ledger was unreachable from this session, so no assignment was claimed.
+
+#### Creative Agent integration, QA round 1 fixes — 2026-12-22
+- Independent QA failed commit 47e0be1 on five defects (no path that revealed data without a verified administrator was found). This entry covers the fixes on the same branch.
+- IMPLEMENTED, sessions: auth requests time out after 12 seconds; only the token refresh runs under the cross-tab lock and waiting for it stops after 8 seconds, both treated as temporary failures that keep the page locked. A failed refresh race no longer loses a valid session in browsers without locks.
+- IMPLEMENTED, privacy: signing out, expiry or loss of access in any tab removes private data from Creative Production, Shop Manager and Content Studio. Creative Production rechecks on return from the background and before each download. Sign out works during a stalled request and late replies are ignored. Typed entries survive an outage or expiry in the open page, for the same administrator, and are cleared by a sign-out or a different administrator.
+- IMPLEMENTED, intake: results appear beside the button used with one announcement; file contents must match the declared type; interrupted, refused and replaced uploads leave no duplicate or orphan while the page stays signed in; a lost registration reply is checked before reporting failure; notes typed for another campaign are kept.
+- TESTED, synthetic data and mocked API only: new `tests/executive-session-browser.cjs`, 36 checks, all pass; 34 of them fail against 47e0be1. QA's intake script rerun by the developer: 36/36, previously 29/36. All 58 Node tests, `scripts/check-site.py` and the executive, creative, mobile-capture and importer batch browser suites pass. These browser suites now use a non-existent API host and fail on any unmocked request.
+- KNOWN LIMITS: signing out during an upload can leave one unregistered private file in storage. If the connection is down when an administrator returns to a tab, content already on screen stays until the next action or a successful recheck. Pages that still mishandle outages are listed in the QA round 2 entry.
+- NOT TESTED: independent QA of these fixes, real back/forward cache restores (simulated by event), real sign-in email, live Supabase, Safari and physical devices. DEPLOYED: no. VISUALLY VERIFIED: local Chromium screenshots with synthetic data only.
+
+#### Creative Agent integration, QA round 2 fixes — 2026-12-22
+- Independent QA of 0e4bf25 closed the round 1 defects and found one major and three smaller ones. This entry covers those fixes only, on the same branch.
+- IMPLEMENTED, sessions: expiry is measured on the device's own clock from the token's lifetime, so a wrong clock no longer locks administrators out or makes tabs renew in turn. A token refused by the server is renewed once; if the replacement is refused too, the session ends. A token renewed in the last five seconds is always used before another renewal.
+- IMPLEMENTED, stale actions: an action submitted before a sign-out does not continue after signing back in. This covers every action in Creative Production, Shop Manager (including the capture batch) and Content Studio. A late product import no longer fills the Shop Manager form after a sign-out or for another administrator.
+- IMPLEMENTED, vanished campaigns: entries typed for a campaign that is no longer available are kept and announced, return with it if it reappears, and are cleared with a message when another campaign is chosen.
+- TESTED, synthetic data and mocked API only: 35 new checks in `tests/executive-session-browser.cjs` (71 in total, all pass) covering clocks from two hours slow to two hours fast, clock changes mid-session, short-lived tokens, sessions stored by the previous version and two tabs. All 58 Node tests, `scripts/check-site.py` and the other four browser suites pass.
+- FOLLOW-UPS, not fixed: Executive, Banner Studio, Publishing Calendar, Analytics and feature artwork show no message during an outage. Banner Studio, Catalog, Calendar and Analytics keep private data visible after a sign-out in another tab (same on main); Executive did too until the integration entry at the end of this file. A private file orphaned by a sign-out during an upload is not cleaned up.
+- INDEPENDENT QA of 3598f06: pass with minors; fit to be a release candidate pending live checks. The one minor fixed afterwards: Creative Production, Shop Manager and Content Studio now hide the workspace and clear typed entries at once when a tab learns late, for example after sleeping, that it was signed out and the session replaced. The 390 px outage message reported earlier is not a defect; it is fully readable (0.09 px rounding).
+- TESTED for that fix, by the developer with synthetic data and mocked API only: 20 further checks (91 in total, all pass), including that entries survive a renewal and an expiry for the same administrator. Node, site and other browser suites rerun and pass.
+- TEST HARNESS: `tests/native-importer-browser.mjs` failed in CI when an extension-opened tab started loading before Playwright's route applied and reached the live page read-only. The fixture now intercepts at browser level, which covers a tab's first request, and fixture runs also carry a DNS rule against the live hosts. CORRECTION: behind a proxy that rule alone blocks nothing, because the proxy resolves names; fixture runs now also pass `--no-proxy-server`. Interception is the actual safeguard. Local evidence: 17 of 17 batch runs passed (5 under CPU load), as did two runs that forced a missed Playwright route; with the fixture disabled the test refuses to sign in or save. App and extension package unchanged.
+- NOT TESTED: independent QA of the late sign-out fix, GitHub CI, real sign-in email, live Supabase, Safari and physical devices. DEPLOYED: no. VISUALLY VERIFIED: no new visual review.
+
+### Publication evidence gate — candidate milestone
+- Added private evidence-binding SQL candidate on a dedicated branch. It joins current catalog revision, registered private artwork and likeness objects, and structured affiliate attestation; includes object versions and provenance in the binding. Existing generic output is insufficient for this helper.
+- TESTED: candidate compiled and executed in a rolled-back database transaction; no eligible bindings returned for current campaigns. Positive and mutation fixtures, explicit combined review, legacy RPC and worker integration, CI and release remain pending. Attestation is not independent provider verification. No production migration or publication performed.
+
+### Campaign publication gate — 2026-12-22
+- IMPLEMENTED on branch claude/campaign-publication-gate. MIGRATION NOT APPLIED to production and frontend NOT DEPLOYED. No production database, records or storage were contacted. The private operations ledger was not reachable from this session, so no assignment was claimed there.
+- DEFECT REPRODUCED on a local database: an arbitrary HTTPS image URL plus free-text quality evidence moved a campaign to `ready` with no registered artwork, likeness or review.
+- `database/executive_publication_gate.sql` consolidates the two earlier unapplied candidate files (binding and review, removed here; history retains them). Quality can only be completed by `rose_exec_review_campaign`, called by a signed-in administrator with the fingerprint of the evidence they were shown and four explicit checks. The approval covers product details and revision, creative brief, caption, ShopMy evidence, artwork and likeness. Later changes invalidate it. Triggers also refuse direct table writes that would set `ready`, complete quality without that approval, or complete distribution.
+- Two weaknesses in the earlier candidate were corrected: its binding text varied with the session time zone, and product edits that left `updated_at` unchanged were not detected.
+- BEHAVIOR CHANGE: `rose_exec_record_output` now refuses `image` and `quality`; `affiliate` uses the existing attested path and needs 20 characters of evidence. Trusted automation without a signed-in administrator cannot approve. `tests/executive-agent.sql` expectations changed accordingly.
+- `executive.html` shows live readiness and a review form. The exact private artwork must load before approval is enabled. A missing or failing gate is displayed as unverified, never ready.
+- TESTED locally on PostgreSQL 16 with a Supabase STUB (`bash tests/db/run.sh`), including rollback and reapply, and in Chromium with a mocked API at 390 and 1440 pixels. The new `Executive database checks` workflow targets PostgreSQL 17 and has not run yet.
+- NOT TESTED: hosted Supabase (roles, Storage, PostgREST, pg_cron), live sign-in, concurrent reviewers, physical devices. VISUALLY VERIFIED: NOT CLAIMED.
+- NOT IMPLEMENTED: website publication. The status function returns a preview only. The owner must decide whether reviewed artwork may be copied to public hosting, and whether the shop button uses the ShopMy link or keeps the retailer link with ShopMy shown separately. Social posting remains blocked.
+- Release order: apply the migration (after agent, assets and mobile capture SQL), run `tests/executive-publication-gate.sql` (it rolls back), then deploy the frontend. `database/executive_publication_gate_rollback.sql` restores the previous functions and reopens the defect; pause the worker first.
+
+#### Gate corrections after independent QA — 2026-12-22
+- QA passed the first version with nine minor findings. All were reproduced as failing tests against that version and pass after correction. The migration is still NOT APPLIED to production and the frontend is NOT DEPLOYED.
+- M1: temporary types planted by any signed-in account could run code as the function owner. Gate functions now search `pg_catalog, pg_temp`, and definer code no longer calls the older helpers.
+- M2: every product column a shopper can see is part of the approval (exceptions: homepage placement, and spacing and line breaks inside text). Expired, ended, unknown-status, or withdrawn (public when reviewed) products are not ready. Publishing a reviewed draft keeps its approval, even if saving changes `updated_at`.
+- M3/M5: every task write locks its campaign, closing the gap where a concurrent edit left a stale `ready` label. Review and attachment lock campaign then task. LIMIT: a direct table edit of a task row that a review or attachment is also changing can still be aborted by PostgreSQL as a deadlock; one side fails cleanly.
+- M4: live readiness also needs the quality task completed by that review, no administrator hold, and a reviewer who is still an administrator. The worker never releases a hold; an administrator must.
+- M6: client roles have no privileges on the review sequence. M7: whitespace, including invisible Unicode spacing, is not evidence. M8: a damaged timestamp affects only its own campaign and the worker repairs it. M9: non-administrators get one identical refusal.
+- CONSUMERS MUST USE `rose_exec_publication_status`. The stored `status` label can lag product, storage, expiry or administrator changes until the next worker run, and stays stale while the worker is paused.
+- Accepted behavior: restoring byte-identical evidence can make the same approval valid again until the worker clears it. A product reviewed as a draft, published, then returned to draft remains approved. After an approved product is published with a new `updated_at`, replacing artwork requires reassigning the product, which resets its evidence.
+- SUPERSEDED below: the accepted behavior about reassigning a published product, and the worker-role pre-release check.
+
+#### Gate corrections after QA retest — 2026-12-22
+- Still NOT APPLIED to production and NOT DEPLOYED. Each item failed as a test on the previous version (970971b) and passes now.
+- N1: publishing through the real Shop Manager form rewrites missing text as '', trims it and adds empty price fields, which dropped approval. Product content is now compared after removing those differences. CORRECTION: the ignored differences include line breaks and repeated spaces, which a shopper may be able to see. Homepage placement is not reviewed content; the price-check date is covered below. `tests/editor-publish-payload.cjs` drives the real form for mobile, batch, manual, legacy and undated-price products; the database test replays those exact payloads, with and without an `updated_at` change. An undated price now needs a new review, see below.
+- The migration also redefines `rose_exec_enqueue` and `rose_exec_current_campaign` so that saving without a content change no longer wipes evidence or blocks attaching it. The same private image can be attached again without another upload while the product content is unchanged. A changed product now produces an error naming "Assign to executive".
+- N2: status and queue return `releasable` and `release_blockers`. ANY PUBLISHER MUST USE `releasable`, not `ready` or the stored label. The command center shows them separately.
+- N3: the worker and status functions accept the same callers as the existing executive functions, including a service_role login and a trusted definer wrapper. Reviews still require a signed-in administrator.
+- N4: each worker run rechecks at most 50 ready labels, least recently checked first, using a new `gate_checked_at` column on campaigns. Live status is unaffected.
+- N6: invisible characters do not count as evidence, and at least ten letters or digits are required.
+- FOLLOW-UP, NOT DONE: after any real content change, artwork must be uploaded again even if the image is identical.
+- PRE-RELEASE CHECKS, NOT VERIFIED:
+  1. Before applying, `select jobname,username,command,active from cron.job where command ilike '%rose_exec_tick%';`. After applying, confirm `last_tick` advances on a scheduled run that processes at least one campaign and `cron.job_run_details` shows success.
+  2. List the live columns and triggers of `shopping_offers` (queries are in the migration header) and confirm none changes by itself. Approval covers every column not explicitly excluded, so adding a non-empty column, or having a self-changing one, drops approvals.
+  3. Find out whether anything on production updates `shopping_offers.updated_at` (query in the migration header). Shop Manager does not send it, and the gate does not rely on it.
+  4. After a scheduled run, `select * from public.rose_exec_worker_failures;` should be empty. `last_tick` still advances when individual products fail.
+- NEVER wrap `rose_exec_review_campaign` in a SECURITY DEFINER function: another person's action could then count as the signed-in administrator's review.
+
+#### Gate corrections after third QA pass — 2026-12-22
+- Still NOT APPLIED to production and NOT DEPLOYED. Each defect below failed as a test on the previous version (9b6a97a) and passes now.
+- R1: an administrator or service_role could complete the quality task with `{"review_id":"none"}` and no review. This never made a campaign ready. The check now refuses anything except the valid review's ID, and applying the migration clears stored quality results that no valid review supports.
+- R2: artwork made for a product's previous content could still be attached after an edit that left `updated_at` unchanged. Every refresh now gives the campaign a new revision, later than any artwork registered for it. Saves without a content change still keep evidence. Restoring an archived campaign also needs new artwork.
+- PRICE DATE: shoppers see a recorded price only when it has a valid check date. Adding or removing the date now needs a new review; changing it to another valid date does not. Publishing an older product whose price had no date therefore needs a new review, because the form adds one.
+- Only the homepage placement column is exempt from review; a `featured` value inside catalog data is reviewed.
+- R3: errors while processing one product no longer stop the worker (INCOMPLETE in this version: a product whose catalog data could not be compared still did; see the next section). Failures are kept in `rose_exec_worker_failures`, logged when they start or their error changes, returned as `failed`, and retried after healthy products. A ready label that cannot be rechecked is withdrawn. Permission errors still stop the run because they affect every product.
+- TESTED locally on PostgreSQL 16 with the Supabase STUB, including an install owned by a non-superuser, and in Chromium with a mocked API. NOT TESTED: hosted Supabase, live sign-in, physical devices, and the CI workflow on this commit.
+
+#### Gate corrections after fourth QA pass — 2026-12-22
+- INDEPENDENT QA of 17c2ea7: PASS WITH MINORS. Fit to be a release candidate pending hosted checks. R1 and R2 closed; R3 partly open. This follow-up commit has not been independently tested. Still NOT APPLIED to production and NOT DEPLOYED.
+- F1: a product whose catalog was nested thousands of levels deep stopped every worker run, because it was compared in the query that selects products. That comparison can no longer raise. The product is recorded as failed once per step, is not refreshed on every run, and recovers when its catalog is repaired. The other selection queries in the worker only compare stored columns. The tested cases are failures while creating, refreshing, rechecking and processing a product. Permission errors, statement timeouts and database outages still stop a run.
+- F2: applying the migration clears quality results and ready labels that no valid review supports. Their previous values, including people's notes, are first copied to the administrator-only activity log as `review_gate_reset`. The rollback restores functions, grants and triggers. It does NOT restore those values (they can be put back by hand from the log), evidence cleared by later product refreshes, or the worker failure list.
+- The command center now shows "Assign to executive again" on a campaign whose product changed or that was closed, and says that artwork and ShopMy evidence must be added again. TESTED with a mocked API at 390 and 1440 pixels.
+- FOLLOW-UPS, NOT DONE:
+  1. RESOLVED on the integration branch: when the database refuses artwork, for example because the product changed first, the Creative page removes the unregistered upload. A sign-out during an upload can still leave one private, unregistered file.
+  2. Any price edit requires new artwork, ShopMy evidence and review.
+  3. The activity log can grow when a failing product's error text varies between runs.
+  4. A product with `updated_at = infinity` is refreshed on every run.
+
+### Private bulk image upload candidate — 2026-12-22
+- IMPLEMENTED on branch claude/bulk-image-uploader, new files only: `bulk-upload.html` (noindex, not linked from any page), `rose-image-intake.js` (byte-based type detection, SHA-256, defensive ZIP reader), `rose-image-storage.js` (storage adapter), `rose-bulk-upload.js`, `database/private_image_intake.sql` and its guarded rollback. Existing admin session API is reused unchanged.
+- Accepts JPEG, PNG, WebP and HEIC/HEIF up to 50 MB each, 500 per batch, plus ZIP up to 1 GB without ZIP64. Original bytes, including embedded location data, are stored unchanged. Duplicates are matched by SHA-256 in the batch and by a unique database constraint. An interrupted file restarts from its beginning; partial-file resume is not implemented.
+- TESTED locally with synthetic images: 8 intake unit tests; PostgreSQL 16 role, cap, race, review and rollback tests against a small Supabase stand-in; Chromium at 390 and 1440 CSS pixels against a local HTTP stand-in, comparing stored bytes. The browser test also passed with the PR #21 session file. All 64 `*.test.cjs` tests, the banner rendering test, site checker, three executive browser tests and the importer batch browser test passed.
+- NOT TESTED: real Supabase Storage or Auth, Safari, a physical iPhone or Mac, real camera HEIC files, large batches on a phone, remote CI. iPhone may convert HEIC to JPEG before the page receives it; the page explains this and shows the received format.
+- DEPLOYED: no. The SQL has not been applied to any project, so the page cannot save anything until it is.
+- Limits: the checksum comes from the administrator's browser. The database checks stored size and type but does not recompute the hash, so a consumer must. Rows wait at `pending` for Librarian; no Librarian code exists in this repository and that handoff is unverified. `pending` is not likeness or publication permission.
+- OWNER DECISION before applying: keep originals in website storage (default cap 500 MB, refuses beyond it) or in Google Drive. No Drive connection exists in this code.
+
+#### Bulk upload QA corrections — 2026-12-22
+- Independent QA FAILED commit 5d355da on two database defects, now corrected in this candidate. The storage cap counted declared rather than stored bytes; it now counts the larger of the two, plus objects with no record, and the upload policy refuses a differing recorded size. The rollback deleted the bucket by SQL, which current Supabase Storage blocks; the empty bucket now stays and is removed through the dashboard or Storage API, and reapplying refuses a bucket that is public or has different limits.
+- Also corrected: recovery of a checksum held by a wrong or abandoned reservation, resumed reservations expiring, Storage errors wrapped in HTTP 400, uploads mislabelled Duplicate after a lost reply, progress shown for failed files, missing stall timeout and cancel, noisy screen reader announcements, focus after sign-in, ZIP names without the UTF-8 flag, control-character names, skipped files counting toward 500, records whose stored file is missing, and ZIP entries hidden in extra fields. Found while testing: a double click on Retry could land on Clear list; buttons now stay in place.
+- If the session cannot be confirmed, the batch pauses and keeps its list. If the session has ended, the page asks for sign-in and then continues from the same list.
+- TESTED locally with synthetic images: 10 intake unit tests, PostgreSQL 16 tests with the Storage delete guard, and Chromium at 390 and 1440 CSS pixels with every non-local address blocked. Undoing each correction individually made a test fail. All 66 `*.test.cjs` tests, site checker, banner, executive and importer browser tests passed.
+- NOT TESTED: unchanged from the entry above. Also unverified on a live project: whether Storage rechecks the upload policy with the final size, and whether the migration owner can read `storage.objects` past row-level security, which the cap and completion checks need.
+- LIMITS: a completed original cannot be removed from this page. If its bytes do not match its checksum, reject it in review; reusing that checksum needs the project owner. `service_role` has no access to the intake tables or functions. A Librarian needs read access to the table and bucket plus its own review function; none was added because no consumer exists.
+- DEPLOYED: no. SQL not applied to any project. The storage location decision above is still open.
+
+## Bulk upload QA retest corrections — 2026-12-22
+
+Still a candidate: not deployed, SQL not applied to any live project, no real Supabase, Safari, physical-device or camera-HEIC test, and remote CI has not run.
+
+- **Account change (N1):** the page compares the stored session's user with the one that built the list before every request that needs a token, and when told of a change. If another administrator signed in, active work stops and the list, names and note are cleared. A file already in transfer can leave an unfinished record under the first account; it is never registered under the second.
+- **Missed sign-out (N2):** the stored session is re-read on `pageshow`, `visibilitychange`, `storage` and before a cached token is used. This works with the session file on `main`.
+- **Files with no record (N3):** administrators can delete them, and the page shows how many there are, their size (50 MB assumed when Storage reports none) and a delete button with confirmation. The button handles only files at checksum paths; other names need the Storage dashboard. A completed or reviewed original cannot be deleted. Another administrator's unfinished upload is protected until idle for an hour, but two devices using the *same* account are not protected from each other. `release` now answers `none` or `leftover` when there was no record.
+- **Delete during completion (N4):** `complete` share-locks the Storage object row, so a single-file delete cannot remove a file between the check and the status change (batch deletes: see the next section). The function owner needs UPDATE on `storage.objects` and must bypass row-level security. Supabase's published setup scripts give `postgres` both, and the SQL test runs the functions as an equivalent non-superuser role. Confirm on the live project before applying.
+- **Depends on PR #21's session file (N5):** with `main`'s `rose-admin-session.js`, a temporary sign-in service failure ends the session (the list is kept and upload resumes after signing in), and a list kept that way is not cleared by a later sign-out in another tab, because that file leaves no sign-out marker. Both work with PR #21's file. Merge PR #21 first, or accept this limit; there is no workaround here.
+
+## Bulk upload QA third pass — 2026-12-22
+
+Independent QA of commit `218dfdf`: **pass with minors**, fit to be a release candidate pending the live checks below. The minors are corrected in the commit that adds this section; that commit has not itself been through independent QA.
+
+- **Batch deletes (F1, comment and docs only):** by QA's source reading, Storage's single-file delete locks the object first, but the batch-delete endpoint in tagged versions v1.11 to v1.33 may not. A hand-made batch delete at the exact moment of completion could leave a record without its file. Lookup reports that, and choosing the file again repairs it. This page only uses the single-file endpoint.
+- **Deleting leftovers (F2, F3):** a file now in use or already gone is skipped and the rest are still deleted. Any other failure stops the run. The page then refreshes the count and reports how many were deleted, skipped and left, and why.
+- **Focus (F4):** after an account change, keyboard focus moves to the photo picker, or to the email field if sign-in is needed.
+
+Before release, all of these are required:
+
+1. PR #21's session file is merged first.
+2. On the live project, the migration owner can UPDATE `storage.objects` and bypasses row-level security. Also check the live Storage version (see F1).
+3. One real upload, delete and rollback has been done, and the page has been checked in Safari and on an iPhone.
+4. The owner has chosen where originals are stored: website storage or Google Drive.
+
+## Christmas integration, combined QA and fixes — 2026-12-22
+
+Branch `claude/christmas-integration`: Creative Agent access, publication gate and bulk uploader merged together. Not deployed; no SQL applied to any live project.
+
+- **Combined QA of `64577c1`: not fit for release until D1 is fixed.** Findings:
+  - **D1, major:** after one administrator signed out and another signed in from a second tab, the Executive page still showed the first one's review, and pressing Approve recorded it under the second one's name.
+  - **D2:** that page kept private data and artwork on screen after a sign-out elsewhere.
+  - **D3:** after a product edit, Creative Production showed the combined review as Done and preparation as recorded, although live status was not ready.
+  - **D4 to D6:** the DNS claim above, two missing CI triggers, and screenshots written to the repository root.
+- **D1 and D2, implemented:** the Executive page watches the session. A sign-out or account change, even one noticed late, removes campaign data, typed entries and loaded artwork at once. Every action (approve, reject, assign, assign again, register, retire or reactivate, pause, run) is refused if the verified administrator is not the one the page was drawn for, and one submitted before a sign-out never continues under a later sign-in. Sign out works during a stalled request. Sessions saved by the version on main, which leave no sign-out marker or user id, are recognised by the account in their token. A typed review survives a token renewal, an expiry or an outage for the same administrator while the page stays open and the evidence is unchanged; artwork must be loaded again before approving if the page was hidden.
+- **D3, implemented:** Creative Production asks `rose_exec_publication_queue`. Review and publication count as done only when that live answer agrees; otherwise they read "Not current", or "Unverified" when the function is missing or fails.
+- **Tested** with synthetic data and a mocked API at 390 and 1440 px: 70 new checks in `tests/executive-session-browser.cjs` (161 in total). Node tests, site check, all browser suites, both database suites on local PostgreSQL, and the native importer (three runs of each mode) pass. A copy of combined QA's session script, adjusted because the old review can no longer be clicked, no longer reproduces D1 or D2 against a real local database.
+- **Open:** Mobile capture stays visible after an account change in another tab.
+- **Not tested:** independent QA of these fixes, GitHub CI, live Supabase, real sign-in email, Safari and physical devices.
+
+Release order, compiled by the developer from combined QA's logs and the requirements above; QA should confirm it:
+
+1. Complete the pre-release checks for the publication gate, then apply `database/executive_publication_gate.sql`. In QA's run the current live pages kept working with it, but they have no approval form until step 2.
+2. Release the merged frontend. In QA's run it also worked before the gate was applied, showing readiness as unverified, but the old database then accepted evidence for a changed product, so the database goes first.
+3. Do not apply `database/private_image_intake.sql`. The original-image intake was removed from this candidate (next section).
+4. Complete one real administrator sign-in, one combined review and one scheduled worker run before any campaign is announced as ready.
+
+## Launch candidate: Supabase original intake removed — 2026-12-22
+
+- Owner request (coordination #9 follow-up, approved in session): the original-intake path from PR #22 is removed from this candidate: bulk upload page and scripts, `database/private_image_intake*.sql`, their tests and workflow. PR #22 itself is unchanged. Do NOT apply that SQL. This supersedes the release requirements for it recorded above.
+- Creative page: manual photo selection guidance, a matching line in the production brief, and notes or evidence containing an iCloud link are refused by the page. The database does not enforce this.
+- REMAINING CONFLICT: the existing reference library still stores uploaded reference photos in the private `rose-executive-assets` bucket, and artwork import and the publication gate require one saved likeness reference. A no-storage flow needs a database change and an owner decision. Not done.
+- Publication gate SQL and its rollback are unchanged. No merge, deploy, migration or production access.
+- The account-binding fix (D1 to D6 above) was merged with this removal afterwards. At `cfbaa7f` the candidate did not contain it, so green CI on that commit does not cover D1.
+
+## Website publication of approved campaigns — 2026-12-22
+
+Branch `claude/campaign-website-publishing`, on top of `47d59a8`. Owner decisions used: one authorized likeness may stay in private storage, approved artwork may be public, the shop button uses the ShopMy link, and the retailer link stays on record.
+
+- **IMPLEMENTED:** `database/executive_publication_release.sql` and its rollback, Publish to website / Take down / Public files to remove in Executive Command Center, the campaign view on the existing product page, and the file metadata check. How it works: EXECUTIVE_AGENT.md, Website publication. The gate SQL file is unchanged; the new migration replaces two of its functions, `rose_exec_guard_task` and `rose_exec_publication_status`. "Distribution" now means website only. Social posting is not built.
+- **TESTED** locally with synthetic data only:
+  - PostgreSQL 16 with the Supabase STUB, installed by a non-superuser owner: roles, fingerprint, checksum and overwrite protection, retries, 20 ways to lapse, takedown, replacement, leftover files, 6 two-session races, rollback, refused and successful reapply, and lookups against 10,000 products.
+  - Chromium at 390 and 1440 px with a mocked API: publish, double click, lost replies, partial failures, metadata refusals, takedown, failed deletion, lapse, missing migration, account changes. Nineteen ordinary, failing or malformed lookup answers produced exactly the page content of `47d59a8`; one ordinary page was also compared pixel for pixel.
+- **DEPLOYED:** no. No SQL applied to any live project.
+- **VISUALLY VERIFIED:** by the developer on local screenshots with placeholder images only. Not on a preview deployment, Safari or a phone.
+- **NOT TESTED:** hosted Supabase Storage, Auth or API, real artwork, a real ShopMy link, cache behaviour after deletion, GitHub CI, independent QA.
+
+Limits:
+
+- The metadata check runs in the administrator's browser and the database does not enforce it. It also refuses content credentials (C2PA), which some AI image tools add, so those files need a clean export before review. The review form warns when the artwork is loaded.
+- When an approval lapses, the page changes at once but the public file stays until someone takes it down. Nothing deletes it automatically.
+- The product page asks for the campaign together with the product and waits at most four seconds for it. If the lookup hangs, the page appears that much later.
+- The JSON returned by `rose_exec_review_campaign` still contains the gate file's old `owner_decisions` value. No page shows it.
+- A database owner can remove these guards deliberately.
+
+Live Supabase checks required before release, in order:
+
+1. Finish the publication gate checks and apply the gate first.
+2. `select rolname,rolsuper,rolbypassrls from pg_roles where rolname in ('postgres','authenticator');` The migration owner must bypass row security.
+3. `select has_table_privilege('postgres','storage.objects','UPDATE'),has_table_privilege('postgres','storage.buckets','UPDATE');` Both must be true. Also confirm the owner may create policies on `storage.objects`.
+4. `select policyname,cmd,roles,qual,with_check from pg_policies where schemaname='storage';` No existing policy may let other users list, upload to, change or delete from every bucket.
+5. `select name,metadata->>'eTag',metadata->>'size',metadata->>'mimetype' from storage.objects where bucket_id='rose-executive-assets';` The eTag must be 32 hexadecimal characters, optionally followed by a part count. Otherwise publishing refuses every file.
+6. After applying, publish one test campaign from the real page. This also proves that the API signs in as `authenticator` and that two uploads of the same file get the same eTag. Then confirm that the SQL editor, even when impersonating the administrator, is refused.
+7. Signed out, call `rose_public_campaign` and check that it returns two values only. Check that the public bucket cannot be listed and that the private artwork address does not open.
+8. Take the test campaign down. Time how long the file's address keeps working, and correct the five-minute statement if needed.
+9. Confirm that a scheduled worker run succeeds afterwards and leaves `rose_exec_worker_failures` empty.
+10. Check one published product page on a preview deployment, in Safari and on an iPhone.
+
+## Release-order rehearsal over existing rows (tests only)
+
+- IMPLEMENTED: `tests/db/rehearsal.sh`, run by `tests/db/run.sh`. No migration, rollback or feature file changed.
+- TESTED locally (PostgreSQL 16, Supabase stub, synthetic rows): worker pause and resume around the gate and release files; a held lock, an error before commit and a killed connection in each of the four SQL files; row readback through apply and rollback; dump and restore of the pre-release database.
+- Behaviour confirmed, not changed: reapplying only the gate file leaves a live campaign public while new publishing fails. Rolling back the gate before the release file is accepted; it hides the campaign, leaves the release marked live, and reapplying the gate makes it public again without a new Publish. Keep the documented order: release rollback first.
+- NOT TESTED: hosted Supabase, the live schema, pg_cron, hosted Storage, a production backup or restore.
+- DEPLOYED: no. VISUALLY VERIFIED: not applicable.
+
+## Publication migration: full rehearsal, pre-flight and runbook — 2026-12-22
+
+Branch `claude/migration-rehearsal`, from `2e793bd`, including the PR #35 rehearsal above. No candidate SQL or feature file changed.
+
+- **IMPLEMENTED:** `database/executive_publication_preflight.sql` and `database/executive_publication_verify.sql` (read-only, one statement each), `EXECUTIVE_PUBLICATION_RUNBOOK.md`, and `tests/db/rehearsal-{release,checks,worker,failures}.sh`. The runbook replaces the release order recorded above.
+- **TESTED** locally on PostgreSQL 16 with the Supabase stub and synthetic rows: every row compared around every step; an error and a lost connection after each statement of all four files; each statement outside a transaction; two people applying at once; seven starting states plus PR #20; the worker running, starting or firing on a real pg_cron schedule during the migration; rollback after real use and applying again; and a bad state for every kind of STOP and WAIT in the check files. The rehearsal also found and closed a gap in the pre-flight, which first missed a gate file stopped after its first table.
+- **CORRECTED after independent QA:** both check files passed unsafe access rules, because they looked for known bad patterns. They now compare every rule, grant, trigger, constraint, index, column and view with what the repository creates. Anything different is `STOP`. Rules that the repository does not define are `REVIEW` and block a `PASS` until a person confirms them (see the runbook). The files are generated by `tests/db/check-files.py`. A second QA round found unsafe rules shown as routine, and functions and views that were missed or could change after being confirmed. Now unusual rules get their own warning row or `STOP`; every function with its owner's rights, and every function and view these tables depend on, has its own row; and a confirmation ends when any of them changes. **TESTED:** every state from both QA rounds, plus 1,100 single changes before, 1,771 after the release and 256 after a rollback, none of which passes; clean states pass before, after and after a rollback, also on a database with language sorting rules and on a copy of Supabase's own storage tables. Data-only restore tested, including the circular foreign key warning.
+- **FOUND, not changed:** nothing enforces the rollback order. With the gate rolled back first, a live campaign is hidden, and applying the gate again shows it without a new Publish. Proposed fix, tested on a copy: after `set local lock_timeout` in `executive_publication_gate_rollback.sql`, add `do $$ begin if to_regprocedure('public.rose_exec_release_guard()') is not null then raise exception 'Roll back executive_publication_release.sql first'; end if; end $$;`
+- **CORRECTED:** the PR #35 test failed on CI because its `pg_dump` (16) is older than the server (17). The workflow now installs version 17, and the dump check is skipped if it is still older.
+- **NOT TESTED:** the live schema, hosted Supabase, the SQL editor, PostgreSQL 17 (CI only), any real backup or restore.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable.
+
+## Creative reference dependency and album links (AR-CREATIVE-REF-1222-11, 2026-12-22)
+
+Based on candidate `2e793bd` and the automatic run's `7a86352` (draft #32), which this extends.
+
+- **Settled, no change:** importing artwork and the publication gate need ONE saved likeness reference. The owner approved storing one likeness privately on 2026-12-22, so this is intended. It supersedes the "REMAINING CONFLICT" note above. A pose reference is optional. The #22 original intake is absent since #27.
+- **IMPLEMENTED:** one shared check, `rose-executive-links.js`, for iCloud, Google Photos and Dropbox links, including encoded, spaced and disguised ones. Email addresses and mentions are allowed. It covers every typed field that Creative Production and Executive Command Center save, plus the ShopMy address and the product search. Notes saved earlier that contain such a link are shown as hidden, and the production brief leaves them out.
+- **Limits:** browser only; **the database does not enforce it.** It does not read links inside image files, other services such as Google Drive, or a share code without its address. Shop Manager, Content Studio and Mobile capture do not use it.
+- **TESTED:** local, synthetic data, Chromium at 390 and 1440 px: `tests/executive-links.test.cjs` and `tests/executive-links-browser.cjs`, which fails on `2e793bd` and on `7a86352`. Node tests 71 of 71; site check and the executive, creative, session, publish and mobile browser suites pass. Database tests were not rerun (no SQL changed). GitHub CI, live Supabase, Safari and iPhone not tested.
+- **DEPLOYED:** no.
+- **VISUALLY VERIFIED:** developer looked at two local screenshots of the refusal (Creative Production at 390 px, Command Center at 1440 px). Not on a preview or a phone.
+
+## Launch with one private likeness (AR-SINGLE-REFERENCE-LAUNCH-1222-15, 2026-12-22)
+
+- **Result:** existing functionality is enough for launch with one saved likeness and iCloud as the photo library. No SQL or gate change was made.
+- **IMPLEMENTED:** two tests, `tests/executive-single-reference.sql` (run by `tests/db/release.sh`) and `tests/executive-single-reference-browser.cjs`, and the guide "Choosing and using the likeness photo" in EXECUTIVE_AGENT.md.
+- **TESTED:** local PostgreSQL 16 with the Supabase STUB and Chromium at 390 and 1440 px, synthetic data. One likeness serves several campaigns and two administrators, and again after a product edit. Anonymous and non-administrator users cannot read, list, change or delete it. Administrators cannot overwrite, move or delete it. Publishing does not copy or reveal it.
+- **Known limits:** saving the same photo again stores another copy. Reloading during an interrupted save leaves an unregistered private file that no page lists. The page accepted the likeness itself as finished artwork; the next section adds a safeguard. Location and camera details in the photo are stored without a warning.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable, no page changed.
+- **NOT TESTED:** live Supabase permissions, storage use and plan limits, a real photo, Safari, iPhone, GitHub CI.
+
+## Private reference photo refused as artwork — 2026-12-23
+
+- **IMPLEMENTED:** `rose-executive-reference.js`, used by Creative Production before artwork is uploaded and by Publish to website before a public name is reserved. It refuses artwork whose SHA-256 equals that of any file in the private `references/` folder, and refuses when the comparison cannot be completed. It reads the file list first and downloads only references of exactly the same size. The review form says the artwork must not be the private reference photo.
+- **Limits:** only an exact copy is found. A cropped, resized or exported-again photo is not, so **the reviewer remains the real safeguard.** Browser only; **the database does not enforce it.** A reference whose file was deleted from Storage can no longer be compared.
+- **TESTED:** local, synthetic data, Chromium at 390 and 1440 px: match, no match, second reference, same size but different bytes, failed comparisons, and sign-out plus a different administrator during the check. Node tests, site check, and the executive, creative, links, single-reference, session, publish and mobile browser suites pass. Database tests were not rerun (no SQL changed).
+- **DEPLOYED:** no.
+- **VISUALLY VERIFIED:** developer looked at local screenshots of the review form and one refusal. Not on a preview or a phone.
+- **NOT TESTED:** Supabase's real file list reply (`POST /storage/v1/object/list/rose-executive-assets`) for a signed-in administrator. If it does not answer as expected, artwork import and publishing are refused, so check it before release.
+- **Post-launch option, not built:** in `rose_exec_release_check`, also refuse when the artwork's Storage eTag and size equal those of any object under `references/`. This would enforce the same exact-copy rule in the database.
+
+## Campaign image type and label — 2026-12-23 (branch claude/campaign-image-label)
+
+Root cause: the product page called every campaign image AI-generated, because nothing recorded how it was made. Outcome: an administrator records real photo, layout or AI; the reviewer confirms it; visitors read the matching label.
+
+- IMPLEMENTED: `image_type` on artwork records and `rose_exec_set_image_type` in the gate file; the type is in the fingerprint, the review and the public answer. Import, viewer, review and product pages. The caption template no longer calls every image generated. The check files are regenerated, and also mark a product read rule that contains OR and any owner-rights function that visitors or signed-in users can call and that reaches these tables. A name at the very end of a function body is now followed.
+- TESTED locally on PostgreSQL 16 with the Supabase stub, and in Chromium at 390 and 1440 px, synthetic data: `tests/executive-image-type.sql` and two race tests (each type, missing, invalid and corrected types, direct attempts, old rows, who may record), `tests/executive-image-type-browser.cjs` (each type from import to product page, corrected while live), rollback and second apply keeping the recorded types, and all existing database, rehearsal, Node and executive browser suites.
+- DEPLOYED: no. No migration has been applied to production.
+- VISUALLY VERIFIED: local Chromium screenshots at 390 and 1440 px with synthetic images only. Not on a real device or with a real photo.
+- FOUND, not changed: the timing test "long text is checked quickly" in `tests/executive-links.test.cjs` fails now and then on a busy machine (about 1.7 s against a limit of 1.5 s for 20,000 spaces), also without this change.
+- Not covered: whether a recorded type is true, and PostgreSQL 17, which only CI runs.
+
+## Publishing calendar keeps drafts as drafts — 2026-12-23 (branch claude/calendar-keeps-drafts)
+
+Root cause: Save schedule, Remove scheduling and dragging in the publishing calendar always sent `status:'published'`, so changing a draft's dates published it. Outcome: the calendar changes dates only; Draft or Published is chosen in the item's editor.
+
+- IMPLEMENTED: `publishing-calendar.html` and `rose-schedule-extra.js` send only `publish_at` and `unpublish_at`. An item made a draft in another tab also stays a draft. The schedule form and its messages say so, and dated drafts are labelled "Draft" instead of "Publishes".
+- BEHAVIOUR CHANGE: scheduling a draft in the calendar no longer publishes it. Choose Published in Content Studio or the Shopping Editor.
+- TESTED locally, synthetic data: `tests/publishing-calendar.test.cjs` (content, products and codes; draft and published; save, remove, drag; an older tab). It fails on the previous code. All Node tests and the site check pass. Browser trial of the real page with a fake API: save, remove and drag on drafts.
+- DEPLOYED: no. VISUALLY VERIFIED: local desktop browser with synthetic items only.
+- NOT TESTED: Supabase, a phone, Safari, GitHub CI, and the Playwright browser suites (not run; none of them opens this page).
+- NOT COVERED: the database function `rose_advance_schedule_rules()` also publishes recurring drafts. Its fix is separate and has not been applied, so do not add repeat rules until it is.

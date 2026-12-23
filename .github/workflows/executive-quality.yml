@@ -9,7 +9,20 @@ on:
       - 'extension/product-importer/capture.js'
       - 'scripts/package-safari-shortcut.py'
       - 'rose-executive*.*'
+      - 'rose-admin-session.js'
+      - 'offer-editor.html'
+      - 'rose-batch-import-ui.js'
+      - 'content-editor.html'
+      - 'tests/creative-admin-auth.test.cjs'
       - 'database/executive_agent*.sql'
+      - 'database/executive_publication*.sql'
+      - 'product.html'
+      - 'rose-shopping.js'
+      - 'rose-supabase.js'
+      - 'rose-map.css'
+      - 'rose-image-metadata.js'
+      - 'tests/image-metadata.test.cjs'
+      - 'tests/fixtures/product-page-47d59a8.html'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
   push:
@@ -22,7 +35,20 @@ on:
       - 'extension/product-importer/capture.js'
       - 'scripts/package-safari-shortcut.py'
       - 'rose-executive*.*'
+      - 'rose-admin-session.js'
+      - 'offer-editor.html'
+      - 'rose-batch-import-ui.js'
+      - 'content-editor.html'
+      - 'tests/creative-admin-auth.test.cjs'
       - 'database/executive_agent*.sql'
+      - 'database/executive_publication*.sql'
+      - 'product.html'
+      - 'rose-shopping.js'
+      - 'rose-supabase.js'
+      - 'rose-map.css'
+      - 'rose-image-metadata.js'
+      - 'tests/image-metadata.test.cjs'
+      - 'tests/fixtures/product-page-47d59a8.html'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
 permissions:
@@ -38,6 +64,15 @@ jobs:
       - run: |
           npm install --no-save --no-audit --no-fund playwright@1.57.0
           npx playwright install --with-deps chromium
+      - run: node tests/creative-admin-auth.test.cjs
       - run: node tests/executive-browser.cjs
       - run: node tests/executive-creative-browser.cjs
       - run: node tests/executive-mobile-browser.cjs
+      - run: node tests/executive-session-browser.cjs
+      - run: node --test tests/image-metadata.test.cjs
+      - run: node --test tests/executive-links.test.cjs
+      - run: node --test tests/executive-reference.test.cjs
+      - run: node tests/executive-links-browser.cjs
+      - run: node tests/executive-single-reference-browser.cjs
+      - run: node tests/executive-publish-browser.cjs
+      - run: node tests/executive-image-type-browser.cjs
