@@ -1,6 +1,6 @@
 // Session, privacy and recovery behaviour across real browser tabs, against a stateful fake backend.
 // ROOT=<dir> runs the same checks against another checkout.
-const {launch,isApi}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,isApi,fileList,assetRows}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(process.env.ROOT||path.join(__dirname,'..')),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),KEY='rose_admin_session_v1',C1='123e4567-e89b-12d3-a456-426614174001',C2='123e4567-e89b-12d3-a456-426614174002',REV='2026-12-20T12:00:00Z',NOTE='Synthetic provenance note for tests';
@@ -18,7 +18,7 @@ async function setup({locks=true,viewport,skew=0,life=3600}={}){
   const req=route.request(),u=new URL(req.url()),p=u.pathname,method=req.method(),headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'*','content-range':'*/0'};
   const send=(v,status=200)=>route.fulfill({status,headers,contentType:'application/json',body:JSON.stringify(v)}).catch(()=>{}).then(()=>held?.());let held;
   if(method==='OPTIONS')return send(null);
-  const name=p.endsWith('/token')?u.searchParams.get('grant_type'):p.includes('/storage/')?{POST:'put',DELETE:'delete',GET:'get'}[method]:p.split('/').pop(),token=(req.headers().authorization||'').replace('Bearer ',''),uid=b.ends[token]>Date.now()?b.access[token]:undefined;
+  const name=p.endsWith('/token')?u.searchParams.get('grant_type'):p.includes('/storage/')?p.includes('/object/list/')?'list':{POST:'put',DELETE:'delete',GET:'get'}[method]:p.split('/').pop(),token=(req.headers().authorization||'').replace('Bearer ',''),uid=b.ends[token]>Date.now()?b.access[token]:undefined;
   b.log.push({name,token,method,uid});if(b.hold[name]){const h=b.hold[name];h.caught();await h.until;held=h.replied}
   const queue=b.fault[name],fault=Array.isArray(queue)?queue.shift():queue;
   if(fault==='hang')return;if(fault==='offline')return route.abort('failed');if(typeof fault==='number')return send({message:'fault '+fault},fault);if(fault?.message)return send(fault,400);
@@ -34,13 +34,14 @@ async function setup({locks=true,viewport,skew=0,life=3600}={}){
   if(name==='rose_exec_release_problems')return ok({files:b.problems||[],next:null});
   if(name==='rose_exec_release_prepare')return ok({release_id:'r1',state:'preparing',source_path:'campaigns/art.png',public_path:'d'.repeat(64)+'.png',size:png.length,mimetype:'image/png'});
   if(name==='rose_exec_release_publish')return ok({state:'live',replaced:[]});if(name==='rose_exec_release_takedown')return ok({state:'down',public_path:'e'.repeat(64)+'.png'});
+  if(name==='list')return ok(fileList([...b.objects].map(([k,o])=>[k,o.body])));
   if(p.includes('/storage/')){const key=decodeURIComponent(p.split('rose-executive-assets/')[1]);
    if(name==='put'){if(b.objects.has(key))return ok({statusCode:'409',error:'Duplicate',message:'exists'},400);b.objects.set(key,{body:req.postDataBuffer(),type:req.headers()['content-type']});return ok({})}
    if(name==='delete'){if(b.assets.some(a=>a.object_path===key))return ok({message:'Object not found'},400);b.objects.delete(key);return ok({})}
    const o=b.objects.get(key);return route.fulfill({status:200,headers,contentType:o.type,body:o.body}).catch(()=>{})}
   if(name==='rose_exec_register_asset'){const j=body(),known=b.assets.find(a=>a.object_path===j.p_path);if(known)return ok(known.id);b.asset(j.p_kind,j.p_campaign,j.p_note,j.p_path);return ok('id')}
   if(name==='rose_exec_attach_asset'){const j=body();Object.assign(b.tasks.find(t=>t.campaign_id===j.p_campaign&&t.kind==='image'),{status:'done',output:{asset_id:j.p_asset}});return ok(null)}
-  if(name==='rose_exec_campaigns')return ok(b.campaigns);if(name==='rose_exec_assets')return ok(b.assets);if(name==='rose_exec_tasks')return ok(b.tasks);
+  if(name==='rose_exec_campaigns')return ok(b.campaigns);if(name==='rose_exec_assets')return ok(assetRows(b.assets,u));if(name==='rose_exec_tasks')return ok(b.tasks);
   if(name==='rose_exec_publication_queue')return b.gates?ok(body().p_campaigns.map(id=>b.gates[id]||{campaign_id:id,ready:false,approved:false,state:'incomplete',missing:['image']})):ok({code:'PGRST202',message:'Could not find the function'},404);
   if(name==='rose_exec_settings'){if(method==='PATCH')Object.assign(b.settings,body());return ok([b.settings])}
   if(name==='rose_exec_agents'){if(method==='PATCH')Object.assign(b.agents[1],body());return ok(b.agents)}
@@ -54,7 +55,7 @@ async function setup({locks=true,viewport,skew=0,life=3600}={}){
   return route.fallback();
  });
  await context.route('**/api/product-preview',async route=>{await sleep(b.delay.preview||0);await route.fulfill({json:{name:'typed late import',brand:'Brand'}}).catch(()=>{})});
- b.asset=(kind,campaign,note,object_path='x/'+b.assets.length+'.png')=>{b.assets.push({id:'id'+(b.assets.length+1),object_path,kind,campaign_id:campaign,source_note:note,source_revision:campaign?REV:null,created_at:REV});if(!b.objects.has(object_path))b.objects.set(object_path,{body:png,type:'image/png'})};
+ b.asset=(kind,campaign,note,object_path=(campaign?'campaigns/':'references/')+b.assets.length+'.png')=>{b.assets.push({id:'id'+(b.assets.length+1),object_path,kind,campaign_id:campaign,reference_id:campaign?'id1':null,source_note:note,source_revision:campaign?REV:null,created_at:REV});if(!b.objects.has(object_path))b.objects.set(object_path,{body:campaign?png:Buffer.concat([png,Buffer.from('likeness')]),type:'image/png'})};
  b.asset('likeness',null,'PRIVATE LIKENESS NOTE');
  b.page=async(name='executive-creative.html',signedIn=true,age=3600000)=>{const page=await context.newPage();if(skew)await page.clock.install({time:Date.now()+skew});page.errors=[];page.on('pageerror',e=>page.errors.push(e.message));page.on('dialog',d=>d.accept());if(signedIn){await page.goto(base+'rose-executive.css');await page.evaluate(([k,v])=>localStorage.setItem(k,v),[KEY,JSON.stringify({...b.issue('one'),expires_at:Date.now()+age,email:'one@x.test'})])}await page.goto(base+name);return page};
  return b;
@@ -233,6 +234,16 @@ for(const width of [390,1440]){
   const page=await executive(b),free=hold(b,step);await actions.publish(page);await free.reached;const before=writes(b);
   await page.click('#logout');await shut(page);await signIn(page,'two@x.test');await open(page);await says(page,'Signed in.');free();await page.click('#refresh');await says(page,'Updated and verified.');
   assert.deepEqual(writes(b),before);assert.equal(before.at(-1),step+' by one');
+ });
+ // The comparison with the private reference photos belongs to the administrator who started it.
+ for(const step of ['list','get'])check('Executive '+width+'px: a sign-out while artwork is compared ('+step+') publishes nothing',at,async b=>{
+  b.objects.set('references/0.png',{body:Buffer.from(png).fill(1,png.length-1),type:'image/png'});const page=await executive(b);let free;
+  if(step==='get'){const list=hold(b,'list');await actions.publish(page);await list.reached;free=hold(b,'get');list();await free.reached}else{free=hold(b,'list');await actions.publish(page);await free.reached}
+  await page.click('#logout');await shut(page);await signIn(page,'two@x.test');await open(page);await says(page,'Signed in.');free();await page.click('#refresh');await says(page,'Updated and verified.');assert.deepEqual(writes(b),[]);
+ });
+ for(const step of ['list','get'])check('Creative '+width+'px: a sign-out while artwork is compared ('+step+') saves nothing',at,async b=>{
+  b.objects.set('references/0.png',{body:Buffer.from(png).fill(1,png.length-1),type:'image/png'});const page=await b.page();await open(page);const free=hold(b,step);await artwork(page);await free.reached;
+  await page.click('#logout');await shut(page);await signIn(page,'two@x.test');await open(page);await says(page,'Signed in.');free();await sleep(200);assert.deepEqual(writes(b),[]);assert.equal(b.count('rose_exec_register_asset'),0);assert.equal(b.assets.length,1);
  });
  check('Executive '+width+'px: artwork still loading at sign-out is never shown',at,async b=>{
   const page=await executive(b,false),free=hold(b,'get');await page.locator(card).getByRole('button',{name:'Load private artwork'}).click();await free.reached;

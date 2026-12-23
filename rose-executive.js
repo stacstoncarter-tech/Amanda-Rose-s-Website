@@ -51,11 +51,20 @@ async function removeAll(paths){
  const now=await publicProblems();return now?now.files.filter(f=>paths.includes(f.path)).length:paths.length;
 }
 const cached='Copies already loaded by browsers or the delivery network can last about five more minutes.';
+// Artwork may have been saved before Creative Production checked it, or another way, so it is compared again here.
+async function isReference(path,blob){
+ const [art]=await request('rose_exec_assets?select=reference_id&kind=eq.campaign_image&object_path=eq.'+encodeURIComponent(path));
+ const [own]=await request('rose_exec_assets?select=object_path&kind=eq.likeness&id=eq.'+encodeURIComponent(art.reference_id));
+ return window.RoseReferenceCheck.matches(blob,own.object_path,{read:privateArtwork,
+  list:body=>call('/storage/v1/object/list/rose-executive-assets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},r=>{if(!r.ok)throw Error('File list unavailable');return r.json()})});
+}
 // Reserve a name, upload the reviewed bytes, then let the database compare both files and publish. Every
 // step can be repeated: a retry continues the same reservation and never overwrites a file.
 async function publishCampaign(id,fingerprint,path){
- const blob=await privateArtwork(path),{type,found}=await extras(blob);
+ const mine=epoch,blob=await privateArtwork(path),{type,found}=await extras(blob);alive(mine);
  if(found.length)throw Error('Not published. '+extrasText(found));
+ let same;try{same=await isReference(path,blob)}catch(e){alive(mine);throw Error('Not published. The artwork could not be compared with the private reference photos, so nothing was made public. Try again.')}
+ alive(mine);if(same)throw Error('Not published. The artwork is identical to a private reference photo. Reject this campaign, then import the finished artwork in Creative Production.');
  const plan=await rpc('release_prepare',{p_campaign:id,p_fingerprint:fingerprint});
  if(plan.state!=='live'){
   if(plan.source_path!==path||plan.size!==blob.size||plan.mimetype!==type)throw Error('Not published. The stored file does not match the reviewed artwork; refresh and review it again.');
@@ -130,7 +139,7 @@ function gatePanel(c){
  const form=text('form','','review'),load=text('button','Load private artwork','secondary'),img=document.createElement('img');load.type='button';img.alt='Private campaign artwork under review';img.hidden=true;
  const approve=text('button','Approve campaign'),reject=text('button','Reject','secondary');approve.type=reject.type='button';approve.disabled=true;
  const warning=text('p','','note');load.onclick=async()=>{load.disabled=true;try{const {url,blob}=await artwork(v.artwork_path);img.src=url;await img.decode();img.hidden=false;approve.disabled=false;try{const {found}=await extras(blob);warning.textContent=found.length?extrasText(found):''}catch(e){warning.textContent='This file cannot be published: '+e.message}}catch(e){load.disabled=false;await report(e)}};
- form.append(load,img,warning);const boxes={};
+ form.append(load,img,warning,text('p','The artwork must not be the private reference photo. Publishing refuses an exact copy, but not one that was cropped, resized or exported again, so compare them yourself.'));const boxes={};
  for(const [k,label] of Object.entries(checks)){const l=text('label','','exec-check'),i=document.createElement('input');i.type='checkbox';i.name=k;boxes[k]=i;l.append(i,document.createTextNode(label));form.append(l)}
  const l=text('label','What did you check?'),note=document.createElement('textarea');note.name='evidence';note.minLength=20;note.maxLength=1500;l.append(note);
  const key=c.id+' '+g.fingerprint,draft=drafts.get(key);if(draft){note.value=draft.evidence;for(const k of draft.checked)boxes[k].checked=true;d.open=true}

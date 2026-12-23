@@ -1,6 +1,6 @@
 // One saved likeness through the real Creative Production page: two administrators, two campaigns, a product
 // edit, lost replies, a second save and the size limit. One shared synthetic backend; no real image or link.
-const {launch}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64'),limit=10485760;
@@ -23,8 +23,9 @@ async function admin(browser,width,s,who){
   if(p.endsWith('/rose_exec_tasks'))return ok([first,second].flatMap(id=>['creative','image'].map(kind=>({campaign_id:id,kind,status:'blocked',reason:''}))));
   if(p.endsWith('/rose_exec_publication_queue'))return ok([]);
   if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
+  if(p.includes('/object/list/'))return s.broken==='list'?route.abort('failed'):s.broken==='refused'?ok({message:'no'},403):ok(fileList(s.objects));
   const name=decodeURIComponent(p.split('/rose-executive-assets/')[1]||'');
-  if(name&&method==='GET'){s.reads.push(name);return route.fulfill({status:200,contentType:'image/png',headers,body:s.objects.get(name)})}
+  if(name&&method==='GET'){s.reads.push(name);if(s.broken==='read'&&name.startsWith('references/'))return ok({message:'boom'},500);return route.fulfill({status:200,contentType:'image/png',headers,body:s.objects.get(name)})}
   if(name&&method==='POST'){assert.equal(req.headers()['x-upsert'],'false');if(s.objects.has(name))return ok({statusCode:'409',error:'Duplicate',message:'exists'},400);s.objects.set(name,req.postDataBuffer());return s.lost('upload')?route.abort('failed'):ok({Key:name})}
   if(p.endsWith('/rose_exec_register_asset')){const b=req.postDataJSON();if(s.lost('refused'))return ok({message:'unavailable'},503);assert(s.objects.has(b.p_path));
    let a=s.assets.find(a=>a.object_path===b.p_path);if(!a)s.assets.push(a={id:'asset-'+(s.assets.length+1),object_path:b.p_path,kind:b.p_kind,campaign_id:b.p_campaign,reference_id:b.p_reference,source_revision:b.p_campaign&&s.revision[b.p_campaign],source_note:b.p_note,created_by:who,created_at:new Date().toISOString()});return s.lost('register')?route.abort('failed'):ok(a.id)}
@@ -36,8 +37,8 @@ async function admin(browser,width,s,who){
  // The list is read again after each save.
  const listed=()=>page.waitForFunction(n=>document.querySelectorAll('#likeness option').length===n,1+s.likeness().length,{timeout:8000});
  return {page,open,listed,
-  async reference(f,text='Reference saved privately.'){await page.locator('#reference-file').setInputFiles(f);await page.locator('#reference-note').fill(note);await page.locator('#reference-confirm').check();await press('reference-form',text)},
-  async artwork(campaign,f){await page.selectOption('#campaign',campaign);await listed();await page.selectOption('#likeness',s.likeness()[0].id);await page.locator('#image-file').setInputFiles(f);await page.locator('#image-note').fill('Synthetic artwork made with the saved likeness');await press('image-form','Image stored privately')},
+  async reference(f,text='Reference saved privately.',type='likeness'){await page.selectOption('#reference-type',type);await page.locator('#reference-file').setInputFiles(f);await page.locator('#reference-note').fill(note);await page.locator('#reference-confirm').check();await press('reference-form',text)},
+  async artwork(campaign,f,text='Image stored privately'){await page.selectOption('#campaign',campaign);await listed();await page.selectOption('#likeness',s.likeness()[0].id);await page.locator('#image-file').setInputFiles(f);await page.locator('#image-note').fill('Synthetic artwork made with the saved likeness');await press('image-form',text)},
   async close(){assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);await ctx.close()}};
 }
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await launch();try{
@@ -45,7 +46,7 @@ async function admin(browser,width,s,who){
  const pickers=fs.readFileSync(path.join(root,'executive-creative.html'),'utf8').match(/<input[^>]*type="file"[^>]*>/g);assert.equal(pickers.length,2);assert(!pickers.some(x=>/\b(multiple|webkitdirectory)\b/.test(x)));
  assert(!/type="file"/.test(fs.readFileSync(path.join(root,'executive.html'),'utf8')));
  const users=fs.readdirSync(root).filter(f=>/\.(js|html)$/.test(f)&&fs.readFileSync(path.join(root,f),'utf8').includes('rose-executive-assets'));assert.deepEqual(users.sort(),['rose-executive-creative.js','rose-executive.js']);
- assert(fs.readFileSync(path.join(root,'rose-executive.js'),'utf8').split('rose-executive-assets').length===2);
+ assert.deepEqual(fs.readFileSync(path.join(root,'rose-executive.js'),'utf8').match(/[\w/]*rose-executive-assets/g),['/storage/v1/object/authenticated/rose-executive-assets','/storage/v1/object/list/rose-executive-assets'],'the Command Center only reads the private bucket');
  console.log('PASS no page has a bulk upload; one script writes to the private bucket, one file at a time');
  for(const width of [390,1440]){
   const s=backend(),one=await admin(browser,width,s,'one');
@@ -68,9 +69,15 @@ async function admin(browser,width,s,who){
   // An interrupted save resumes with the same file while the page stays open. After a reload it starts again, and the first file stays behind unregistered.
   s.lose={refused:2};await one.reference(file('new.png','new'),'press save again to finish');assert.equal(s.kept().length,4);await one.reference(file('new.png','new'));assert.equal(s.kept().length,4);assert.equal(s.likeness().length,4);
   s.lose={refused:2};await one.reference(file('late.png','late'),'press save again to finish');await one.open();await one.reference(file('late.png','late'));assert.equal(s.kept().length,6);assert.equal(s.likeness().length,5);
-  // Nor does it notice when the likeness itself is chosen as finished artwork; only the reviewer can.
-  await one.artwork(second,file('likeness.png'));assert.equal(s.assets.at(-1).kind,'campaign_image');assert(s.objects.get(s.assets.at(-1).object_path).equals(png));
-  console.log('PASS '+width+'px documented limits: saving again after success stores another copy; a reload during an interrupted save leaves a spare file; the likeness is accepted as artwork');
+  console.log('PASS '+width+'px documented limits: saving again after success stores another copy; a reload during an interrupted save leaves a spare file');
+  // An exact copy of any private reference is refused as artwork, and so is anything that cannot be compared.
+  await one.reference(file('pose.png','pose photo'),undefined,'pose');const stored=s.objects.size,twin=file('twin.png','POSE PHOTO');s.reads.length=0;
+  for(const [f,says] of [[file('likeness.png'),'identical to a private reference photo'],[file('pose.png','pose photo'),'identical to a private reference photo']])await one.artwork(second,f,says);
+  for(const broken of ['list','refused','read']){s.broken=broken;await one.artwork(second,twin,'could not be compared');assert.equal(await one.page.locator('#image-note').inputValue(),'Synthetic artwork made with the saved likeness')}
+  if(process.env.SHOT_DIR)await one.page.screenshot({path:path.join(process.env.SHOT_DIR,'reference-refused-'+width+'.png')});
+  s.broken='';assert.equal(s.objects.size,stored);assert(!s.assets.some(a=>a.campaign_id===second&&s.objects.get(a.object_path).equals(png)));
+  await one.artwork(second,twin);assert.equal(s.objects.size,stored+1);s.reads.length=0;await one.artwork(second,file('other.png','finished artwork'));assert.deepEqual(s.reads,[],'references are only downloaded when the size is the same');
+  console.log('PASS '+width+'px artwork identical to a likeness or pose, or that cannot be compared, is refused before upload; other artwork is saved');
   await one.close();
  }
 }finally{await browser.close();server.close()}})().catch(e=>{console.error(e);server.close();process.exitCode=1});

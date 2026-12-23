@@ -163,6 +163,13 @@ async function upload(file,kind,campaign,reference,sourceNote,done){
  try{if(!await isType(file))throw 0;(await createImageBitmap(file)).close()}catch{alive(mine);throw bad('the image is damaged or is not really a '+allowed[file.type].toUpperCase()+'.')}
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
  alive(mine);
+ // The private reference photo itself must never become artwork. If that cannot be ruled out, nothing is saved.
+ if(kind==='campaign_image'){
+  let same;try{same=await window.RoseReferenceCheck.matches(file,assets.find(a=>a.id===reference)?.object_path,{
+   list:body=>request('/storage/v1/object/list/'+bucket,'POST',JSON.stringify(body),'application/json'),read:path=>request('/storage/v1/object/authenticated/'+bucket+'/'+pathFor(path))})}
+  catch(e){alive(mine);throw bad(tokenRefused(e)?'the sign-in was no longer accepted. Your entries are kept; try again.':'it could not be compared with the private reference photos, so nothing was uploaded. Your entries are kept; try again.')}
+  alive(mine);if(same)throw bad('it is identical to a private reference photo. Choose the finished artwork instead.');
+ }
  // Saving the same image again after an unconfirmed attempt resumes that upload, so bytes are never stored twice.
  const key=[hash,kind,campaign,reference].join('|');
  if(pendingUpload?.key!==key){

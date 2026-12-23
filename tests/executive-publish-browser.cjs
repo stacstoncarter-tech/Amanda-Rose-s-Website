@@ -1,6 +1,6 @@
 // Website publication end to end in the browser: what visitors see, and what an administrator can do.
 // WRITE_BASELINE=<rose-shopping.js from 47d59a8> regenerates the fixture that ordinary pages must equal.
-const {launch,isApi}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,isApi,fileList,assetRows}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.png':'image/png'},fixture=path.join(__dirname,'fixtures','product-page-47d59a8.html');
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const PID='123e4567-e89b-12d3-a456-426614174000',CID='123e4567-e89b-12d3-a456-426614174001',FP='f'.repeat(64),LINK='https://go.shopmy.us/p/TEST-FIXTURE',RETAILER='https://retailer.example/dress?variant=1';
@@ -71,7 +71,7 @@ async function elsewhere(){
 // ---------- Administrator ----------
 async function admin(width,over={}){
  const context=await browser.newContext({viewport:{width,height:900}});
- const b={installed:true,releasable:true,file:png,live:null,plan:null,objects:new Map(),log:[],fail:{},lapsed:false,n:0,...over};
+ const b={installed:true,releasable:true,file:png,live:null,plan:null,objects:new Map(),log:[],fail:{},lapsed:false,n:0,refs:{'likeness.png':Buffer.from('another photo')},...over};
  const file=()=>[...b.objects.keys()].filter(k=>k!==b.live?.path&&k!==b.plan?.path);
  const publication=()=>!b.installed?{available:false,owner_decisions:['public_artwork_hosting']}:{channel:'website',social:'not_built',state:b.live?(b.lapsed?'lapsed':'live'):b.plan?'preparing':'none',available:b.releasable&&!(b.live&&!b.lapsed),release_id:(b.live||b.plan)?.id||null,public_path:(b.live||b.plan)?.path||null,published_at:b.live?'2026-12-22T12:00:00Z':null};
  const plan=()=>b.plan||={id:'release-'+(++b.n),path:String(b.n).repeat(64)+'.png'};
@@ -86,6 +86,9 @@ async function admin(width,over={}){
   if(name==='rose_exec_tasks')return send([{campaign_id:CID,kind:'distribution',status:b.live?'done':'blocked',reason:b.live?'Published to the website only. Social posting is not built.':'Requires verified website/social publishing adapters',output:{}}]);
   if(name==='rose_exec_publication_queue')return send([{campaign_id:CID,ready:true,approved:true,releasable:b.releasable,release_blockers:b.releasable?[]:['not_published'],state:'ready',fingerprint:FP,missing:[],review:null,preview:{product_id:PID,name:product.name,retailer_url:RETAILER,affiliate_url:LINK,caption:'Synthetic caption',artwork_path:'campaigns/'+CID+'/art.png'},publication:publication()}]);
   if(name==='rose_exec_release_problems'){if(!b.installed)return send({code:'PGRST202',message:'Could not find the function'},404);if(body().p_after)return send({files:[{path:'9'.repeat(64)+'.png',release_id:'old',product:'Older Coat',reason:'lapsed'}],next:null});return send({files:file().map(path=>({path,release_id:null,product:product.name,reason:'ended'})),next:b.more||null})}
+  if(name==='rose_exec_assets')return answer(assetRows([{id:'art',kind:'campaign_image',object_path:'campaigns/'+CID+'/art.png',reference_id:'ref'},{id:'ref',kind:'likeness',object_path:'references/likeness.png'}],new URL(req.url())));
+  if(p.endsWith('/object/list/rose-executive-assets')){b.listed=body();return answer(b.list||fileList(Object.entries(b.refs).map(([k,v])=>['references/'+k,v])))}
+  if(p.includes('/authenticated/rose-executive-assets/references/')){b.log.push('compared');return b.unreadable?send({message:'boom'},500):route.fulfill({contentType:'image/png',headers:cors,body:b.refs[name]})}
   if(p.includes('/authenticated/rose-executive-assets/'))return route.fulfill({contentType:'image/png',headers:cors,body:b.file});
   if(name==='rose_exec_release_prepare'){assert.deepEqual(body(),{p_campaign:CID,p_fingerprint:FP});const r=b.live&&!b.lapsed?b.live:plan();return answer({release_id:r.id,state:r===b.live?'live':'preparing',source_path:'campaigns/'+CID+'/art.png',public_path:r.path,size:b.file.length,mimetype:'image/png'})}
   if(key==='POST'){const path=decodeURIComponent(name),h=req.headers();assert.deepEqual([h['x-upsert'],h['content-type'],h['cache-control'],h.authorization],['false','image/png','max-age=300','Bearer token']);if(b.objects.has(path))return send({statusCode:'409',error:'Duplicate',message:'The resource already exists'},400);b.objects.set(path,req.postDataBuffer());return answer({Key:path})}
@@ -140,6 +143,18 @@ async function administrator(width){
  await b.press('Check more published campaigns');await b.page.locator('#public-files',{hasText:'Older Coat'}).waitFor();await b.press('Take down and delete file');await b.says('Taken down');b.more=null;
  await b.press('Publish to website');await b.says('Published');assert(!b.objects.has(old)&&b.objects.size===1,'replaced file kept');await b.end();
  pass(width+'px admin: undeleted, lapsed and replaced files are shown and removed');
+
+ // The private reference photo is never published, and neither is artwork that could not be compared with it.
+ const twin=Buffer.from(png);twin[twin.length-1]^=1;
+ for(const [what,over,says] of [['the likeness',{refs:{'likeness.png':png}},'identical to a private reference photo'],['a second reference',{refs:{'likeness.png':twin,'pose.png':png}},'identical to a private reference photo'],
+  ['a failed list',{fail:{'rose-executive-assets':['offline']}},'could not be compared'],['a refused list',{fail:{'rose-executive-assets':[{message:'no',status:403}]}},'could not be compared'],['an empty list',{refs:{}},'could not be compared'],['a malformed list',{list:{}},'could not be compared'],
+  ['a missing asset record',{fail:{rose_exec_assets:[{message:'no',status:500}]}},'could not be compared'],['an unreadable reference',{refs:{'likeness.png':twin},unreadable:true},'could not be compared']]){
+  b=await admin(width,over);await b.press('Publish to website');await b.says(says);assert.deepEqual([b.count('rose_exec_release_prepare'),b.count('POST'),b.objects.size],[0,0,0],what);if(what==='the likeness')await shot(b.page,'admin-reference-'+width);await b.end()}
+ // Nothing is downloaded unless a reference has exactly the same size; then the bytes decide.
+ b=await admin(width);await b.page.locator('summary',{hasText:'Review exact'}).click();assert.match(await b.page.locator('form.review').innerText(),/must not be the private reference photo.*not one that was cropped, resized or exported again/);await shot(b.page,'admin-review-'+width);
+ await b.press('Publish to website');await b.says('Published to the website');assert.equal(b.count('compared'),0);assert.equal(b.count('rose-executive-assets'),1);assert.equal(b.listed.prefix,'references');await b.end();
+ b=await admin(width,{refs:{'likeness.png':twin,'pose.png':twin}});await b.press('Publish to website');await b.says('Published to the website');assert.equal(b.count('compared'),2);await b.end();
+ pass(width+'px admin: an exact copy of any private reference, or artwork that cannot be compared, is refused before anything is reserved');
 
  b=await admin(width,{installed:false});assert.match(await b.panel.innerText(),/not installed yet/);assert.equal(await b.page.getByRole('button',{name:/Publish to website|Take down/}).count(),0);assert.match(await b.page.locator('#website-status').textContent(),/Not installed/);await b.end();
  b=await admin(width,{releasable:false});assert.match(await b.panel.innerText(),/once the product is releasable/);assert.equal(await b.page.getByRole('button',{name:'Publish to website'}).count(),0);await b.end();
