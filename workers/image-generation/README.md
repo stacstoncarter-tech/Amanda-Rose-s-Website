@@ -1,6 +1,6 @@
 # Private image worker
 
-An optional program that makes AI campaign drafts by itself, for a person to review. The website, the release and publishing do not depend on it. **Status: not connected to the live website or database.** Whether a real image has been made is recorded in `IMPLEMENTATION_STATUS.md`; everything in CI uses stand-ins.
+An optional program that makes AI campaign drafts by itself, for a person to review. The website, the release and publishing do not depend on it. **Status: ready for a decision, not applied and not deployed.** How to start, watch, stop and undo it: `RUNBOOK.md`. Whether a real image has been made is recorded in `IMPLEMENTATION_STATUS.md`; everything in CI uses stand-ins.
 
 ## What happens, without any manual step
 
@@ -25,8 +25,8 @@ A changed product, withdrawn permission or changed brand rule cancels the reques
 - Spelling does not matter: accents, case, spaces, punctuation, trade mark signs, "Inc.", `www.` and full links are all reduced to one form. A name or address that cannot be reduced safely is refused.
 - Saving a rule returns the products it covers. **Check that list**: an empty one usually means a wrong name.
 - If the rule replaces an earlier one, the earlier answer is returned too. Turning a no into a yes, for AI images or for people, is refused unless the last argument, `p_lift_ban`, is true. The history keeps both answers and that confirmation.
-- **Link services hide the shop.** A ShopMy or other short or affiliate link gets no rule, and a product linked through one gets no image (`real_retailer_unknown`): save the shop's own link on the product. The list is `rose_image_link_service` in `image_generation_queue.sql`. **A service that is not on it cannot be recognised** and is treated as a shop, so never allow an address that only forwards to others.
-- Endings shared by many shops, such as `co.uk` or `myshopify.com`, get no rule; `one-shop.myshopify.com` can. That list, `rose_image_shared_suffix`, is short and not complete. The returned products show what a rule really covers.
+- **Link services hide the shop.** A ShopMy or other short or affiliate link gets no rule, and a product linked through one gets no image (`real_retailer_unknown`): save the shop's own link on the product. The list is `rose_image_link_service` in `image_generation_queue.sql`. An unlisted service is still recognised when the link carries the real address inside it. **An unlisted short link cannot be recognised** and is treated as a shop, so never allow an address that only forwards to others.
+- Endings shared by many shops, such as `co.uk` or `myshopify.com`, get no rule; `one-shop.myshopify.com` can. That list, `rose_image_shared_suffix`, is short and not complete. A yes that an earlier version saved for such an ending no longer counts; a no still does. The returned products show what a rule really covers.
 - `rose_image_outlook(campaign)` says what would be made, or why not. A renamed product or new product link needs its picture confirmed again. Photos stored sideways are refused.
 - There is no page for these permissions yet.
 
@@ -87,24 +87,56 @@ Settings: `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN` with permission fo
 
 `tests/db/image-live.sh` makes one real image of a made-up mug in a disposable local database. It refuses to start without explicit settings and stops at 1,000 neurons over all runs for the account: one run at a time, with its cost written down before the call. `--rehearse` runs the same steps with a stand-in.
 
-## The release check files will say STOP
+## The $0 limit on production: what holds it
 
-`executive_publication_verify.sql` compares the database with the release alone. Once this queue is applied it shows **exactly two STOP rows**, and marks the queue's functions for review:
+| Protection | Where | Holds even if the account became paid? |
+|---|---|---|
+| Every call counted at full price before it is made; daily budget; never above 5,000 | Database | **Yes, for this worker.** Beyond the free 10,000 is impossible through it |
+| At most one call per attempt and three attempts per request | Database | Yes |
+| Only one model, whose price is fixed as a minimum | Database and worker | Yes |
+| All calls stop when Cloudflare says the allowance is used, or refuses the token | Database | Yes |
+| Calls above 10,000 neurons fail instead of being billed | Cloudflare's **Workers Free** plan | **No.** On Workers Paid they are billed |
+| Other uses of the same account or token | Nothing here | **No.** Not counted or limited here |
 
-- *Exactly as released: triggers*: `rose_image_asset_source` on `rose_exec_assets`
-- *No unsafe rule on products, administrators or stored files*: `rose_image_worker_insert` and `rose_image_worker_read` on `storage.objects`
+So the worker alone stays within the free allowance on either plan, but only the free plan protects against everything else on the account. The free allowance also applies on the paid plan, which itself has a monthly fee.
 
-Any other STOP row, or anything in those two that does not start with `rose_image_`, is a real problem. Both go away after this queue's rollback. So finish and verify the release first, and roll the queue back before checking or changing the release. `tests/db/image-release-checks.sh` proves this.
+**How anyone can check it:** row 2 to 4 of `database/image_generation_status.sql` (limit, highest day, today), and in Cloudflare's dashboard the plan (must say Workers Free), Workers AI usage (must not be above row 4) and Billing (must be empty). If they disagree, delete the token first and ask later. A price increase by Cloudflare would not be noticed here: compare the neurons of one image in the dashboard with 110 every month.
+
+Supabase's part: waking happens only when an image is due, far below the free 500,000 function calls a month. On a free Supabase plan going over a limit brings a warning, not a charge.
+
+## Where the worker runs
+
+Looked up on 2026-12-23 through a search tool that quotes the providers' pages; the pages themselves could not be opened from here. Check the linked page before relying on a limit.
+
+| Place | Fits? | Why |
+|---|---|---|
+| **Supabase Edge Function, woken by `pg_cron`** | **Chosen** | Already part of the project, so private pictures go to no new company. [Limits](https://supabase.com/docs/guides/functions/limits): 150 seconds on the free plan, 2 seconds of computing, 256 MB. One image needs about 5 seconds, most of it waiting. No commercial-use ban was found in the search, but the terms were not read in full |
+| Vercel Hobby function | No | [Hobby is for personal, non-commercial use](https://vercel.com/legal/terms); this site earns commission |
+| GitHub Actions | No | [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features) limit its hosted runners to work on the software project itself. Secrets and private pictures would pass through a public repository's jobs, and [schedules can be late or dropped](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) |
+| Cloudflare Workers, free plan | No | [10 milliseconds of computing](https://developers.cloudflare.com/workers/platform/limits/) per run; checking one picture takes far more |
+| The owner's Mac | Reserve | No limits, and `node worker.cjs` runs there today. But it must be on, awake and online, and holds the secrets |
+
+Computing measured here, on a different machine: about 0.6 seconds for a 4-megapixel product picture and 0.3 seconds for the result. Product pictures above 5 megapixels are refused, to stay inside the limits. Only a deployed test can confirm this.
+
+`edge.cjs` is the function; `build.cjs` packs it and its parts into one file without downloading anything. In a test it ran in Deno with nothing allowed but its seven settings, the database's address and Cloudflare's.
+
+## The release check file
+
+`executive_publication_verify.sql` knows this queue: it says `PASS` with the queue applied, without it, and after its rollback, and `STOP` or `REVIEW` when a part is missing, changed or left behind. It is generated: after any change to `image_generation_queue.sql` run `bash tests/db/rehearsal-checks.sh --rebuild`. Proven by `tests/db/image-release-checks.sh`. The version released on 2026-12-23 does not know the queue yet and shows two `STOP` rows, for the trigger `rose_image_asset_source` and the file rules `rose_image_worker_*`.
 
 ## Installing over an earlier version
 
 If tables of an earlier version are present, `image_generation_queue.sql` stops with a message and changes nothing. Run `image_generation_queue_rollback.sql` first: it removes tables that were never used. Tables with history stay, and a developer must decide what happens to them. The rollback also switches `likeness_transfer` off, and it stays off if the queue is applied again.
 
-## Database credential: propose, do not create without the owner
+## The worker's account and secrets
 
-One Supabase Auth user used for nothing else, **not** in `shop_admins`, added by the owner to `rose_image_workers`. It can run five functions, add one file for the request it holds, and read that request's references. Never use the service_role key, a database password or an administrator's account. It is still an ordinary signed-in account, so it also has whatever the site gives every signed-in visitor.
+One Supabase Auth user used for nothing else, **not** in `shop_admins`, registered in `rose_image_workers`. It can run five functions, add one file for the request it holds, and read that request's references. Asked table by table, it reads no private row and changes none; it sees what every signed-in visitor sees, the published products (`tests/db/image-production.cjs`). It signs out after each run.
 
-Settings: `ROSE_API_URL`, `ROSE_API_KEY` (the publishable key), `ROSE_WORKER_EMAIL`, `ROSE_WORKER_PASSWORD`, `ROSE_IMAGE_ENGINE`. Run `node worker.cjs --once` for one request, or without `--once` to keep polling. Needs Node 22.2 or later. To switch it off, set the worker's `active` to false or pause the Executive worker.
+- **No service_role key, database password or administrator account is needed or used.** Supabase does place a service_role key in the surroundings of every Edge Function, and that cannot be switched off. This function never reads it, and has no outside packages that could. Whoever may deploy functions to the project could read all its secrets, so keep that right to the owner.
+- A narrower role than "signed-in user" would need the project's signing key inside the worker, which is a far stronger secret. So this is the smallest one that works.
+- Secrets are kept in Supabase only: the function's secrets, and Vault for the wake-up key and address. That key only lets someone ask the worker to look for work; what happens next is still decided by the database. Replacing each one: `RUNBOOK.md`.
+
+To run it on a computer instead: `ROSE_API_URL`, `ROSE_API_KEY` (the publishable key), `ROSE_WORKER_EMAIL`, `ROSE_WORKER_PASSWORD`, `ROSE_IMAGE_ENGINE`, and Cloudflare's two settings. `node worker.cjs --once` makes one request, without `--once` it keeps asking. Needs Node 22.2 or later.
 
 ## Setting up ComfyUI
 
@@ -131,5 +163,4 @@ uname -m; sysctl -n machdep.cpu.brand_string hw.memsize; sw_vers -productVersion
 ## Connecting it later (not done)
 
 - Pages for the permissions, the requests and their state.
-- An always-on computer or service for the worker. A free one has not been chosen.
 - `.github/workflows/image-generation.yml` runs these tests separately from the release checks.
