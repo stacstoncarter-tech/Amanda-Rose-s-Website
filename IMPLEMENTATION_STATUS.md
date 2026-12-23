@@ -546,7 +546,8 @@ Based on candidate `2e793bd` and the automatic run's `7a86352` (draft #32), whic
 Root cause: the product page called every campaign image AI-generated, because nothing recorded how it was made. Outcome: an administrator records real photo, layout or AI; the reviewer confirms it; visitors read the matching label.
 
 - IMPLEMENTED: `image_type` on artwork records and `rose_exec_set_image_type` in the gate file; the type is in the fingerprint, the review and the public answer. Import, viewer, review and product pages. The caption template no longer calls every image generated. The check files are regenerated, and also mark a product read rule that contains OR and any owner-rights function that visitors or signed-in users can call and that reaches these tables. A name at the very end of a function body is now followed.
-- TESTED: PENDING
+- TESTED locally on PostgreSQL 16 with the Supabase stub, and in Chromium at 390 and 1440 px, synthetic data: `tests/executive-image-type.sql` and two race tests (each type, missing, invalid and corrected types, direct attempts, old rows, who may record), `tests/executive-image-type-browser.cjs` (each type from import to product page, corrected while live), rollback and second apply keeping the recorded types, and all existing database, rehearsal, Node and executive browser suites.
 - DEPLOYED: no. No migration has been applied to production.
 - VISUALLY VERIFIED: local Chromium screenshots at 390 and 1440 px with synthetic images only. Not on a real device or with a real photo.
+- FOUND, not changed: the timing test "long text is checked quickly" in `tests/executive-links.test.cjs` fails now and then on a busy machine (about 1.7 s against a limit of 1.5 s for 20,000 spaces), also without this change.
 - Not covered: whether a recorded type is true, and PostgreSQL 17, which only CI runs.
