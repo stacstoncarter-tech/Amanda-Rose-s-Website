@@ -23,6 +23,7 @@ async function admin(browser,width,s,who){
   if(p.endsWith('/rose_exec_tasks'))return ok([first,second].flatMap(id=>['creative','image'].map(kind=>({campaign_id:id,kind,status:'blocked',reason:''}))));
   if(p.endsWith('/rose_exec_publication_queue'))return ok([]);
   if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
+  if(p.endsWith('/rose_private_images'))return s.library==='down'?ok({message:'busy'},503):s.library?ok([{id:'x'}]):ok({code:'PGRST205',message:'Could not find the table'},404);
   if(p.includes('/object/list/'))return s.broken==='list'?route.abort('failed'):s.broken==='refused'?ok({message:'no'},403):ok(fileList(s.objects));
   const name=decodeURIComponent(p.split('/rose-executive-assets/')[1]||'');
   if(name&&method==='GET'){s.reads.push(name);if(s.broken==='read'&&name.startsWith('references/'))return ok({message:'boom'},500);return route.fulfill({status:200,contentType:'image/png',headers,body:s.objects.get(name)})}
@@ -65,6 +66,11 @@ async function admin(browser,width,s,who){
   const before=s.objects.size;await one.open();await one.reference(sized(limit+1),'the limit is 10 MB');await one.reference({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)},'the file is empty');assert.equal(s.objects.size,before);
   await one.reference(sized(limit));assert.equal(s.objects.size,before+1);assert.equal(s.objects.get(s.kept()[1]).length,limit);
   console.log('PASS '+width+'px size limit is 10,485,760 bytes per file');
+  // A photo from the Private Image Library becomes a reference only there. If that cannot be checked, nothing is sent.
+  const had=s.objects.size;s.library=true;await one.reference(file('known.png','known'),'it is in the Private Image Library');s.library='down';await one.reference(file('known.png','known'),'could not be checked');s.library=null;assert.equal(s.objects.size,had);
+  // A reference removed there is no longer offered.
+  s.assets.push({id:'gone',object_path:'revoked/gone',kind:'likeness',source_note:'Synthetic removed reference',created_at:new Date().toISOString()});await one.open();assert.equal(await one.page.getByText('Synthetic removed reference').count(),0);s.assets.pop();await one.open();
+  console.log('PASS '+width+'px library photos are refused here and removed references are not offered');
   // Documented behaviour, not protection: the page does not recognise a photo that is already saved.
   await one.reference(file('likeness.png'));assert.equal(s.likeness().length,3);assert(s.objects.get(s.kept()[2]).equals(png));await one.listed();
   // An interrupted save resumes with the same file while the page stays open. After a reload it starts again, and the first file stays behind unregistered.

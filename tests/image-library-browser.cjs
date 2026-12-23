@@ -85,6 +85,7 @@ async function run(browser,width,shots){
  assert.equal(q('select count(*) from rose_exec_assets')+q('select count(*) from rose_private_image_references'),'11');await card('first.png').getByText('Likeness reference').waitFor();await shot('library');await fits();
  // Changing who is in it is refused while it is in use.
  await subject.selectOption('child');await page.click('#tag-form button');await status('Remove the reference before');
+ const reads=()=>s.log.filter(l=>l.startsWith('GET /storage')).length;await page.fill('#tag-form [name=use]','Reference only');await subject.selectOption('amanda_alone');await card('c.png').scrollIntoViewIfNeeded();await page.waitForFunction(()=>document.querySelectorAll('.thumb img').length===4);const seen=reads();await page.click('#tag-form button');await status('Saved on 1 photo.');await page.waitForTimeout(300);assert.equal(reads(),seen,'photos downloaded again after saving a tag');assert.equal(await page.locator('.thumb img').count(),4);
 
  // A live campaign uses it: removal says so, needs a tick, takes it down and deletes the file.
  psql(db,[],`\\ir tests/db/gate-fixture.sql

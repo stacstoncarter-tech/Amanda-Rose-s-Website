@@ -106,6 +106,10 @@ do $$ declare c1 uuid; c2 uuid; begin perform pg_temp.become('one');
  c1:=pg_temp.live_with('LIB ONE',pg_temp.asset(current_setting('lib.ref')::uuid)); c2:=pg_temp.live_with('LIB TWO',pg_temp.asset(current_setting('lib.ref')::uuid));
  perform pg_temp.publish(c1); perform set_config('lib.c1',c1::text,false); perform set_config('lib.c2',c2::text,false);
 end $$;
+\if :{?race}
+commit;
+\q
+\endif
 do $$ declare c1 uuid:=current_setting('lib.c1'); c2 uuid:=current_setting('lib.c2'); r uuid:=current_setting('lib.ref'); a uuid; j jsonb; p text; n integer; begin
  perform pg_temp.become('one'); a:=pg_temp.asset(r);
  perform pg_temp.want(pg_temp.shown(c1) and not pg_temp.shown(c2) and pg_temp.live(c2),'Fixture: one live, one approved');

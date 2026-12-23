@@ -1,5 +1,7 @@
 #filters,.tags{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(170px,100%),1fr));gap:0 12px;align-items:end}
 #filters .exec-check,#filters button{margin-bottom:12px}
+#status:not(:empty){position:sticky;top:0;z-index:1;margin:0;padding:10px 0;background:var(--paper);border-bottom:1px solid var(--line)}
+#one{margin-top:24px}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:12px;margin:12px 0}
 .photo{border:1px solid var(--line);border-radius:3px;padding:8px;min-width:0;font-size:12px;overflow-wrap:anywhere}
 .photo.chosen{outline:3px solid var(--wine)}

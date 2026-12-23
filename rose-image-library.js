@@ -4,7 +4,7 @@ const el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text
 const say=s=>{$('status').textContent=links.hide(s)},mb=n=>n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB',date=t=>new Date(t).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
 const people={amanda_alone:'Amanda alone',other_people:'Other people',child:'A child',unsure:'Unsure'},decision={pending:'Waiting',accepted:'Kept',rejected:'Set aside'},texts=['source','look','pose','setting','use'];
 const size=24,referenceBucket='rose-executive-assets',referenceLimit=10485760,stopped=()=>new DOMException('Stopped','AbortError');
-let current=null,owner='',mark=session.mark(),stop=new AbortController(),busy=false,offset=0,page={total:0,rows:[],ids:[]},overview={batches:[],references:[],tags:{}},chosen=new Set(),known=new Map(),shown=null,urls=[],largeUrl=null,watcher=null,loading=0,saved=null;
+let current=null,owner='',mark=session.mark(),stop=new AbortController(),busy=false,offset=0,page={total:0,rows:[],ids:[]},overview={batches:[],references:[],tags:{}},chosen=new Set(),known=new Map(),shown=null,thumbs=new Map(),largeUrl=null,watcher=null,loading=0,saved=null;
 
 // The session is checked with the server, then reused until the stored one changes or nears its end.
 async function getToken(force){
@@ -16,7 +16,8 @@ async function getToken(force){
  current=next;return next.access_token;
 }
 const store=window.RoseImageStorage.supabaseAdapter(cfg,getToken),rpc=(name,body)=>store.call(name,body,stop.signal);
-function dropImages(){watcher?.disconnect();for(const u of urls)URL.revokeObjectURL(u);urls=[]}
+// Thumbnails of the photos still listed are kept, so that saving a tag does not download them again.
+function dropImages(keep=[]){watcher?.disconnect();for(const [id,u] of thumbs)if(!keep.some(r=>r.id===id)){URL.revokeObjectURL(u);thumbs.delete(id)}}
 function dropLarge(){if(largeUrl)URL.revokeObjectURL(largeUrl);largeUrl=null;$('large').removeAttribute('src');$('large').hidden=true}
 // Private photos and names leave the page whenever access does.
 function lock(){
@@ -44,17 +45,17 @@ async function refresh(){
  if(offset&&!next.rows.length&&next.total){offset=Math.floor((next.total-1)/size)*size;return refresh()}
  page=next;overview=all;for(const r of page.rows)known.set(r.id,r);render();
 }
-const file=blob=>{const u=URL.createObjectURL(blob);urls.push(u);return u};
+const picture=(id,box)=>{const img=el('img');img.alt='';img.src=thumbs.get(id);box.replaceChildren(img)};
 // Thumbnails load only when scrolled into view. A stored preview is shown as it is; a stored original is
 // downloaded and made small here. HEIC originals show only where the browser can open them.
 async function thumb(row,box){
  const signal=stop.signal,mine=loading;
- try{const blob=await store.picture(row,signal),small=row.store==='external'?blob:await window.RoseImagePreview.jpeg(blob,{edge:320});if(signal.aborted||mine!==loading)return;const img=el('img');img.alt='';img.src=file(small);box.replaceChildren(img)}
+ try{const blob=await store.picture(row,signal),small=row.store==='external'?blob:await window.RoseImagePreview.jpeg(blob,{edge:320});if(signal.aborted||mine!==loading)return;thumbs.set(row.id,URL.createObjectURL(small));picture(row.id,box)}
  catch(e){if(!signal.aborted&&mine===loading)box.textContent=e.undecodable?core.EXT[row.media_type].toUpperCase()+' photo. This browser cannot show it; open this page in Safari.':e.message}
 }
 function options(select,first,values){const v=select.value;select.replaceChildren(new Option(first,''),...values.map(([value,text])=>new Option(text,value)));select.value=values.some(([x])=>x===v)?v:''}
 function render(){
- dropImages();const names=overview.batches.map(b=>[b.id,(b.label||'Import without a list')+' · '+date(b.created_at)]);
+ dropImages(page.rows);const names=overview.batches.map(b=>[b.id,(b.label||'Import without a list')+' · '+date(b.created_at)]);
  options(document.querySelector('[data-filter=batch]'),'Any',names);
  for(const t of texts){const v=overview.tags?.[t]||[];options(document.querySelector('[data-filter='+t+']'),'Any',v.map(x=>[x,x]));$('list-'+t).replaceChildren(...v.map(x=>new Option(x,x)))}
  $('batches').replaceChildren(...overview.batches.map(batchRow));if(!overview.batches.length)$('batches').append(el('p','No photos imported yet.','muted'));
@@ -73,9 +74,9 @@ function batchRow(b){
  row.append(show);return row;
 }
 function card(r){
- const box=el('article','','photo'),label=el('label'),input=el('input'),picture=el('span','Loading','thumb');input.type='checkbox';input.checked=chosen.has(r.id);box.dataset.id=r.id;
- input.onchange=()=>{input.checked?chosen.add(r.id):chosen.delete(r.id);selection()};picture.row=r;watcher.observe(picture);
- label.append(picture,input,document.createTextNode(r.original_name));box.append(label,el('p',[core.EXT[r.media_type].toUpperCase(),mb(r.byte_size),date(r.created_at),r.batch].filter(Boolean).join(' · '),'muted'));
+ const box=el('article','','photo'),label=el('label'),input=el('input'),frame=el('span','Loading','thumb');input.type='checkbox';input.checked=chosen.has(r.id);box.dataset.id=r.id;
+ input.onchange=()=>{input.checked?chosen.add(r.id):chosen.delete(r.id);selection()};if(thumbs.has(r.id))picture(r.id,frame);else{frame.row=r;watcher.observe(frame)}
+ label.append(frame,input,document.createTextNode(r.original_name));box.append(label,el('p',[core.EXT[r.media_type].toUpperCase(),mb(r.byte_size),date(r.created_at),r.batch].filter(Boolean).join(' · '),'muted'));
  box.append(el('span',people[r.subject]||'Not marked yet','pill'+(r.subject==='amanda_alone'?' good':' warning')));if(r.status==='rejected')box.append(el('span','Set aside','pill warning'));
  for(const k of r.reference)box.append(el('span',k==='likeness'?'Likeness reference':'Pose reference','pill good'));
  if(r.duplicates.length)box.append(el('p','Also imported as '+r.duplicates.slice(0,3).map(d=>d.name+' in '+d.batch).join(', ')+(r.duplicates.length>3?' and '+(r.duplicates.length-3)+' more':'')+'. Stored once.','muted'));

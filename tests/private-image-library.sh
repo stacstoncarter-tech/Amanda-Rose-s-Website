@@ -29,6 +29,27 @@ owner -f database/private_image_intake.sql; owner -f database/private_image_libr
 [ "$(campaign)" = "$before" ] || { echo 'FAIL intake or library changed a released campaign object'; exit 1; }
 echo 'PASS intake and library install as a non-superuser owner and change nothing released'
 runtest tests/private-image-library.sql
+# Two administrators at once, in a copy. s(): one signed-in request that keeps its locks for a moment.
+race="${db}_race"; trap 'dropdb --if-exists --force "$race"; dropdb --if-exists --force "$db"' EXIT; createdb -T "$db" "$race"
+r(){ psql -X -q -At -v ON_ERROR_STOP=1 -d "$race" "$@"; }
+s(){ printf '%s\n' "set session authorization authenticator; set role authenticated; set request.jwt.claim.sub='00000000-0000-4000-8000-00000000ad01'; begin;" "$1;" "select from pg_sleep(${2:-0});" 'commit;' | r 2>&1 | tr '\n' ' ' || true; }
+r -v race=1 -f tests/private-image-library.sql >/dev/null # commits one live and one approved campaign, then stops
+ref=$(r -c "select id from rose_private_image_references where kind='likeness'"); c2=$(r -c "select id from rose_exec_campaigns where product->>'name'='LIB TWO'"); live=$(r -c "select string_agg(campaign_id::text,',') from rose_exec_releases where state='live'")
+[ -n "$ref$c2$live" ] || { echo 'FAIL race fixture'; exit 1; }
+fp=$(s "select public.rose_exec_publication_status('$c2')->>'fingerprint'" | tr -d ' ')
+plan=$(s "select public.rose_exec_release_prepare('$c2','$fp')"); rel=$(r -c "select id from rose_exec_releases where state='preparing'")
+r -c "insert into storage.objects(bucket_id,name,metadata) select 'rose-campaign-public',public_path,jsonb_build_object('eTag',etag,'size',size,'mimetype',mimetype) from rose_exec_releases where state='preparing'"
+remove="select public.rose_private_image_reference_remove('$ref','Synthetic permission withdrawn',array['$live'::uuid])"
+(s "select public.rose_exec_release_publish('$rel','$fp')" 1 >/dev/null) & sleep 0.4; got=$(s "$remove"); wait
+case "$got" in *'live campaign: LIB TWO'*) ;; *) echo "FAIL a campaign going live was not noticed: $got"; exit 1;; esac
+[ "$(r -c "select count(*) from rose_exec_releases where state='live'")" = 2 ] || { echo 'FAIL publish during a removal'; exit 1; }
+i4=$(r -c "select id from rose_private_images i where not exists(select 1 from rose_private_image_references where image_id=i.id) order by sha256 limit 1")
+r -c "update rose_private_images set subject='amanda_alone',permission='Synthetic written permission text',status='pending' where id='$i4'; insert into storage.objects(bucket_id,name,metadata) values('rose-executive-assets','references/11111111-1111-4111-8111-111111111111.png','{\"size\":5000,\"mimetype\":\"image/png\"}')"
+r -c "update rose_private_images set media_type='image/png',byte_size=5000 where id='$i4'"
+(s "select public.rose_private_image_tag(array['$i4'::uuid],'{\"subject\":\"child\"}')" 1 >/dev/null) & sleep 0.4; got=$(s "select public.rose_private_image_promote('$i4','pose','references/11111111-1111-4111-8111-111111111111.png')"); wait
+case "$got" in *'Amanda alone'*) ;; *) echo "FAIL a photo marked as a child during the save became a reference: $got"; exit 1;; esac
+[ "$(r -c "select subject from rose_private_images where id='$i4'")" = child ] || { echo 'FAIL the mark was not saved'; exit 1; }
+dropdb --force "$race"; echo 'PASS races: publishing during a removal, and marking a child while a reference is saved'
 for t in executive-publication-release executive-single-reference executive-image-type executive-publication-gate; do runtest "tests/$t.sql"; done
 echo 'PASS the released campaign tests still pass with intake and library installed'
 # The campaign files can still be applied again and rolled back.
