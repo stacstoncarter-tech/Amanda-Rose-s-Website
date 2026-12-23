@@ -15,14 +15,14 @@ check 'M3 concurrent evidence edit cannot leave a ready label' "$(echo "select c
 
 c=$(echo "select pg_temp.make('order');" | s); echo "select pg_temp.review('$c');" | s >/dev/null
 out=$(mktemp)
-echo "begin; select 1 from public.rose_exec_tasks where campaign_id='$c' and kind='distribution' for update; select pg_sleep(1); update public.rose_exec_tasks set output=output||'{\"x\":1}' where campaign_id='$c' and kind='affiliate'; commit;" | s >"$out" & held
+: >"$out"; echo "begin; select 1 from public.rose_exec_tasks where campaign_id='$c' and kind='distribution' for update; select pg_sleep(1); update public.rose_exec_tasks set output=output||'{\"x\":1}' where campaign_id='$c' and kind='affiliate'; commit;" | s >>"$out" & held
 echo "select pg_temp.review('$c');" | s >>"$out"; wait
 check 'M5 direct evidence edit and review do not deadlock' "$(grep -ci deadlock "$out")" 0; rm -f "$out"
 check 'M5 the later edit voids the approval' "$(echo "select pg_temp.live('$c')||pg_temp.label('$c');" | s)" falsequeued
 
 # Documented limit: directly editing the quality row itself while reviewing may abort one side, never both.
 c=$(echo "select pg_temp.make('abort');" | s); out=$(mktemp)
-echo "begin; select 1 from public.rose_exec_tasks where campaign_id='$c' and kind='quality' for update; select pg_sleep(1); update public.rose_exec_tasks set reason='edit' where campaign_id='$c' and kind='quality'; commit;" | s >"$out" & held
+: >"$out"; echo "begin; select 1 from public.rose_exec_tasks where campaign_id='$c' and kind='quality' for update; select pg_sleep(1); update public.rose_exec_tasks set reason='edit' where campaign_id='$c' and kind='quality'; commit;" | s >>"$out" & held
 echo "select pg_temp.review('$c');" | s >>"$out"; wait
 n=$(grep -ci 'deadlock detected' "$out"); rm -f "$out"
 state=$(echo "select (select case status when 'done' then 1 else 0 end from public.rose_exec_tasks where campaign_id='$c' and kind='quality')=(select count(*) from public.rose_exec_reviews where campaign_id='$c') and pg_temp.live('$c')=(pg_temp.label('$c')='ready');" | s)

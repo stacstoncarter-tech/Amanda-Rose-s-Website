@@ -10,17 +10,18 @@ live(){ local c; c=$(echo "select pg_temp.jpeg('social race $1');" | s); echo "s
 due(){ local p; p=$(echo "select pg_temp.approve('$1');" | as=authenticated s); echo "select pg_temp.shift('$p','61 minutes');" | s >/dev/null; echo "$p"; }
 claim(){ echo "select j->>'claim' from public.rose_social_next() j;" | as=service_role s; }
 state(){ echo "select pg_temp.st('$1');" | s; }
+# Both sessions append to $out: with '>' the first could overwrite the second's answer.
 out=$(mktemp); trap 'rm -f "$out"' EXIT
 echo "select public.rose_social_configure('instagram','17840000000000001','qa'),public.rose_social_switch('all',true),public.rose_social_switch('instagram',true);" | as=authenticated s >/dev/null
 
 p=$(due "$(live next)")
-echo "begin; select coalesce(public.rose_social_next()->>'kind','none'); select pg_sleep(1); commit;" | as=service_role s | grep . >"$out" & held
+: >"$out"; echo "begin; select coalesce(public.rose_social_next()->>'kind','none'); select pg_sleep(1); commit;" | as=service_role s | grep . >>"$out" & held
 echo "select coalesce(public.rose_social_next()->>'kind','none');" | as=service_role s >>"$out"; wait
-check 'two senders: one gets the post' "$(grep -c '^post$' "$out")" 1
+check 'two senders: one gets the post' "$(sort "$out" | paste -sd/)" again/post
 echo "select public.rose_social_cancel('$p');" | as=authenticated s >/dev/null
 
 p=$(due "$(live begin)"); k=$(claim)
-echo "begin; select public.rose_social_begin('$p','$k'); select pg_sleep(1); commit;" | as=service_role s | grep . >"$out" & held
+: >"$out"; echo "begin; select public.rose_social_begin('$p','$k'); select pg_sleep(1); commit;" | as=service_role s | grep . >>"$out" & held
 echo "select public.rose_social_begin('$p','$k');" | as=service_role s >>"$out"; wait
 check 'two begins with one claim: one may send' "$(sort "$out" | paste -sd/)" f/t
 
