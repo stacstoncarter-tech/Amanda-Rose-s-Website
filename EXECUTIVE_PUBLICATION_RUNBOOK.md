@@ -92,6 +92,8 @@ Proof that it restores:
 4. Run the pre-flight there with the session time zone set to `UTC`, and compare its `RECORD` rows with those from the live project. Counts and checksums must match. Its other rows can say `STOP` on a plain server.
 5. Open a few downloaded files and compare their size with `storage.objects`.
 
+The counts and checksums do not depend on the language settings of either database.
+
 A backup file holds personal data and unpublished work. Keep it private, never in this repository or an issue.
 
 ## What the rehearsal cannot show
