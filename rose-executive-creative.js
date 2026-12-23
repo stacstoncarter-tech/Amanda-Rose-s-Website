@@ -172,6 +172,9 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type){
  alive(mine);
  // The private reference photo itself must never become artwork. If that cannot be ruled out, nothing is saved.
  if(kind==='campaign_image'){
+  // Artwork may become public, and publishing refuses such a file. Say so now, before the review work.
+  let found;try{({found}=window.RoseImageMetadata.inspect(await file.arrayBuffer()))}catch{throw bad('the image is damaged or incomplete.')}
+  alive(mine);if(found.length)throw bad('it contains '+found.join(', ')+', which could reveal private details if published. Export a clean copy without metadata and choose that instead.');
   let same;try{same=await window.RoseReferenceCheck.matches(file,assets.find(a=>a.id===reference)?.object_path,{
    list:body=>request('/storage/v1/object/list/'+bucket,'POST',JSON.stringify(body),'application/json'),read:path=>request('/storage/v1/object/authenticated/'+bucket+'/'+pathFor(path))})}
   catch(e){alive(mine);throw bad(tokenRefused(e)?'the sign-in was no longer accepted. Your entries are kept; try again.':'it could not be compared with the private reference photos, so nothing was uploaded. Your entries are kept; try again.')}

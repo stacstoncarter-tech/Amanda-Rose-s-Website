@@ -1,10 +1,10 @@
 // One saved likeness through the real Creative Production page: two administrators, two campaigns, a product
 // edit, lost replies, a second save and the size limit. One shared synthetic backend; no real image or link.
-const {launch,fileList}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList,variant}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64'),limit=10485760;
-const file=(name,extra='')=>({name,mimeType:'image/png',buffer:Buffer.concat([png,Buffer.from(extra)])}),sized=n=>({name:'large.png',mimeType:'image/png',buffer:Buffer.concat([png,Buffer.alloc(n-png.length)])});
+const file=(name,extra='')=>({name,mimeType:'image/png',buffer:extra?variant(png,extra):png}),sized=n=>({name:'large.png',mimeType:'image/png',buffer:Buffer.concat([png,Buffer.alloc(n-png.length)])});
 const first='123e4567-e89b-12d3-a456-426614174001',second='123e4567-e89b-12d3-a456-426614174002',note='Synthetic likeness: owner agreed to creative use';
 function backend(){
  const s={objects:new Map(),assets:[],attached:[],revision:{[first]:'2026-12-20T12:00:00Z',[second]:'2026-12-20T12:00:00Z'},lose:{},reads:[]};
@@ -63,6 +63,9 @@ async function admin(browser,width,s,who){
   console.log('PASS '+width+'px one likeness, lost replies, two campaigns, second administrator, product edit: one file, uploaded once');
   await two.close();
   // Size: exactly 10 MB is accepted; one byte more, or an empty file, sends nothing.
+  // Artwork that carries hidden data is refused before anything is uploaded; a private reference may keep it.
+  const uploads=s.objects.size;await one.artwork(first,{...file('gps.png'),buffer:Buffer.concat([png,Buffer.from('hidden')])},'could reveal private details if published');assert.equal(s.objects.size,uploads);
+  console.log('PASS '+width+'px artwork with hidden data is refused before upload, in plain words');
   const before=s.objects.size;await one.open();await one.reference(sized(limit+1),'the limit is 10 MB');await one.reference({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)},'the file is empty');assert.equal(s.objects.size,before);
   await one.reference(sized(limit));assert.equal(s.objects.size,before+1);assert.equal(s.objects.get(s.kept()[1]).length,limit);
   console.log('PASS '+width+'px size limit is 10,485,760 bytes per file');

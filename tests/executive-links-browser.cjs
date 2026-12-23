@@ -1,7 +1,7 @@
 // Private photo links typed into any saved field are never sent, stored, logged or shown again, and what
 // Creative Production needs, stores and sends about references. Every link and record here is synthetic.
 // SITE_ROOT can point at another copy of the site, to show what an earlier version did.
-const {launch,fileList}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList,variant}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(process.env.SITE_ROOT||path.join(__dirname,'..')),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
 const served=[],server=http.createServer((req,res)=>{served.push(req.url);const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const SECRET='BEARERFAKE',album='https://www.icloud.com/sharedalbum/#'+SECRET;
@@ -68,7 +68,7 @@ async function requirements(browser,width){
  t.s.assets=[];const saved=await reference('likeness');await page.waitForFunction(()=>!document.querySelector('#image-form button').disabled);
  assert.deepEqual(Object.keys(saved).sort(),['p_campaign','p_kind','p_note','p_path','p_reference']);assert.equal(saved.p_note,note);assert.match(saved.p_path,/^references\/[0-9a-f-]{36}\.png$/);
  const upload=t.writes.filter(w=>w.path.startsWith('/storage/'));assert.equal(upload.length,2);assert(upload[1].body.equals(png),'the chosen file is stored unchanged');assert(!t.sent.join('\n').includes('private-file-name'),'the file name must not be sent');
- await page.selectOption('#likeness',{index:1});await page.locator('#image-file').setInputFiles({...file('art.png'),buffer:Buffer.concat([png,Buffer.from('artwork')])});await page.locator('#image-note').fill(note);await page.check('#image-type [value=photo]');
+ await page.selectOption('#likeness',{index:1});await page.locator('#image-file').setInputFiles({...file('art.png'),buffer:variant(png,'artwork')});await page.locator('#image-note').fill(note);await page.check('#image-type [value=photo]');
  const imported=await t.saves(()=>button.click(),'/rose_exec_register_asset');assert.equal(imported.p_reference,t.s.assets[0].id);assert.equal(imported.p_kind,'campaign_image');
  const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#packet').click()]),brief=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
  assert.deepEqual(Object.keys(brief),['campaign_id','product','creative_brief','caption','authorized_reference_ids','instructions']);assert.deepEqual(brief.authorized_reference_ids,[t.s.assets[0].id]);assert(!JSON.stringify(brief).includes('references/'));assert(!JSON.stringify(brief).includes(note));
