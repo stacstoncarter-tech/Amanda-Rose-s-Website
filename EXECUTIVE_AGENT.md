@@ -47,3 +47,16 @@ Once `database/executive_publication_gate.sql` is applied, it supersedes integra
 - **Caches:** files are uploaded with a five-minute cache time, so copies in browsers or the delivery network can outlast deletion by about that long. Copies people saved cannot be recalled. A product page already open keeps the campaign until it is reloaded or returned to.
 - **Emergency stop** from the management connection: `update public.rose_exec_releases set state='down' where state='live';` It can stop publications but not start them. Files then need deleting.
 - **Order:** roll back with `executive_publication_release_rollback.sql` before the gate's rollback. If the gate file is applied again, apply the release file again straight after it.
+
+## Choosing and using the likeness photo
+
+iCloud stays the photo library. The website keeps one chosen photo, the likeness, in private storage. Only administrators can open it.
+
+1. **Pick one photo.** Choose it by hand in iCloud. Use only a photo Amanda has agreed to for creative use.
+2. **Export a clean copy.** On iPhone, open the photo, tap Share, then Options at the top. Turn Location off, turn All Photos Data off, choose a JPEG or Most Compatible format, and save to Files. Names can differ between iOS versions. The website stores the file exactly as you give it, including any location inside it, and does not warn you. It accepts JPEG, PNG or WebP up to 10 MB, not HEIC.
+3. **Save it once.** In Creative Production, under Private reference library, choose Amanda likeness and the file. If the page asks you to save again, do so without reloading. Once the photo is in the list, never add it again: every new save stores another copy.
+4. **Write the authorization note.** Say who took or owns the photo, when Amanda agreed, and what it may be used for. Example: "Photo owned by Amanda. Amanda agreed on 5 January to AI campaign images for the website." Do not include links, phone numbers or addresses.
+5. **Approve it.** Tick the box only after checking the source and permission yourself. Each campaign also asks the reviewer to confirm that the likeness is authorized.
+6. **Reuse it.** For each campaign, pick the saved photo under Likeness reference used. Any administrator can use it, for any number of campaigns, and again after a product changes. Never import the likeness photo itself as the finished artwork. Creative Production and Publish to website both refuse an exact copy of any saved reference photo, and refuse artwork they cannot compare. They do not recognise a cropped, resized or exported-again copy, so the reviewer must compare them. Approving and publishing such a copy would make the private photo public.
+
+**To stop using it:** administrators cannot delete or replace a saved photo from the website. In Executive Command Center, take down the live campaigns that used it and reject their reviews. Then ask the person who runs the Supabase project to delete the file from the private `rose-executive-assets` bucket. With the review gate and website publication installed, that blocks new artwork from using it and ends every campaign that did. Delete anything still listed under Public files to remove. The note and history stay, and the name stays in the list but no longer works.
