@@ -41,12 +41,29 @@ Once `database/executive_publication_gate.sql` is applied, it supersedes integra
 
 - **Publish:** a signed-in administrator presses Publish to website on a releasable campaign. The page downloads the private artwork, inspects it, reserves an unguessable name (`rose_exec_release_prepare`), uploads the same bytes to the public bucket `rose-campaign-public`, then calls `rose_exec_release_publish`. Under lock, the database rechecks the fingerprint, the review, `releasable`, and that both stored files have the same size, type and checksum (Storage eTag). Every step can be repeated safely, and no file is ever overwritten.
 - **Who:** only an administrator signed in through the website. The worker, `service_role` and the management connection are refused, because their database login is not `authenticator`.
-- **Visitors:** `rose_public_campaign(product)` returns only the public file name and the ShopMy link, and only while every check passes at that moment. Rejecting a campaign and approving it again needs a new Publish. Hiding a product and showing it again under the same approval does not.
+- **Visitors:** `rose_public_campaign(product)` returns only the public file name, the ShopMy link and the image type (`photo`, `layout` or `ai`), and only while every check passes at that moment. Rejecting a campaign and approving it again needs a new Publish. Hiding a product and showing it again under the same approval does not.
 - **Metadata:** a file containing anything besides picture data and a colour profile is refused: GPS or camera details, prompts, comments, content credentials, thumbnails or appended data. This check runs in the administrator's browser. The database cannot read file contents, so it does not enforce it.
 - **Take down:** the product page returns to the retailer link on its next load, and the public file is deleted. Files that still need deleting are listed under Public files to remove. When an approval lapses without a take down, the page stops showing the campaign at once, but the file's own address keeps working until someone takes it down.
 - **Caches:** files are uploaded with a five-minute cache time, so copies in browsers or the delivery network can outlast deletion by about that long. Copies people saved cannot be recalled. A product page already open keeps the campaign until it is reloaded or returned to.
 - **Emergency stop** from the management connection: `update public.rose_exec_releases set state='down' where state='live';` It can stop publications but not start them. Files then need deleting.
 - **Order:** roll back with `executive_publication_release_rollback.sql` before the gate's rollback. If the gate file is applied again, apply the release file again straight after it.
+
+## Image type: what visitors are told
+
+Visitors read how a campaign image was made, so someone must record it. There is no default.
+
+| Choose | When | Visitors read |
+| --- | --- | --- |
+| Real photo | Nothing in it was made or changed with AI | Campaign photo. |
+| Layout | Made from a real photo or product image, such as a crop, collage or added text. No AI | Campaign image made from a photo. |
+| AI | Any part was made or changed with AI, even a small edit or a new background | AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product. |
+
+- **Import:** choose the type in Import campaign artwork. It is saved with `rose_exec_set_image_type(asset,type)`, which only a signed-in administrator can call. If it could not be saved, or the artwork is older, view the image and save the type there.
+- **Review:** the reviewer sees the type and the label visitors will read, and must tick that it is correct. The type is part of the fingerprint.
+- **Correct:** saving another type cancels the approval, takes the image off the campaign and hides a live campaign at once. Attach, review and publish again, even after changing it back.
+- **Refused:** the database does not review or publish artwork without a type, and the product page shows the ordinary product when the type is missing or unknown.
+- No label says that Amanda uses or recommends the product. The affiliate disclosure is the same for all three.
+- The database cannot tell whether the type is true. If an AI image is ever posted anywhere else, say there that it is AI.
 
 ## Choosing and using the likeness photo
 
@@ -57,6 +74,6 @@ iCloud stays the photo library. The website keeps one chosen photo, the likeness
 3. **Save it once.** In Creative Production, under Private reference library, choose Amanda likeness and the file. If the page asks you to save again, do so without reloading. Once the photo is in the list, never add it again: every new save stores another copy.
 4. **Write the authorization note.** Say who took or owns the photo, when Amanda agreed, and what it may be used for. Example: "Photo owned by Amanda. Amanda agreed on 5 January to AI campaign images for the website." Do not include links, phone numbers or addresses.
 5. **Approve it.** Tick the box only after checking the source and permission yourself. Each campaign also asks the reviewer to confirm that the likeness is authorized.
-6. **Reuse it.** For each campaign, pick the saved photo under Likeness reference used. Any administrator can use it, for any number of campaigns, and again after a product changes. Never import the likeness photo itself as the finished artwork. Creative Production and Publish to website both refuse an exact copy of any saved reference photo, and refuse artwork they cannot compare. They do not recognise a cropped, resized or exported-again copy, so the reviewer must compare them. Approving and publishing such a copy would make the private photo public.
+6. **Reuse it.** For each campaign, pick the saved photo under Likeness reference used. Any administrator can use it, for any number of campaigns, and again after a product changes. Never import the likeness photo itself as the finished artwork: a real campaign photo must be a different file from the saved likeness. Creative Production and Publish to website both refuse an exact copy of any saved reference photo, and refuse artwork they cannot compare. They do not recognise a cropped, resized or exported-again copy, so the reviewer must compare them. Approving and publishing such a copy would make the private photo public.
 
 **To stop using it:** administrators cannot delete or replace a saved photo from the website. In Executive Command Center, take down the live campaigns that used it and reject their reviews. Then ask the person who runs the Supabase project to delete the file from the private `rose-executive-assets` bucket. With the review gate and website publication installed, that blocks new artwork from using it and ends every campaign that did. Delete anything still listed under Public files to remove. The note and history stay, and the name stays in the list but no longer works.

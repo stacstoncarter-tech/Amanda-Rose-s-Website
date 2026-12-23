@@ -6,8 +6,8 @@
 --
 -- WHAT BECOMES PUBLIC: one copy of the approved campaign artwork, in its own public bucket under an
 -- unguessable name, and the reviewed ShopMy link. The private bucket is only read here, never changed.
--- Anonymous visitors get exactly two values from one function, rose_public_campaign(product), and only
--- while every check passes at that moment.
+-- Anonymous visitors get exactly three values (file name, link and image type) from one function,
+-- rose_public_campaign(product), and only while every check passes at that moment.
 --
 -- WHO CAN PUBLISH: only an administrator signed in through the website API. The worker, service_role and
 -- the management connection (SQL editor included, even when it impersonates a user) are refused, because
@@ -261,7 +261,8 @@ begin
  return jsonb_build_object('release_id',r.id,'state',r.state,'public_path',r.public_path);
 end $$;
 
--- Everything an anonymous visitor can learn: the public file name and the reviewed link, or null.
+-- Everything an anonymous visitor can learn: the public file name, the reviewed link and the reviewed image
+-- type (photo, layout or ai), or null. The page chooses the label from the type.
 -- One product per call. The gate runs only when that product has a live release (unique index lookup).
 create or replace function public.rose_public_campaign(p_product uuid) returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog,pg_temp as $$
@@ -273,8 +274,8 @@ begin
   or not exists(select 1 from public.rose_public_catalog o where o.id=p_product) then return null; end if;
  s:=public.rose_exec_publication_state(r.campaign_id);
  if (s->'releasable'='true'::jsonb and s->>'fingerprint'=r.fingerprint and s->'preview'->>'product_id'=p_product::text
-  and s->'preview'->>'affiliate_url'=r.shop_url and public.rose_exec_valid_review(r.campaign_id)=r.review_id) is not true then return null; end if;
- return jsonb_build_object('artwork',r.public_path,'shop_url',r.shop_url);
+  and s->'preview'->>'affiliate_url'=r.shop_url and s->'preview'->>'image_type' in ('photo','layout','ai') and public.rose_exec_valid_review(r.campaign_id)=r.review_id) is not true then return null; end if;
+ return jsonb_build_object('artwork',r.public_path,'shop_url',r.shop_url,'image_type',s->'preview'->>'image_type');
 exception when others then return null;
 end $$;
 

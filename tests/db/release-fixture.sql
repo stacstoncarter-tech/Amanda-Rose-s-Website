@@ -7,8 +7,8 @@ declare m text; begin
  if m is null then raise exception 'Accepted but should fail: %',p_sql; end if;
  if m not ilike p_like then raise exception 'Wrong rejection "%" for %',m,p_sql; end if; end $$;
 -- An approved campaign on a published product, with realistic Storage metadata. Returns the campaign.
-create function pg_temp.approved(p_name text) returns uuid language plpgsql as $$ declare c uuid; begin
- c:=pg_temp.make(p_name);
+create function pg_temp.approved(p_name text,p_type text default 'ai') returns uuid language plpgsql as $$ declare c uuid; begin
+ c:=pg_temp.make(p_name,p_type);
  update storage.objects set metadata=jsonb_build_object('eTag','"'||md5(name)||'"','size',68,'mimetype','image/png') where bucket_id='rose-executive-assets';
  perform pg_temp.review(c);
  update public.shopping_offers set status='published' where id=(select product_id from public.rose_exec_campaigns where id=c);

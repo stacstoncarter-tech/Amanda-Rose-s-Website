@@ -35,11 +35,12 @@ async function visitor(width,answer,{artwork='ok',script}={}){
  return {context,page,calls,events,errors,state};
 }
 const dom=page=>page.evaluate(()=>document.querySelector('#shopping-app').outerHTML.replace(/brands-[a-z0-9]+/g,'brands-X')+'\n'+document.title+'\n');
-const good={artwork:'a'.repeat(64)+'.png',shop_url:LINK};
+const good={artwork:'a'.repeat(64)+'.png',shop_url:LINK,image_type:'ai'},untyped=({image_type,...rest})=>rest;
 async function visitors(width){
  const baseline=fs.readFileSync(fixture,'utf8');
  const ordinary=[['no published campaign',null],['migration not installed','missing'],['lookup error','error'],['lookup offline','offline'],['lookup never answering','hang'],['lookup answering with a web page','html'],
   ...[['javascript link','javascript:alert(1)'],['other site','https://evil.example/shopmy.us/p'],['look-alike site','https://go.shopmy.us.evil.example/p'],['plain http','http://go.shopmy.us/p'],['user info','https://go.shopmy.us@evil.example/p'],['backslash trick','https://evil.example\\.shopmy.us/p'],['port','https://go.shopmy.us:444/p'],['no link',null]].map(([n,u])=>[n,{...good,shop_url:u}]),
+  ['no image type',untyped(good)],...[null,'','AI','Photo','drawing','constructor',1,['ai']].map(t=>['image type '+JSON.stringify(t),{...good,image_type:t}]),
   ...['../rose-executive-assets/references/x.png','https://evil.example/x.png','A'.repeat(64)+'.png','a'.repeat(64)+'.svg',null].map(a=>['artwork name '+a,{...good,artwork:a}])];
  for(const [name,answer] of ordinary){const v=await visitor(width,answer);assert.equal(await dom(v.page),baseline,name);assert.deepEqual(v.errors,[]);assert(v.calls.filter(c=>c==='rose_public_campaign').length===1);await v.context.close()}
  pass(width+'px visitor: '+ordinary.length+' ordinary, failing or malformed answers render exactly the page of 47d59a8');
@@ -56,6 +57,10 @@ async function visitors(width){
  for(let i=0;i<40&&!v.events.some(e=>e.event_type==='product_click');i++)await page.waitForTimeout(50);
  assert.deepEqual(v.events.filter(e=>e.event_type==='product_click').map(({item_id,item_name,source})=>({item_id,item_name,source})),[{item_id:PID,item_name:product.name,source:'product'}]);
  pass(width+'px visitor: published campaign shows labelled artwork, disclosure and the reviewed link, with the same analytics');
+ // A corrected type changes the label of an open page too; an unknown one ends the campaign.
+ const show=()=>page.evaluate(()=>[document.querySelector('.map-campaign figcaption').textContent,document.querySelector('.map-campaign figure img').alt]);
+ assert.deepEqual(await show(),['AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.','AI-generated illustration for QA Blazer Dress']);
+ for(const [type,label,alt] of [['photo','Campaign photo.','Campaign photo for QA Blazer Dress'],['layout','Campaign image made from a photo.','Campaign image for QA Blazer Dress']]){v.state.answer={...good,image_type:type};await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.waitForFunction(l=>document.querySelector('.map-campaign figcaption')?.textContent===l,label);assert.deepEqual(await show(),[label,alt]);assert(!/\bAI\b|generated|Amanda|uses?\b|loves?/i.test(label+alt));assert.match(await page.locator('#shop-disclosure').textContent(),/^Affiliate link: Amanda may earn a commission if you buy through this button, at no additional cost to you\. It opens through ShopMy\.$/)}
  // The campaign ends while the page is open in the background.
  const back=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
  v.state.answer=null;await back();await page.locator('.map-campaign').waitFor({state:'detached'});await page.locator('#shopping-app .map-tile').first().waitFor();assert.equal(await dom(page),baseline);assert.deepEqual(v.errors,[]);await v.context.close();
@@ -84,7 +89,7 @@ async function admin(width,over={}){
   if(name==='rose_exec_settings')return send([{id:true,paused:false,additional_budget_cents:0}]);if(name==='rose_exec_agents'||name==='rose_exec_events'||name==='rose_offer_catalog')return send([]);
   if(name==='rose_exec_campaigns')return send([{id:CID,product_id:PID,status:'ready',product:{name:product.name},created_at:'2026-12-22T10:00:00Z'}]);
   if(name==='rose_exec_tasks')return send([{campaign_id:CID,kind:'distribution',status:b.live?'done':'blocked',reason:b.live?'Published to the website only. Social posting is not built.':'Requires verified website/social publishing adapters',output:{}}]);
-  if(name==='rose_exec_publication_queue')return send([{campaign_id:CID,ready:true,approved:true,releasable:b.releasable,release_blockers:b.releasable?[]:['not_published'],state:'ready',fingerprint:FP,missing:[],review:null,preview:{product_id:PID,name:product.name,retailer_url:RETAILER,affiliate_url:LINK,caption:'Synthetic caption',artwork_path:'campaigns/'+CID+'/art.png'},publication:publication()}]);
+  if(name==='rose_exec_publication_queue')return send([{campaign_id:CID,ready:true,approved:true,releasable:b.releasable,release_blockers:b.releasable?[]:['not_published'],state:'ready',fingerprint:FP,missing:[],review:null,preview:{product_id:PID,name:product.name,retailer_url:RETAILER,affiliate_url:LINK,caption:'Synthetic caption',image_type:'photo',artwork_path:'campaigns/'+CID+'/art.png'},publication:publication()}]);
   if(name==='rose_exec_release_problems'){if(!b.installed)return send({code:'PGRST202',message:'Could not find the function'},404);if(body().p_after)return send({files:[{path:'9'.repeat(64)+'.png',release_id:'old',product:'Older Coat',reason:'lapsed'}],next:null});return send({files:file().map(path=>({path,release_id:null,product:product.name,reason:'ended'})),next:b.more||null})}
   if(name==='rose_exec_assets')return answer(assetRows([{id:'art',kind:'campaign_image',object_path:'campaigns/'+CID+'/art.png',reference_id:'ref'},{id:'ref',kind:'likeness',object_path:'references/likeness.png'}],new URL(req.url())));
   if(p.endsWith('/object/list/rose-executive-assets')){b.listed=body();return answer(b.list||fileList(Object.entries(b.refs).map(([k,v])=>['references/'+k,v])))}

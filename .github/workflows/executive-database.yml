@@ -22,7 +22,7 @@ jobs:
       - run: node tests/editor-publish-payload.cjs
   executive-database:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17
@@ -35,7 +35,16 @@ jobs:
         with:
           persist-credentials: false
       # Local Supabase stub only; no hosted project or secret is used.
+      # pg_dump must not be older than the server; without this the dump and restore checks are skipped.
+      - run: sudo apt-get install -y postgresql-client-17 && echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+        continue-on-error: true
       - run: bash tests/db/run.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      # Release rehearsal: order, failures at every statement, worker, pre-flight and verification files.
+      - run: for t in release checks worker failures; do bash tests/db/rehearsal-$t.sh || exit 1; done
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'

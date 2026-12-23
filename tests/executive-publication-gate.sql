@@ -23,7 +23,7 @@ do $$ declare p uuid; c uuid; begin
 end $$;
 set local role authenticated;
 do $$
-declare c uuid:=current_setting('rose_qa.c')::uuid; r uuid; a uuid; a2 uuid; s jsonb; old text; ok jsonb:='{"product_accuracy":true,"authorized_likeness":true,"claims_and_disclosure":true,"affiliate_attribution":true}';
+declare c uuid:=current_setting('rose_qa.c')::uuid; r uuid; a uuid; a2 uuid; s jsonb; old text; ok jsonb:='{"product_accuracy":true,"authorized_likeness":true,"image_type":true,"claims_and_disclosure":true,"affiliate_attribution":true}';
  note text:='Synthetic combined review evidence only'; call text;
 begin
  s:=public.rose_exec_publication_status(c);
@@ -35,9 +35,14 @@ begin
  a:=public.rose_exec_register_asset('campaigns/'||c||'/00000000-0000-4000-8000-0000000000a2.png','campaign_image',c,r,'Synthetic artwork provenance one');
  a2:=public.rose_exec_register_asset('campaigns/'||c||'/00000000-0000-4000-8000-0000000000a3.png','campaign_image',c,r,'Synthetic artwork provenance two');
  perform public.rose_exec_attach_asset(c,a,'Synthetic visual inspection only');
+ -- Artwork without a recorded type, like everything registered before the gate, cannot be reviewed.
  perform public.rose_exec_record_output(c,'affiliate','https://go.shopmy.us/p/TEST-FIXTURE','Synthetic attribution; never a live link');
  perform public.rose_exec_tick();
  s:=public.rose_exec_publication_status(c);
+ if s->>'state'<>'incomplete' or s->'missing'<>'["image_type"]' or s->>'fingerprint' is not null then raise exception 'Untyped artwork: %',s; end if;
+ perform pg_temp.must_fail(format('select public.rose_exec_review_campaign(%L,null,''approved'',%L,%L)',c,ok,note),'%incomplete%');
+ perform public.rose_exec_set_image_type(a,'layout'); perform public.rose_exec_set_image_type(a2,'layout'); s:=public.rose_exec_publication_status(c);
+ if s->'preview'->>'image_type'<>'layout' then raise exception 'Type not shown to the reviewer: %',s; end if;
  if s->>'state'<>'review_required' or (s->>'ready')::boolean then raise exception 'Evidence alone must require review: %',s; end if;
  if s->'preview'->>'retailer_url'<>'https://example.com/gate-qa?variant=1' or s->'preview'->>'affiliate_url'<>'https://go.shopmy.us/p/TEST-FIXTURE' or (s->'publication'->>'available')::boolean then raise exception 'Preview contract wrong: %',s; end if;
  -- Direct administrator writes cannot forge readiness or a review.
@@ -50,6 +55,7 @@ begin
  perform pg_temp.must_fail('select public.rose_exec_publication_ready(null)','permission denied%');
  -- Review validation.
  perform pg_temp.must_fail(format('select public.rose_exec_review_campaign(%L,%L,''approved'',%L,%L)',c,s->>'fingerprint',ok-'authorized_likeness',note),'%every check%');
+ perform pg_temp.must_fail(format('select public.rose_exec_review_campaign(%L,%L,''approved'',%L,%L)',c,s->>'fingerprint',ok-'image_type',note),'%every check: image_type%');
  perform pg_temp.must_fail(format('select public.rose_exec_review_campaign(%L,%L,''approved'',null,%L)',c,s->>'fingerprint',note),'%every check%');
  perform pg_temp.must_fail(format('select public.rose_exec_review_campaign(%L,%L,''approved'',%L,''short'')',c,s->>'fingerprint',ok),'%Document%');
  perform pg_temp.must_fail(format('select public.rose_exec_review_campaign(%L,null,''approved'',%L,%L)',c,ok,note),'%changed since%');
@@ -117,7 +123,7 @@ do $$ begin
 end $$;
 reset role;
 do $$ declare f text; begin
- foreach f in array array['rose_exec_publication_status(uuid)','rose_exec_publication_queue(uuid[])','rose_exec_review_campaign(uuid,text,text,jsonb,text)','rose_exec_publication_binding(uuid)','rose_exec_publication_ready(uuid)','rose_exec_publication_state(uuid)'] loop
+ foreach f in array array['rose_exec_publication_status(uuid)','rose_exec_publication_queue(uuid[])','rose_exec_review_campaign(uuid,text,text,jsonb,text)','rose_exec_set_image_type(uuid,text)','rose_exec_publication_binding(uuid)','rose_exec_publication_ready(uuid)','rose_exec_publication_state(uuid)'] loop
   if has_function_privilege('anon','public.'||f,'execute') then raise exception 'Anonymous execute on %',f; end if;
  end loop;
  if has_table_privilege('anon','public.rose_exec_reviews','select') or has_table_privilege('authenticated','public.rose_exec_reviews','insert,update,delete') or has_table_privilege('service_role','public.rose_exec_reviews','insert,update,delete') then raise exception 'Review ledger grant'; end if;
