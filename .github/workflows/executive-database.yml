@@ -39,6 +39,7 @@ jobs:
       - run: sudo apt-get install -y postgresql-client-17 && echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
         continue-on-error: true
       - run: bash tests/db/run.sh
+      - run: bash tests/db/recurring-schedule.sh
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'
