@@ -84,10 +84,12 @@ checks(n,item,result,detail) as (
    when bool_or(proname='rose_exec_publication_status') then ' (the gate file looks applied without the release file)' else '' end||': '||left(string_agg(have.oid::regprocedure::text,', '),300) end
   from have where not exists(select 1 from fn where to_regprocedure('public.'||sig)=have.oid)
  union all select 12,'Leftover tables',case when count(*) filter(where bad)>0 then 'STOP' when count(*)>0 then 'NOTE' else 'PASS' end,
-  coalesce(string_agg(t||case when bad then ' has another shape or should have been removed; it would be kept as it is' else ' is kept history from an earlier rollback' end,', '),'None') from (
-   select t,cols is distinct from (select string_agg(a.attname,',' order by a.attnum) from pg_attribute a where a.attrelid=to_regclass('public.'||t) and a.attnum>0 and not a.attisdropped) as bad from (values
-    ('rose_exec_reviews','id,campaign_id,decision,fingerprint,binding,checks,evidence,offer_status,reviewer,created_at'),('rose_exec_worker_failures','must not exist'),
-    ('rose_exec_releases','id,campaign_id,product_id,review_id,fingerprint,source_path,public_path,size,etag,mimetype,shop_url,retailer_url,state,public_object,prepared_by,prepared_at,published_by,published_at,ended_by,ended_at,end_reason')) w(t,cols) where to_regclass('public.'||t) is not null) y
+  coalesce(string_agg(t||case when bad then ' is partly created, open to visitors or has another shape' else ' is kept history from an earlier rollback' end,', '),'None') from (
+   select t,cols is distinct from (select string_agg(a.attname,',' order by a.attnum) from pg_attribute a where a.attrelid=to_regclass('public.'||t) and a.attnum>0 and not a.attisdropped)
+     or not (select c.relrowsecurity from pg_class c where c.oid=to_regclass('public.'||t)) or has_table_privilege('anon',to_regclass('public.'||t),'SELECT') as bad from (values
+    ('rose_exec_reviews','id,campaign_id,decision,fingerprint,binding,checks,evidence,offer_status,reviewer,created_at'),('rose_exec_worker_failures','removed by the rollback'),
+    ('rose_exec_releases','id,campaign_id,product_id,review_id,fingerprint,source_path,public_path,size,etag,mimetype,shop_url,retailer_url,state,public_object,prepared_by,prepared_at,published_by,published_at,ended_by,ended_at,end_reason')) w(t,cols) where to_regclass('public.'||t) is not null
+   union all select 'column gate_checked_at',true from pg_attribute where attrelid=to_regclass('public.rose_exec_campaigns') and attname='gate_checked_at' and not attisdropped) y
  union all select 13,'Bulk image intake is not installed',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Found '||string_agg(x,', '),'Correct: it is not part of this release')
   from (select relname::text x from pg_class where relkind='r' and relnamespace='public'::regnamespace and relname ~ 'intake|original_images' union all select 'function '||proname from pg_proc where pronamespace='public'::regnamespace and proname ~ '^rose_(image_)?intake') z
  union all select 14,'Ownership of tables and functions',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Not owned by this account: '||string_agg(x,', '),'This account can change them')

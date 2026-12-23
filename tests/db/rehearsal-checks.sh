@@ -51,7 +51,11 @@ p 'Row security is on' 'alter table shopping_offers disable row level security' 
 p 'Administrators' 'delete from shop_admins' 'no administrator'
 p 'Distribution not already marked done' "update rose_exec_tasks set status='done' where kind='distribution'" 'old distribution results'
 p 'Leftover tables' 'create table rose_exec_reviews(id int)' 'an older table with a name this needs'
+p 'Leftover tables' "$(sed -n '/^create table if not exists public.rose_exec_reviews/,/^);/p' $GATE)" 'the first table of a piecewise run, open to visitors'
+p 'Leftover tables' 'alter table rose_exec_campaigns add gate_checked_at timestamptz' 'the column of a piecewise run'
 p 'Roles' "alter role authenticator rename to rose_test_gone" 'the API login role is missing'
+taken="alter table storage.objects owner to $PGUSER; grant select,update on storage.objects to $OWNER"
+[ "$OWNER" = postgres ] && p 'May create storage policies' "$taken; drop policy rose_exec_storage_read on storage.objects" 'no ownership and no earlier policy'
 sed "s/current_setting('server_version_num')::int/150006/" $PRE >"$tmp/v15"; same 'PostgreSQL version: 15 is stopped as untested' "$(overall "$old" "$tmp/v15")/$(check "$old" "$tmp/v15" | grep -c '^STOP | PostgreSQL version')" STOP/1
 su_ "$old" -c "begin; lock rose_exec_tasks in access share mode; select pg_sleep(2); rollback" >/dev/null & sleep .5
 same 'Tables are not in use: another session makes it WAIT' "$(check "$old" $PRE | grep -c '^WAIT | Tables are not in use')/$(overall "$old" $PRE)" 1/WAIT; wait
@@ -69,6 +73,8 @@ v 'Clients can only read the review and publication history' 'grant update on ro
 v 'Public bucket policies' 'drop policy rose_campaign_public_insert on storage.objects' 'a missing policy'
 v 'Public bucket policies' "create policy more on storage.objects for update to authenticated using(bucket_id='rose-campaign-public')" 'published files can be overwritten'
 v 'Public campaign bucket' "update storage.buckets set public=false where id='rose-campaign-public'" 'a closed bucket'
+v 'Storage policies are limited to one bucket' 'create policy wide on storage.objects for select to anon using(true)' 'every file can be listed'
+v 'Private artwork bucket is private' "update storage.buckets set public=true where id='rose-executive-assets'" 'a public private bucket'
 v 'Worker schedule' 'delete from cron.job' 'no schedule'
 v 'Last scheduled run succeeded' "insert into cron.job_run_details(jobid,status,return_message,start_time) select jobid,'failed','ERROR: synthetic',now()+interval '1 second' from cron.job" 'a failed run'
 v 'Products the worker could not process' "insert into rose_exec_worker_failures(product_id,step,error) values(gen_random_uuid(),'process','synthetic')" 'a product failure'

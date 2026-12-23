@@ -61,7 +61,7 @@ Products, administrators, stored files and artwork records are never changed.
 | What you see | Meaning | Do |
 | --- | --- | --- |
 | `canceling statement due to lock timeout` | Something was using the tables for more than 3 seconds. Nothing changed | Check that the worker is paused, close other editor tabs, run the file again |
-| `duplicate key value violates unique constraint "pg_type_typname_nsp_index"` | Two people applied it at the same moment. One succeeded | Run the verification |
+| `duplicate key value violates unique constraint "pg_type_..."` or `"pg_class_..."` | Two people applied it at the same moment. One succeeded | Run the verification |
 | `Apply executive_publication_gate.sql first` | Wrong order. Nothing changed | Apply the gate file, then this one |
 | `Executive administrator access required` | Not running as `postgres`. Nothing changed | Use the project's normal SQL editor session |
 | `must be owner of table objects` | This account may not create storage policies. Nothing from this file changed | Stop. Run the gate rollback if you are not continuing today |
