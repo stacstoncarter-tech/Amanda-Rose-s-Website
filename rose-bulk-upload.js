@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id),session=window.RoseAdminSession,core=window.RoseImageIntake,links=window.RoseAlbumLinks;
 const el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text||'';if(cls)n.className=cls;return n};
 const say=s=>{$('status').textContent=s},mb=n=>n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';
-const label={checking:'Checking',ready:'Ready',duplicate:'Duplicate',uploading:'Uploading',saved:'Saved',failed:'Failed',aside:'Set aside',rejected:'Not accepted'};
+const label={checking:'Checking',ready:'Ready',duplicate:'Duplicate',uploading:'Uploading',saved:'Saved',failed:'Failed',aside:'Set aside',deleted:'Deleted earlier',rejected:'Not accepted'};
 const stopped=()=>new DOMException('Stopped','AbortError'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let current=null,owner='',mark=null,items=[],hashes=new Map(),batch=crypto.randomUUID(),run=null,stop=new AbortController(),checks=Promise.resolve(),pending=null,recorded='';
 
@@ -47,7 +47,7 @@ const store=window.RoseImageStorage.supabaseAdapter(window.ROSE_SUPABASE,getToke
 function showAccess(ok){$('auth').hidden=ok;$('workspace').hidden=!ok;$('mode').textContent=ok?'Private workspace':'Sign in required'}
 function reset(){
  stop.abort();run?.abort();run=null;stop=new AbortController();checks=Promise.resolve();items=[];hashes=new Map();batch=crypto.randomUUID();
- $('list').replaceChildren();$('announce').textContent='';recorded='';for(const id of ['photos','archive','label','note','password'])$(id).value='';render();
+ $('plain').checked=false;$('list').replaceChildren();$('announce').textContent='';recorded='';for(const id of ['photos','archive','label','note','password'])$(id).value='';render();
 }
 function lock(){current=null;owner='';reset();$('usage').textContent='';$('leftover').hidden=true;showAccess(false)}
 
@@ -59,24 +59,25 @@ function render(){
  const text=items.length?Object.keys(label).filter(k=>c[k]).map(k=>c[k]+' '+label[k].toLowerCase()).join(' · '):'No images selected.';
  if($('summary').textContent!==text){$('summary').textContent=text;announce()}
  // A batch of only duplicates and videos has nothing to upload, but its list can still be saved.
- const listOnly=!c.ready&&!c.checking&&!c.failed&&(c.duplicate||c.aside)&&signature()!==recorded;
+ const listOnly=!c.ready&&!c.checking&&!c.failed&&(c.duplicate||c.aside||c.deleted)&&signature()!==recorded;
  $('start').disabled=!!run||!(c.ready||listOnly);$('start').textContent=c.ready?'Upload '+c.ready+(c.ready===1?' image':' images'):listOnly?'Save batch list':'Upload';
  // Buttons never move or vanish, so a second click cannot land on a different one.
  $('cancel').disabled=!run;$('retry').disabled=!!run||!c.failed;$('clear').disabled=!!run||!items.length;
- for(const i of items)i.fix.disabled=!!run;
+ for(const i of items)i.fix.disabled=i.back.disabled=!!run;
  const live=items.filter(i=>['ready','uploading','saved','failed'].includes(i.state)),total=live.reduce((n,i)=>n+i.size,0);
  $('progress').value=total?live.reduce((n,i)=>n+i.size*(i.state==='saved'?1:i.state==='uploading'?i.progress||0:0),0)/total:0;
 }
 function paint(i){
- i.pill.textContent=label[i.state];i.pill.className='pill'+(i.state==='saved'?' good':['failed','rejected'].includes(i.state)?' warning':'');
+ i.pill.textContent=label[i.state];i.pill.className='pill'+(i.state==='saved'?' good':['failed','rejected','deleted'].includes(i.state)?' warning':'');
  i.info.textContent=[i.type&&core.EXT[i.type].toUpperCase(),i.size&&mb(i.size),i.state==='uploading'&&Math.round((i.progress||0)*100)+'%',i.message].filter(Boolean).join(' · ');
- i.fix.hidden=!(i.state==='failed'&&i.conflict);
+ i.fix.hidden=!(i.state==='failed'&&i.conflict);i.back.hidden=i.state!=='deleted'||i.half;
 }
 function add(name,source,open,size){
  const i={name:core.cleanName(name),source,open,size,state:'checking',message:'',row:el('article','','item')};
  const head=el('div','','itemhead');i.pill=el('span','','pill');i.info=el('p','','muted');head.append(el('strong',i.name),i.pill);
  i.fix=el('button','Reset and retry','secondary');i.fix.type='button';i.fix.onclick=()=>repair(i);
- i.row.append(head,i.info,i.fix);$('list').append(i.row);items.push(i);paint(i);return i;
+ i.back=el('button','Import again','secondary');i.back.type='button';i.back.onclick=()=>{i.again=true;check(i);$('start').focus()};
+ i.row.append(head,i.info,i.fix,i.back);$('list').append(i.row);items.push(i);paint(i);return i;
 }
 const set=(i,state,message='')=>{i.state=state;i.message=message;paint(i);render()};
 // Once this page has started a file, finding it stored means this upload worked, even if a reply was lost.
@@ -94,8 +95,11 @@ function check(i){
     Object.assign(i,meta);hashes.set(i.sha256,i);
    }
    const row=(await store.lookup([i.sha256],signal))?.[0];if(signal.aborted)return;
-   if(row&&row.status!=='uploading'&&row.stored)return done(i);
-   set(i,'ready',!row?'':row.status==='uploading'?'Resumes an unfinished upload':'Stored file is missing and will be uploaded again');
+   // A deleted photo comes back only if the person asks for it.
+   i.half=row?.status==='deleting';
+   if(i.half||(row?.status==='deleted'&&!i.again))return set(i,'deleted',i.half?'Its deletion has not finished. Finish it in the Private Image Library first':'This photo was deleted from the library. It is not imported unless you choose it again');
+   if(row&&!['uploading','deleted'].includes(row.status)&&row.stored)return done(i);
+   set(i,'ready',!row?'':row.status==='deleted'?'Deleted earlier. You chose to import it again':row.status==='uploading'?'Resumes an unfinished upload':'Stored file is missing and will be uploaded again');
   }catch(e){
    if(signal.aborted)return;
    if(e instanceof core.IntakeError||!i.sha256)set(i,'rejected',e instanceof core.IntakeError?e.message:'File could not be read');
@@ -106,7 +110,7 @@ function check(i){
 }
 // Files that were never candidates do not use up the batch.
 function room(n){
- if(items.filter(i=>!['rejected','aside'].includes(i.state)).length+n<=core.LIMITS.batchFiles)return true;
+ if(items.filter(i=>!['rejected','aside','deleted'].includes(i.state)).length+n<=core.LIMITS.batchFiles)return true;
  say('A batch can hold '+core.LIMITS.batchFiles+' images. Upload and clear this batch first, or choose fewer.');return false;
 }
 const aside=(name,source,size,reason)=>set(add(name,source,null,size),'aside',reason);
@@ -125,7 +129,9 @@ async function chooseZip(file){
 }
 async function transfer(i,signal){
  const blob=await store.prepare(i,await i.open(),signal),row=await store.reserve(i,signal);if(row.status!=='uploading')return done(i);
- i.attempted=true;i.path=row.object_path;const progress=p=>{if(signal.aborted)return;i.progress=p;paint(i);render()};
+ i.attempted=true;i.path=row.object_path;
+ if(i.store==='none'){for(const path of row.remove)await store.discard(path,signal);await store.complete(i,signal);if(!signal.aborted)set(i,'saved');return}
+ const progress=p=>{if(signal.aborted)return;i.progress=p;paint(i);render()};
  if(await store.put(i,blob,progress,signal)==='exists'){
   // An earlier attempt stored something at this path. Accept it only if the server confirms it matches.
   try{await store.complete(i,signal);return set(i,'saved')}
@@ -138,7 +144,7 @@ async function transfer(i,signal){
 const signature=()=>JSON.stringify([batch,$('label').value.trim(),...items.map(i=>i.state)]);
 async function record(signal){
  const now=signature(),is=s=>items.filter(i=>i.state===s);
- await store.batch({id:batch,label:$('label').value.trim()||null,found:items.length,duplicates:is('duplicate').map(i=>({sha256:i.sha256||i.twin,name:i.name})),aside:[...is('aside'),...is('rejected')].map(i=>({name:i.name,reason:i.message||'Not accepted'}))},signal);
+ await store.batch({id:batch,label:$('label').value.trim()||null,found:items.length,duplicates:is('duplicate').map(i=>({sha256:i.sha256||i.twin,name:i.name})),aside:[...is('aside'),...is('rejected')].map(i=>({name:i.name,reason:i.message||'Not accepted'})).concat(is('deleted').map(()=>({name:'Deleted photo',reason:'Deleted earlier, not imported'})))},signal);
  recorded=now;
 }
 // Stops waiting as soon as the run is cancelled, even if a sign-in check is hanging.
@@ -148,7 +154,7 @@ async function upload(queue){
  try{links.refuse($('note').value,$('label').value)}catch(e){return say(e.message)}
  if(!queue.length){if($('start').disabled)return;const signal=stop.signal;$('start').disabled=true;return record(signal).then(()=>{if(!signal.aborted){render();say('Batch list saved.')}},e=>{if(!signal.aborted){render();say('The batch list was not saved: '+e.message)}})}
  const mine=run=new AbortController(),signal=mine.signal;let halted='';say('');render();
- for(const i of queue){i.batch=batch;i.note=$('note').value.trim()||null;i.started=true;i.conflict=false}
+ for(const i of queue){i.batch=batch;i.note=$('note').value.trim()||null;i.plain=$('plain').checked;i.started=true;i.conflict=false}
  async function worker(){
   for(let i;!halted&&!signal.aborted&&(i=queue.shift());){
    for(let attempt=1;;attempt++){
@@ -159,7 +165,7 @@ async function upload(queue){
      if(e.pause){halted=e.message;set(i,'ready','Paused');break}
      if(e.retry&&attempt<3){await until(sleep(500*2**attempt),signal).catch(()=>{});if(!signal.aborted)continue;set(i,'ready','Stopped');return}
      i.conflict=/different file/.test(e.message);
-     set(i,'failed',i.conflict?'An unfinished upload of this image has different details':e.message);
+     set(i,'failed',i.conflict?'An unfinished upload of this image has different details':e.undecodable?e.message+', or tick "'+$('plain').parentElement.textContent.trim()+'" and retry':e.message);
      if(/storage limit reached|intake is disabled|administrator access/i.test(e.message))halted=e.message+'.';break;
     }
    }
@@ -183,6 +189,7 @@ async function repair(i){
 }
 async function usage(){const signal=stop.signal,u=await store.usage(signal);if(signal.aborted)return;$('usage').textContent=store.name+': '+mb(u.used_bytes)+' of '+mb(u.max_total_bytes)+' used'+(u.unfinished?' · '+u.unfinished+' unfinished (select the same images again to finish)':'')+(u.enabled?'':' · Intake is disabled');
  $('how').textContent=u.store==='external'?'Originals stay where you keep them now. Only their details and a small private preview, without location or camera details, are saved here. Keep the originals.':'Files are uploaded unchanged, including any location or camera details they contain.';
+ $('plain-text').textContent=u.store==='external'?'Do not save previews for this batch':'Do not save the photos of this batch, only their details';
  $('leftover').hidden=!u.leftover_files;$('leftover-note').textContent=mb(u.leftover_bytes)+' of that is '+u.leftover_files+(u.leftover_files===1?' file':' files')+' with no record.';return u}
 async function enter(){
  const signal=stop.signal,s=await verify();if(signal.aborted)return false;

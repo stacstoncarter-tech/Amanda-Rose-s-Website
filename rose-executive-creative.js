@@ -180,8 +180,9 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type){
  // Photos in the Private Image Library become references only there, where who is in them and the permission are
  // recorded. Without that library (404) nothing is known about the file.
  else{
-  const known=await rest('rose_private_images?select=id&sha256=eq.'+hash+'&limit=1').catch(e=>{if(e.stopped)throw e;if(e.status===404)return [];throw bad(tokenRefused(e)?'the sign-in was no longer accepted. Your entries are kept; try again.':'the Private Image Library could not be checked, so nothing was uploaded. Your entries are kept; try again.')});
-  if(!Array.isArray(known)||known.length)throw bad('it is in the Private Image Library. Make it a reference there, so that its permission is recorded.');
+  const known=await request('/rest/v1/rpc/rose_private_image_lookup','POST',JSON.stringify({p_hashes:[hash]}),'application/json').catch(e=>{if(e.stopped)throw e;if(e.status===404)return [];throw bad(tokenRefused(e)?'the sign-in was no longer accepted. Your entries are kept; try again.':'the Private Image Library could not be checked, so nothing was uploaded. Your entries are kept; try again.')});
+  if(!Array.isArray(known)||known[0]?.status==='deleted'||known[0]?.status==='deleting')throw bad('it was deleted from the Private Image Library. To use it, import it there again.');
+  if(known.length)throw bad('it is in the Private Image Library. Make it a reference there, so that its permission is recorded.');
  }
  // Saving the same image again after an unconfirmed attempt resumes that upload, so bytes are never stored twice.
  const key=[hash,kind,campaign,reference].join('|');

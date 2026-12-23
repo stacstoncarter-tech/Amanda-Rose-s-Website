@@ -5,6 +5,7 @@
    'external'  the original stays with the owner (Google Drive, iCloud, a disk). Its checksum and details are
                recorded, and a small preview made in this browser is kept in the private bucket.
    'website'   the unchanged original is kept in the private bucket.
+   'none'      only details are recorded, because the person asked for no picture (item.plain) or deleted it.
    Google Drive itself is NOT connected. An adapter that reads it would replace original() for 'external' records;
    it needs the owner's Google sign-in and must return bytes whose SHA-256 equals row.sha256. */
 (function(scope){'use strict';
@@ -57,11 +58,12 @@ function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
   name:'Private website storage',usage,call:rpc,
   // What will be kept for this item: the original itself, or its preview.
   async prepare(item,original,signal){
+   if(item.plain){item.store='none';return item.kept=null}
    if(!mode)await usage(signal);
    item.kept=mode==='external'?await window.RoseImagePreview.jpeg(original,preview):original;item.store=mode;return item.kept;
   },
   lookup:(hashes,signal)=>rpc('lookup',{p_hashes:hashes},signal),
-  reserve:(item,signal)=>rpc('reserve',{p_sha256:item.sha256,p_bytes:item.size,p_type:item.type,p_name:item.name,p_batch:item.batch,p_source:item.source,p_note:item.note,p_store:item.store,p_stored:item.kept.size},signal),
+  reserve:(item,signal)=>rpc('reserve',{p_sha256:item.sha256,p_bytes:item.size,p_type:item.type,p_name:item.name,p_batch:item.batch,p_source:item.source,p_note:item.note,p_store:item.store,p_stored:item.kept?item.kept.size:null,p_again:!!item.again},signal),
   batch:(b,signal)=>rpc('batch',{p_id:b.id,p_label:b.label,p_found:b.found,p_duplicates:b.duplicates,p_aside:b.aside},signal),
   complete:(item,signal)=>rpc('complete',{p_sha256:item.sha256},signal),
   leftovers:signal=>rpc('leftovers',{},signal),
@@ -75,6 +77,8 @@ function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
    // A policy refusal usually means another device just finished this file; a new reservation tells which.
    throw new StorageError(policy(r.d)?'Storage refused this file':'Upload failed ('+r.status+')',r.status,policy(r.d)||transient(r.status));
   },
+  // First step and last step of a deletion: returns the files still to delete, as {files:[{bucket,path}],left}.
+  remove:(ids,previewOnly,signal)=>rpc('delete',{p_ids:ids,p_preview_only:previewOnly},signal),
   // The picture kept for a record: its preview, or the original itself.
   async picture(row,signal){
    const {status,d}=await call('/storage/v1/object/authenticated/'+bucket+'/'+row.object_path,{},signal,r=>r.blob());
