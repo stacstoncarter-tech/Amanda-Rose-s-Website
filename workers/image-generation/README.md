@@ -24,13 +24,18 @@ A changed product, withdrawn permission or changed brand rule cancels the reques
 - **Any matching rule that forbids wins.** People need a yes from the brand rule and from every matching retailer rule. A shop rule alone is never enough.
 - Spelling does not matter: accents, case, spaces, punctuation, trade mark signs, "Inc.", `www.` and full links are all reduced to one form. A name or address that cannot be reduced safely is refused.
 - Saving a rule returns the products it covers. **Check that list**: an empty one usually means a wrong name.
+- If the rule replaces an earlier one, the earlier answer is returned too. Turning a no into a yes, for AI images or for people, is refused unless the last argument, `p_lift_ban`, is true. The history keeps both answers and that confirmation.
+- **Link services hide the shop.** A ShopMy or other short or affiliate link gets no rule, and a product linked through one gets no image (`real_retailer_unknown`): save the shop's own link on the product. The list is `rose_image_link_service` in `image_generation_queue.sql`. **A service that is not on it cannot be recognised** and is treated as a shop, so never allow an address that only forwards to others.
+- Endings shared by many shops, such as `co.uk` or `myshopify.com`, get no rule; `one-shop.myshopify.com` can. That list, `rose_image_shared_suffix`, is short and not complete. The returned products show what a rule really covers.
 - `rose_image_outlook(campaign)` says what would be made, or why not. A renamed product or new product link needs its picture confirmed again. Photos stored sideways are refused.
 - There is no page for these permissions yet.
 
 ## What only a person can catch
 
+- **A private photo stored elsewhere.** The check covers the private bucket `rose-executive-assets` only: every file in its `references/` folder, and every file recorded as a likeness in `rose_exec_assets`, in whatever folder of that bucket. It does not look at unrecorded files in `campaigns/`, `generation-references/`, `generation-tests/` or other folders, at other buckets, or at photos that were never uploaded.
 - **A changed copy.** The database refuses an exact copy of a private photo as a product picture, and an exact copy of a worker image as a photo, layout or likeness. A copy that was cropped, resized, edited or saved again is a different file, and nothing here recognises it. That covers both a private photo offered as a product picture and an AI image relabelled as a photo.
 - **A person in the result.** The no-person rule is an instruction to the model, not a guarantee.
+- **A wrong brand on the product.** Rules use the brand saved with the product. If that is wrong, the wrong brand's rule applies. Check it before authorizing the product's picture.
 - **The product itself.** Compare every detail with the real one.
 
 ## Pausing, and files left behind
@@ -90,6 +95,10 @@ Settings: `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN` with permission fo
 - *No unsafe rule on products, administrators or stored files*: `rose_image_worker_insert` and `rose_image_worker_read` on `storage.objects`
 
 Any other STOP row, or anything in those two that does not start with `rose_image_`, is a real problem. Both go away after this queue's rollback. So finish and verify the release first, and roll the queue back before checking or changing the release. `tests/db/image-release-checks.sh` proves this.
+
+## Installing over an earlier version
+
+If tables of an earlier version are present, `image_generation_queue.sql` stops with a message and changes nothing. Run `image_generation_queue_rollback.sql` first: it removes tables that were never used. Tables with history stay, and a developer must decide what happens to them. The rollback also switches `likeness_transfer` off, and it stays off if the queue is applied again.
 
 ## Database credential: propose, do not create without the owner
 

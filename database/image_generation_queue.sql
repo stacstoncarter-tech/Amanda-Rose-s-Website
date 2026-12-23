@@ -53,6 +53,10 @@ set local lock_timeout='3s';
 do $$ begin
  if to_regprocedure('public.rose_exec_release_prepare(uuid,text)') is null or to_regprocedure('public.rose_exec_set_image_type(uuid,text)') is null or to_regprocedure('public.rose_catalog_meta(uuid,jsonb)') is null then
   raise exception 'Apply executive_publication_gate.sql and executive_publication_release.sql, with image types, and the catalog, first'; end if;
+ -- "create table if not exists" would keep tables of an earlier version, without the present protections.
+ if (select count(*) from pg_class where relnamespace='public'::regnamespace and relkind='r' and relname like 'rose\_image\_%')>0 and (select count(*) from pg_attribute a
+   where (a.attrelid,a.attname) in ((to_regclass('public.rose_image_brand_rules'),'kind'),(to_regclass('public.rose_image_limits'),'likeness_transfer')) and not a.attisdropped)<2 then
+  raise exception 'Tables of an earlier image queue version are present. Nothing was changed' using hint='Run image_generation_queue_rollback.sql. It removes unused tables; if they stay, they hold history and a developer must decide what happens to it.'; end if;
 end $$;
 
 create table if not exists public.rose_image_workers(
@@ -194,29 +198,50 @@ declare t text:=lower(public.rose_exec_plain_text(p_address)); begin
  return case when length(t)<=250 and t ~ '^([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])+[a-z]([a-z0-9-]*[a-z0-9])$' then t end; end $$;
 create or replace function public.rose_image_host_matches(p_host text,p_rule text) returns boolean language sql immutable set search_path=pg_catalog,pg_temp as $$
  select coalesce(p_host=p_rule or right(p_host,length(p_rule)+1)='.'||p_rule,false) $$;
+-- Affiliate and short-link services. A link on one says nothing about the real shop, so it never gets a rule or an
+-- image. This is the only list; it holds well-known services, and one that is missing cannot be recognised.
+create or replace function public.rose_image_link_service(p_host text) returns boolean language sql immutable set search_path=pg_catalog,pg_temp as $$
+ select exists(select 1 from unnest(array['shopmy.us','ltk.com','liketk.it','liketoknow.it','shopltk.com','rstyle.me','amzn.to','a.co','bit.ly','tinyurl.com','t.co','goo.gl','linktr.ee','shop-links.co',
+  'skimresources.com','redirectingat.com','linksynergy.com','shareasale.com','awin1.com','anrdoezrs.net','dpbolvw.net','jdoqocy.com','kqzyfj.com','tkqlhc.com','pxf.io','sjv.io','sovrn.co']) x where public.rose_image_host_matches(p_host,x)) $$;
+-- Endings shared by unrelated shops, such as co.uk: a rule for one would cover them all. Also a short list, not the
+-- complete public one; the products listed when a rule is saved show what it really covers.
+create or replace function public.rose_image_shared_suffix(p_host text) returns boolean language sql immutable set search_path=pg_catalog,pg_temp as $$
+ select coalesce(p_host ~ '^(co|com|net|org|gov|ac|edu|or|ne)[.][a-z]{2}$' or p_host in ('me.uk','ltd.uk','plc.uk','myshopify.com','square.site','wixsite.com','squarespace.com','bigcartel.com','mybigcommerce.com',
+  'wordpress.com','blogspot.com','github.io','vercel.app','netlify.app','pages.dev','workers.dev','web.app','herokuapp.com'),false) $$;
 -- The brand saved for a product, or null. The catalog also knows brands that are not saved with older products.
 create or replace function public.rose_image_maker(p_product uuid,p_catalog jsonb) returns text language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
  select public.rose_image_brand_key(public.rose_catalog_meta(p_product,p_catalog)->>'brand') $$;
--- Saves one rule and answers with the products it covers now, so that a rule matching nothing is noticed.
-create or replace function public.rose_image_set_brand_rule(p_kind text,p_name text,p_ai_images boolean,p_people boolean,p_note text) returns jsonb
+-- Saves one rule. Answers with the products it covers now, so that a rule matching nothing is noticed, and with the
+-- rule it replaced. Turning a "no" into a "yes", for AI images or for people, needs p_lift_ban.
+-- The earlier form without p_lift_ban would skip that confirmation.
+drop function if exists public.rose_image_set_brand_rule(text,text,boolean,boolean,text);
+create or replace function public.rose_image_set_brand_rule(p_kind text,p_name text,p_ai_images boolean,p_people boolean,p_note text,p_lift_ban boolean default false) returns jsonb
 language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
-declare me uuid:=public.rose_image_admin(); k text; hits jsonb; n integer; begin
+declare me uuid:=public.rose_image_admin(); k text; hits jsonb; n integer; old public.rose_image_brand_rules; was jsonb; lifted boolean; begin
  if p_kind is null or p_kind not in ('brand','retailer') or p_ai_images is null or p_people is null then raise exception 'Choose brand or retailer, and both answers'; end if;
  k:=case p_kind when 'brand' then public.rose_image_brand_key(p_name) else public.rose_image_host_key(p_name) end;
  if k is null then raise exception '%',case p_kind when 'brand' then 'This brand name cannot be compared safely. Use its name in plain letters, not a web address' else 'This is not a plain web address. Use a form like shop.example.com' end; end if;
+ if p_kind='retailer' and public.rose_image_link_service(k) then raise exception 'This is a link service, not a shop. Use the address of the shop it leads to'; end if;
+ if p_kind='retailer' and public.rose_image_shared_suffix(k) then raise exception 'Many unrelated shops share this ending. Use the address of one shop'; end if;
  if p_people and not p_ai_images then raise exception 'People cannot be allowed where AI images are not'; end if;
  if not public.rose_exec_evidence_ok(p_note) or length(p_note)>1500 then raise exception 'Document the brand rule you checked and where'; end if;
+ perform pg_advisory_xact_lock(hashtextextended('rose-image-rule:'||p_kind||':'||k,0));
+ select * into old from public.rose_image_brand_rules where kind=p_kind and key=k;
+ if found then was:=jsonb_build_object('entered_as',old.entered_as,'ai_images',old.ai_images,'people',old.people,'note',old.note,'confirmed_by',old.confirmed_by,'confirmed_at',old.confirmed_at); end if;
+ lifted:=coalesce((p_ai_images and not old.ai_images) or (p_people and not old.people),false);
+ if lifted and p_lift_ban is distinct from true then raise exception 'The saved rule says no to %. Confirm with p_lift_ban that it should now say yes',case when p_ai_images and not old.ai_images then 'AI images' else 'people' end; end if;
  insert into public.rose_image_brand_rules(kind,key,entered_as,ai_images,people,note,confirmed_by) values(p_kind,k,left(btrim(p_name),300),p_ai_images,p_people,btrim(p_note),me)
   on conflict(kind,key) do update set entered_as=excluded.entered_as,ai_images=excluded.ai_images,people=excluded.people,note=excluded.note,confirmed_by=excluded.confirmed_by,confirmed_at=clock_timestamp();
  select count(*),coalesce(jsonb_agg(jsonb_build_object('id',x.id,'name',x.name) order by x.name,x.id) filter(where x.at<=50),'[]') into n,hits from (select p.id,p.name,row_number() over(order by p.name,p.id) as at from public.shopping_offers p
   where p.category<>'codes' and case p_kind when 'brand' then public.rose_image_maker(p.id,p.catalog)=k else public.rose_image_host_matches(public.rose_image_host_key(p.url),k) end) x;
- insert into public.rose_image_audit(event,actor,detail) values('brand_rule_set',me,jsonb_build_object('kind',p_kind,'key',k,'ai_images',p_ai_images,'people',p_people,'note',btrim(p_note),'products',n));
- return jsonb_build_object('kind',p_kind,'key',k,'product_count',n,'products',hits);
+ insert into public.rose_image_audit(event,actor,detail) values('brand_rule_set',me,jsonb_build_object('kind',p_kind,'key',k,'ai_images',p_ai_images,'people',p_people,'note',btrim(p_note),'products',n,'previous',was,'lifted_ban',lifted));
+ return jsonb_build_object('kind',p_kind,'key',k,'previous',was,'lifted_ban',lifted,'product_count',n,'products',hits);
 end $$;
--- Is this file an exact copy of a private photo, or of a picture the worker made? Files whose checksum Storage
+-- Is this file a saved likeness itself, an exact copy of a private photo, or of a picture the worker made? Files whose checksum Storage
 -- does not give as a plain MD5 are compared by size alone, so that doubt means refusal.
 create or replace function public.rose_image_private_copy(p_path text,p_etag text,p_size text) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
- select exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name<>p_path and (o.name like 'references/%' or exists(select 1 from public.rose_exec_assets a where a.kind='likeness' and a.object_path=o.name))
+ select exists(select 1 from public.rose_exec_assets a where a.kind='likeness' and a.object_path=p_path)
+  or exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name<>p_path and (o.name like 'references/%' or exists(select 1 from public.rose_exec_assets a where a.kind='likeness' and a.object_path=o.name))
    and coalesce(o.metadata->>'size',p_size)=p_size and (btrim(o.metadata->>'eTag','"')=p_etag or coalesce(btrim(o.metadata->>'eTag','"'),'') !~ '^[0-9a-f]{32}$'))
   or exists(select 1 from public.rose_image_references r where r.role='likeness' and r.etag=p_etag and r.size::text=p_size) $$;
 create or replace function public.rose_image_worker_copy(p_etag text,p_size text) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
@@ -268,7 +293,8 @@ declare c public.rose_exec_campaigns; p public.shopping_offers; e public.rose_im
  maker:=public.rose_image_maker(c.product_id,c.product->'catalog'); host:=public.rose_image_host_key(c.product->>'url');
  select coalesce(bool_and(r.ai_images),false),coalesce(bool_and(r.people),false),count(*) filter(where r.kind='brand'),count(*) filter(where r.kind='retailer') into ai,people,brands,shops
   from public.rose_image_brand_rules r where (r.kind='brand' and r.key=maker) or (r.kind='retailer' and public.rose_image_host_matches(host,r.key));
- if brands=0 then why:=why||'brand_rule_missing'::text; end if; if shops=0 then why:=why||'retailer_rule_missing'::text; end if;
+ if brands=0 then why:=why||'brand_rule_missing'::text; end if;
+ if public.rose_image_link_service(host) then why:=why||'real_retailer_unknown'::text; elsif shops=0 then why:=why||'retailer_rule_missing'::text; end if;
  if brands+shops>0 and not ai then why:=why||'brand_forbids_ai'::text; end if;
  select * into product from public.rose_image_references r where r.role='product' and r.product_id=c.product_id and r.withdrawn_at is null;
  if not public.rose_image_reference_ok(product) then why:=why||'product_reference'::text; end if;
@@ -546,7 +572,7 @@ do $$ declare f regprocedure; begin
  for f in select p.oid::regprocedure from pg_proc p where p.pronamespace='public'::regnamespace and p.proname like 'rose\_image\_%' loop
   execute format('revoke all on function %s from public,anon,authenticated,service_role',f); end loop;
 end $$;
-grant execute on function public.rose_image_set_brand_rule(text,text,boolean,boolean,text),public.rose_image_leftovers(),public.rose_image_authorize_reference(text,uuid,text,uuid,jsonb,text),public.rose_image_withdraw_reference(uuid),public.rose_image_outlook(uuid),
+grant execute on function public.rose_image_set_brand_rule(text,text,boolean,boolean,text,boolean),public.rose_image_leftovers(),public.rose_image_authorize_reference(text,uuid,text,uuid,jsonb,text),public.rose_image_withdraw_reference(uuid),public.rose_image_outlook(uuid),
  public.rose_image_request(text,uuid,bigint,text),public.rose_image_cancel(uuid),
  public.rose_image_claim(text[],integer),public.rose_image_heartbeat(uuid,text,integer),public.rose_image_spend(uuid,text),public.rose_image_fail(uuid,text,text),public.rose_image_complete(uuid,text,jsonb),
  public.rose_image_object_allowed(text,boolean) to authenticated;

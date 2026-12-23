@@ -22,8 +22,21 @@ for t in executive-publication-release executive-single-reference executive-publ
 q -c 'alter function rose_image_complete(uuid,text,jsonb) owner to postgres'
 node tests/db/image-generation.cjs "$db"
 q -c 'alter function rose_image_complete(uuid,text,jsonb) owner to rose_test_owner'
+q -c "update rose_image_limits set likeness_transfer=true,likeness_transfer_note='Switched on by this test before the rollback'"
 jobs=$(q -c 'select count(*) from rose_image_audit'); owner -f database/image_generation_queue_rollback.sql
 [ "$(shape)" = "$before" ] && [ "$(q -c 'select count(*) from rose_image_audit')" = "$jobs" ] && [ "$(q -c "select count(*) from rose_image_jobs where status in ('queued','running')")" = 0 ] || { echo 'FAIL rollback'; exit 1; }
 if q -c 'delete from rose_image_audit' 2>/dev/null; then echo 'FAIL history became editable'; exit 1; fi
-owner -f database/image_generation_queue.sql; [ "$(shape)" = "$after" ] || { echo 'FAIL reapply differs'; exit 1; }
+off(){ [ "$(q -c 'select likeness_transfer from rose_image_limits')" = f ]; }
+off || { echo 'FAIL likeness transfer survived the rollback'; exit 1; }
+owner -f database/image_generation_queue.sql; [ "$(shape)" = "$after" ] && off || { echo 'FAIL reapply differs'; exit 1; }
 echo 'PASS rollback after use restores the release, keeps the history protected, and can be reapplied'
+# Tables of an earlier version: stop and change nothing. Their unused rollback then clears the way.
+older(){ local out; if out=$(owner -f database/image_generation_queue.sql 2>&1); then echo "FAIL installed over older tables: $1"; exit 1; fi; grep -q 'earlier image queue version' <<<"$out" || { echo "$out"; exit 1; }; }
+q -c 'alter table rose_image_limits rename likeness_transfer to earlier'; was=$(shape); older 'limits'; [ "$(shape)" = "$was" ]; q -c 'alter table rose_image_limits rename earlier to likeness_transfer'
+q -c 'alter table rose_image_brand_rules rename kind to earlier'; older 'rules'; q -c 'drop table rose_image_brand_rules'; older 'no rules table'
+q -c 'alter table rose_image_audit disable trigger user' -c 'delete from rose_image_audit' -c 'alter table rose_image_limits drop column likeness_transfer cascade'
+owner -f database/image_generation_queue_rollback.sql; owner -f database/image_generation_queue.sql; [ "$(shape)" = "$after" ] || { echo 'FAIL install after clearing older tables'; exit 1; }
+echo 'PASS older tables stop the install with a clear message; once cleared by the rollback it installs normally'
+owner -c "create function public.rose_image_set_brand_rule(text,text,boolean,boolean,text) returns jsonb language sql as 'select null::jsonb'"
+owner -f database/image_generation_queue.sql; [ "$(q -c "select count(*) from pg_proc where proname='rose_image_set_brand_rule'")" = 1 ] || { echo 'FAIL the earlier rule function is still there'; exit 1; }
+echo 'PASS the earlier rule function, which asks for no confirmation, is removed'

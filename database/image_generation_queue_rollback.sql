@@ -1,7 +1,7 @@
 -- Reverses image_generation_queue.sql. Stop the worker first.
 -- Drafts already attached stay attached as type 'ai', but nothing then stops an administrator changing that type.
 -- The history is kept, readable by administrators and still protected; the tables are removed only if nothing was
--- ever recorded.
+-- ever recorded. Sending likeness photos to the provider is switched off and stays off if the queue is applied again.
 begin;
 set local lock_timeout='3s';
 drop policy if exists rose_image_worker_insert on storage.objects;
@@ -14,7 +14,9 @@ do $$ declare f regprocedure; begin
   if exists(select 1 from public.rose_image_audit) then
    update public.rose_image_jobs set status='cancelled',finished_at=clock_timestamp(),lease_worker=null,lease_token_hash=null,lease_expires_at=null,deadline_at=null,result_path=null where status in ('queued','running');
    update public.rose_image_engines set enabled=false,automatic=false; update public.rose_image_workers set active=false;
-  else drop table public.rose_image_audit,public.rose_image_jobs,public.rose_image_references,public.rose_image_brand_rules,public.rose_image_usage,public.rose_image_limits,public.rose_image_engines,public.rose_image_workers; drop function public.rose_image_audit_guard(); end if;
+   -- An earlier version of the tables has no such column.
+   if exists(select 1 from pg_attribute where attrelid=to_regclass('public.rose_image_limits') and attname='likeness_transfer') then update public.rose_image_limits set likeness_transfer=false; end if;
+  else drop table if exists public.rose_image_audit,public.rose_image_jobs,public.rose_image_references,public.rose_image_brand_rules,public.rose_image_usage,public.rose_image_limits,public.rose_image_engines,public.rose_image_workers; drop function public.rose_image_audit_guard(); end if;
  end if;
 end $$;
 commit;
