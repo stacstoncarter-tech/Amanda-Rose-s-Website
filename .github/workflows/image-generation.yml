@@ -1,7 +1,7 @@
 name: Image worker checks
 on:
   pull_request:
-    paths: ['workers/**', 'database/image_generation_queue*.sql', 'database/executive_*.sql', 'tests/image-worker*', 'tests/db/**', 'tests/fixtures/comfyui-workflow.json', '.github/workflows/image-generation.yml']
+    paths: ['workers/**', 'database/image_generation_queue*.sql', 'database/executive_*.sql', 'tests/image-worker*', 'tests/db/**', 'tests/fixtures/comfyui-workflow.json', 'tests/fixtures/synthetic-gradient.jpg', 'rose-image-metadata.js', '.github/workflows/image-generation.yml']
 permissions:
   contents: read
 jobs:
@@ -24,6 +24,12 @@ jobs:
       - run: node --test tests/image-worker.test.cjs
       # Local Supabase stub and a stand-in engine only; no hosted project, model or secret is used.
       - run: bash tests/db/image-generation.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      # The same steps as the live script, with a stand-in for the provider. No real call is possible here.
+      - run: bash tests/db/image-live.sh --rehearse
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'

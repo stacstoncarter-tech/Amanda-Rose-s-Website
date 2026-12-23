@@ -64,7 +64,7 @@ function cloudflareAdapter({account,token,base=API,timeout=120000}){
  if(!/^[\x21-\x7e]{8,300}$/.test(token||''))throw Error('Set CLOUDFLARE_API_TOKEN');
  const root=new URL(base);if(base!==API&&!(root.protocol==='http:'&&root.hostname==='127.0.0.1'))throw Error('Only the official address can be used');
  return {id:'cloudflare-klein-4b',model:MODEL,licence:'Apache-2.0 weights; provider terms bfl.ai',workflow_sha256:hash('cloudflare:'+MODEL+':rest-multipart-1'),
-  async generate(job,{signal,references,reserve}){
+  async generate(job,{signal,references,reserve,answered=()=>{}}){
    if(references.length>4)throw new EngineError('unsupported_request');
    const form=new FormData();for(const k of ['prompt','width','height','seed'])form.set(k,String(job[k]));
    // Each reference must be smaller than 512 by 512. Only a reduced copy without camera details is sent.
@@ -72,6 +72,7 @@ function cloudflareAdapter({account,token,base=API,timeout=120000}){
    signal.throwIfAborted();await reserve();signal.throwIfAborted();
    const late=AbortSignal.timeout(timeout),both=AbortSignal.any([signal,late]),why=(e,code)=>signal.aborted?signal.reason:late.aborted?new EngineError('engine_timeout'):e instanceof EngineError?e:new EngineError(code);
    let r,data;try{r=await fetch(new URL(`/client/v4/accounts/${account}/ai/run/${MODEL}`,root),{method:'POST',headers:{authorization:'Bearer '+token},body:form,signal:both,redirect:'error'})}catch(e){throw why(e,'engine_unavailable')}
+   answered(r.status);
    try{data=await read(r,MAX*1.4)}catch(e){throw why(e,'engine_error')}
    // Documented as JSON with a base64 picture. A bare picture is accepted too.
    if(r.ok&&/^image\/(png|jpeg)\b/.test(r.headers.get('content-type')||''))return data;

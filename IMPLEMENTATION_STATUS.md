@@ -541,15 +541,15 @@ Based on candidate `2e793bd` and the automatic run's `7a86352` (draft #32), whic
 - **NOT TESTED:** Supabase's real file list reply (`POST /storage/v1/object/list/rose-executive-assets`) for a signed-in administrator. If it does not answer as expected, artwork import and publishing are refused, so check it before release.
 - **Post-launch option, not built:** in `rose_exec_release_check`, also refuse when the artwork's Storage eTag and size equal those of any object under `references/`. This would enforce the same exact-copy rule in the database.
 
-## Private image worker and queue (AR-CHRISTMAS-RESUME-1222-17 item 3, 2026-12-23)
+## Private image worker, queue and Cloudflare connection — 2026-12-23
 
-- **Separate from the Christmas release.** No page, existing SQL or release file changed. Do not apply it before the release.
-- **IMPLEMENTED:** `database/image_generation_queue.sql` with rollback, and `workers/image-generation/` (outbound-only worker, test pattern, ComfyUI on the same computer, cloud disabled with no provider code). Results are saved only as private, AI-generated, unreviewed drafts. Existing review and publishing checks are unchanged.
-- **NOT SHOWN: real image generation.** No engine or model was available. Tests use a stand-in that draws a pattern; no test, composed or manual image is counted as generated.
-- **TESTED:** local PostgreSQL 16 with the Supabase STUB: queue suite 28 of 28 lines, including 22 groups of permissions, races, retries, timeouts, late results, changed products, invalid files and refused publishing; 11 deliberate breaks were all caught. Node tests 84 of 84, site check, existing database suite 126 of 126, and the executive, creative, session and publish browser suites pass.
+- **Separate from the Christmas release.** No page or release file changed. Do not apply it before the release.
+- **IMPLEMENTED:** `database/image_generation_queue.sql` with rollback, and `workers/image-generation/`. An Executive image task becomes one request, one call to Cloudflare Workers AI (`flux-2-klein-4b`), one private PNG and one attached AI draft, with no manual step. Standing permissions for product pictures, brands and likeness. A neuron budget counted in the database before each call. Nothing here can review, approve or publish.
+- **NOT SHOWN: real image generation.** No call to the image address has been made. It waits for someone to read the model maker's commercial terms, which this environment cannot open. `tests/db/image-live.sh` is ready and rehearsed with a stand-in.
+- **TESTED locally with stand-ins:** local PostgreSQL 16 with the Supabase STUB: queue suite 32 of 32 lines, including 26 groups of permissions, budget races, UTC reset, refusals, lost replies and refused publishing. 13 deliberate breaks of the limits and permissions are all caught; one was missed at first, and its test was fixed. Live script rehearsal passes. The site check passes. Node tests: 87 of 88 always pass; the other, `long text is checked quickly` in `tests/executive-links.test.cjs`, failed in 2 of 3 runs because it takes 0.9 to 1.8 seconds here against a limit of 1.5. It fails the same way without this work. Browser suites were not rerun because no page file differs from the image type branch.
 - **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable, no page changed.
-- **NOT TESTED:** ComfyUI itself, a Mac, live Supabase sign-in, Storage and permissions, PostgreSQL 17, GitHub CI.
-- **Limits:** the database compares checksums but cannot look inside an image; the engine and model are the worker's statement. There is no request form yet. Setup, credential proposal and Mac check: `workers/image-generation/README.md`.
+- **NOT TESTED:** the real provider, ComfyUI itself, a Mac, live Supabase sign-in, Storage and permissions.
+- **Limits:** the code cannot see whether the Cloudflare account is on the free plan; the owner confirms it. The database cannot look inside an image. There is no page for the permissions yet. Setup: `workers/image-generation/README.md`.
 
 ## Campaign image type and label — 2026-12-23 (branch claude/campaign-image-label)
 

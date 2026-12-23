@@ -1,29 +1,11 @@
 'use strict';
 // Queue, permissions and worker, end to end on a disposable local PostgreSQL with the Supabase STUB. A small
 // gateway stands in for Supabase's web address, and stand-ins replace Cloudflare and ComfyUI: NO real image is made.
-const assert=require('node:assert/strict'),http=require('node:http'),crypto=require('node:crypto'),path=require('node:path'),{execFile,execFileSync}=require('node:child_process');
-const {client,runOnce}=require('../../workers/image-generation/worker.cjs'),{testAdapter,comfyAdapter,cloudflareAdapter}=require('../../workers/image-generation/adapters.cjs'),{encode}=require('../../workers/image-generation/png.cjs'),{fakeComfy,fakeCloudflare,listen,body}=require('../image-worker-support.cjs');
+const assert=require('node:assert/strict'),crypto=require('node:crypto'),path=require('node:path');
+const {client,runOnce}=require('../../workers/image-generation/worker.cjs'),{testAdapter,comfyAdapter,cloudflareAdapter}=require('../../workers/image-generation/adapters.cjs'),{encode}=require('../../workers/image-generation/png.cjs'),{fakeComfy,fakeCloudflare,listen}=require('../image-worker-support.cjs');
 const DB=process.argv[2],ADMIN='00000000-0000-4000-8000-00000000ad01',W1='00000000-0000-4000-8000-0000000000e1',W2='00000000-0000-4000-8000-0000000000e2',STRANGER='00000000-0000-4000-8000-00000000beef';
-assert(/^rose_exec_test_\d+_image$/.test(DB||'')&&['127.0.0.1','localhost'].includes(process.env.PGHOST),'Refusing anything but the disposable local database');
-const args=['-X','-q','-At','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-d',DB,'-c'],lit=v=>v===null||v===undefined?'null':"'"+(typeof v==='object'?JSON.stringify(v):String(v)).replace(/'/g,"''")+"'";
-const db=sql=>execFileSync('psql',[...args,sql],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-const as=(who,sql,role='authenticated')=>new Promise(done=>execFile('psql',['-X','-q','-At','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-d',DB,'-c','set session authorization authenticator','-c','set role '+role,'-c',`do $$ begin perform set_config('request.jwt.claim.sub',${lit(who||'')},false); end $$`,'-c',sql],{encoding:'utf8'},(e,out,err)=>{const m=err.match(/ERROR:\s+(\w{5}): (.*)/);done(e?{ok:false,state:m?.[1],message:m?.[2]||err}:{ok:true,value:out.trim()})}));
+const {db,as,lit,put,files,hooks,gateway}=require('./image-gateway.cjs')(DB,{'one@example.test':W1,'two@example.test':W2});
 const refused=async(who,sql,like,role)=>{const r=await as(who,sql,role);assert(!r.ok,'accepted: '+sql.slice(0,90));assert.match(r.message,like)};
-const signatures={rose_image_claim:{p_engines:'text[]',p_lease_seconds:'int'},rose_image_heartbeat:{p_job:'uuid',p_token:'text',p_lease_seconds:'int'},rose_image_spend:{p_job:'uuid',p_token:'text'},rose_image_fail:{p_job:'uuid',p_token:'text',p_code:'text'},rose_image_complete:{p_job:'uuid',p_token:'text',p_result:'jsonb'}};
-const files=new Map(),hooks={};const users={'one@example.test':W1,'two@example.test':W2};
-const put=(name,data,type='image/png')=>`insert into storage.objects(bucket_id,name,metadata) values('rose-executive-assets',${lit(name)},${lit({eTag:'"'+crypto.createHash('md5').update(data).digest('hex')+'"',size:data.length,mimetype:type})})`;
-const gateway=http.createServer(async(q,r)=>{
- const data=await body(q),p=decodeURIComponent(new URL(q.url,'http://x').pathname),send=(s,v)=>{r.statusCode=s;r.setHeader('content-type','application/json');r.end(typeof v==='string'?v:JSON.stringify(v))},who=(q.headers.authorization||'').replace('Bearer ','')||null;
- if(p==='/auth/v1/token')return send(200,{access_token:users[JSON.parse(data).email]});
- if(p.startsWith('/storage/v1/object/')){let n=p.slice(19).replace('authenticated/','').replace('rose-executive-assets/','');
-  if(q.method==='POST'){await hooks.upload?.(n);const x=await as(who,put(n,data));if(!x.ok)return send(400,{statusCode:x.state==='23505'?'409':'403'});files.set(n,data);if(hooks.dropUpload){hooks.dropUpload=false;return r.destroy()}return send(200,{})}
-  const x=await as(who,`select count(*) from storage.objects where bucket_id='rose-executive-assets' and name=${lit(n)}`);if(x.value!=='1')return send(400,{statusCode:'404'});r.end(files.get(n));return}
- const name=p.split('/').pop(),b=JSON.parse(data);await hooks[name]?.(b);
- const x=await as(who,`select to_json(public.${name}(${Object.entries(b).map(([k,v])=>`${k}=>${Array.isArray(v)?`array[${v.map(lit)}]`:lit(v)}::${signatures[name][k]}`)}))`);
- if(hooks.dropAfter===name){hooks.dropAfter=null;return r.destroy()}
- if(name==='rose_image_complete'&&hooks.dropComplete){hooks.dropComplete=false;return r.destroy()}
- return x.ok?send(200,x.value||'null'):send(x.state==='P0001'?400:x.state==='42501'?403:500,{code:x.state,message:x.message});
-});
 let cloud,comfy,adapter,drawer,api1,api2,n=0;const pass=t=>{n++;console.log('PASS '+t)};
 const E='cloudflare-klein-4b',NOTE='Synthetic fixture: rights and rules checked for this test only',admin=async sql=>{const r=await as(ADMIN,sql);assert(r.ok,r.message+' '+sql.slice(0,100));return r.value};
 const likeness=()=>db("select id from rose_exec_assets where kind='likeness' order by created_at limit 1"),tick=()=>admin('select public.rose_exec_tick()');
@@ -119,7 +101,9 @@ const image=c=>JSON.parse(db(`select row_to_json(t) from rose_exec_tasks t where
  pass('busy, slow and malformed answers are ordinary retries; a paid-plan answer switches the engine off');
 
  fresh();db('update rose_image_limits set daily_neurons=40');const d=await product('Fixture tray');await allow(d.p);id=await request(c.c);const calls=cloud.state.calls.length;
- const race=await Promise.all([claim(W1),(async()=>{await new Promise(r=>setTimeout(r,250));return claim(W2)})()]);assert(race[0]&&race[1]&&race[0].job_id!==race[1].job_id);const answers=(await Promise.all([as(W1,spend(race[0])),as(W2,spend(race[1]))])).map(r=>r.value).sort();
+ const race=await Promise.all([claim(W1),(async()=>{await new Promise(r=>setTimeout(r,250));return claim(W2)})()]);assert(race[0]&&race[1]&&race[0].job_id!==race[1].job_id);
+ // The first reservation is held open while the second arrives, so they really do overlap.
+ const early=as(W1,'begin; '+spend(race[0])+'; select pg_sleep(1.5); commit');await new Promise(r=>setTimeout(r,600));const answers=[await as(W2,spend(race[1])),await early].map(r=>{assert(r.ok,r.message);return r.value.split('\n')[0]}).sort();
  assert.deepEqual(answers,['allowed','deferred']);assert.equal(used(),'32/1');const later=db("select id from rose_image_jobs where error_code='daily_budget_reached'");assert.equal(job(later,"status||'/'||attempts||'/'||(next_attempt_at=rose_image_next_day(clock_timestamp()))"),'queued/0/true');
  db("update rose_image_jobs set lease_expires_at=clock_timestamp()-interval '1 second' where status='running'");due(later);assert.equal(await work(),'deferred');assert.equal(cloud.state.calls.length,calls);pass('two workers racing for the last of the budget: exactly one may call; the other waits for the next UTC day with its attempts intact');
  assert.equal(db("set timezone='America/New_York'; select rose_image_day('2026-12-23 23:59:59.9+00')||' '||rose_image_day('2026-12-24 00:00+00')||' '||(rose_image_next_day('2026-12-23 23:59:59+00')='2026-12-24 00:05+00')||' '||(rose_image_next_day('2026-12-24 00:00+00')='2026-12-25 00:05+00')"),'2026-12-23 2026-12-24 true true');
