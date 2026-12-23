@@ -11,9 +11,10 @@ end $$;
 drop policy rose_private_originals_read on storage.objects;
 drop policy rose_private_originals_insert on storage.objects;
 drop policy rose_private_originals_delete on storage.objects;
-drop function public.rose_private_image_review(uuid,text,text),public.rose_private_image_complete(text),public.rose_private_image_release(text),
- public.rose_private_image_reserve(text,bigint,text,text,uuid,text,text),public.rose_private_image_usage(),
+drop function public.rose_private_image_review(uuid,text,text),public.rose_private_image_batch(uuid,text,integer,jsonb,jsonb),public.rose_private_image_complete(text),public.rose_private_image_release(text),
+ public.rose_private_image_reserve(text,bigint,text,text,uuid,text,text,text,bigint),public.rose_private_image_usage(),
  public.rose_private_image_lookup(text[]),
- public.rose_private_image_leftovers(),public.rose_private_image_used(),public.rose_private_image_stored(public.rose_private_images),public.rose_private_image_admin();
-drop table public.rose_private_images,public.rose_private_image_settings;
+ public.rose_private_image_leftovers(),public.rose_private_image_used(),public.rose_private_image_stored(public.rose_private_images),public.rose_private_image_admin(),
+ public.rose_private_image_text(text,integer),public.rose_private_image_has_link(text);
+drop table public.rose_private_image_batches,public.rose_private_images,public.rose_private_image_settings;
 commit;

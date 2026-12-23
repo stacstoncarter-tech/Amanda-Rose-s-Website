@@ -17,7 +17,7 @@ q -f tests/private-image-intake.sql
 # Two administrators racing for the last free space, then for the same checksum.
 as="set request.jwt.sub='00000000-0000-0000-0000-00000000000a'; set role authenticated;"
 race() { q -c "$as begin; select public.rose_private_image_reserve('$1',600,'image/png','r.png',gen_random_uuid(),'file',null); select pg_sleep(0.4); commit;" >/dev/null 2>&1 && echo ok || echo no; }
-q -c "update public.rose_private_image_settings set max_total_bytes=1000"
+q -c "update public.rose_private_image_settings set max_total_bytes=1000,store='website'"
 h1=$(printf '1%.0s' {1..64}); h2=$(printf '2%.0s' {1..64})
 r=$( (race "$h1" & race "$h2" & wait) | sort | xargs )
 [ "$r" = "no ok" ] || { echo "cap race failed: $r"; exit 1; }
@@ -35,7 +35,7 @@ sleep 0.2; q -c "$as select public.rose_private_image_complete('$h3')" 2>/dev/nu
 seed; q -c "$as begin; select public.rose_private_image_complete('$h3'); select pg_sleep(0.6); commit" &
 sleep 0.2; q -c "$del begin; select 1 from storage.objects where name='$o3' for update; set local request.jwt.sub='00000000-0000-0000-0000-00000000000a'; set local role authenticated; delete from storage.objects where name='$o3'; commit"; wait
 [ "$(state)" = 'pending 1' ] || { echo "deleted during a completion: $(state)"; exit 1; }
-q -c "$del delete from storage.objects; delete from public.rose_private_images where sha256='$h3'; insert into public.rose_private_images(sha256,byte_size,media_type,original_name,source,batch_id,created_by) values('$h1',1,'image/png','x','file',gen_random_uuid(),gen_random_uuid())"
+q -c "$del delete from storage.objects; delete from public.rose_private_images where sha256='$h3'; insert into public.rose_private_images(sha256,byte_size,stored_bytes,store,media_type,original_name,source,batch_id,created_by) values('$h1',1,1,'website','image/png','x','file',gen_random_uuid(),gen_random_uuid())"
 
 if q -f database/private_image_intake_rollback.sql >/dev/null 2>&1; then echo 'rollback ran with records present'; exit 1; fi
 q -c "delete from public.rose_private_images"

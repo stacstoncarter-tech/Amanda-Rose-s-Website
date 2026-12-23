@@ -1,6 +1,13 @@
 -- Private original-image intake. CANDIDATE ONLY: not applied to any live project.
--- Applying this creates storage use on the website project. Whether originals belong here
--- or in Google Drive is an owner decision; do not apply before it is made.
+-- Apply after shop_admins exists. It does not touch the campaign tables and may be applied after the campaign
+-- gate and release files.
+--
+-- WHERE ORIGINALS ARE KEPT is an owner decision, held in rose_private_image_settings.store:
+--   'external' (the default): the original stays with the owner, for example in Google Drive or iCloud. Only its
+--      checksum, size, type and name are recorded here, with one small private JPEG preview made in the browser.
+--   'website': the unchanged original itself is stored in the private bucket.
+-- Change it with: update public.rose_private_image_settings set store='website' where id;
+-- Records made under the other setting stay valid. Nothing here connects to Google Drive.
 --
 -- Flow: reserve (row + cap check) -> upload object at the checksum path -> complete (server confirms object).
 -- The checksum is reported by the administrator's browser. The database binds it to the path and
@@ -34,6 +41,7 @@ end $$;
 create table public.rose_private_image_settings(
  id boolean primary key default true check(id),
  enabled boolean not null default true,
+ store text not null default 'external' check(store in ('external','website')),
  max_total_bytes bigint not null default 524288000 check(max_total_bytes>=0)
 );
 insert into public.rose_private_image_settings default values;
@@ -45,8 +53,11 @@ create table public.rose_private_images(
  sha256 text not null unique check(sha256 ~ '^[0-9a-f]{64}$'),
  byte_size bigint not null check(byte_size between 1 and 52428800),
  media_type text not null check(media_type in ('image/jpeg','image/png','image/webp','image/heic','image/heif')),
- object_path text not null unique generated always as ('originals/'||left(sha256,2)||'/'||sha256||'.'||
-  case media_type when 'image/jpeg' then 'jpg' else substr(media_type,7) end) stored,
+ store text not null check(store in ('external','website')),
+ -- The size of the file kept here: the original, or its preview.
+ stored_bytes bigint not null check(stored_bytes between 1 and 52428800),
+ object_path text not null unique generated always as (case store when 'external' then 'previews/'||left(sha256,2)||'/'||sha256||'.jpg'
+  else 'originals/'||left(sha256,2)||'/'||sha256||'.'||case media_type when 'image/jpeg' then 'jpg' else substr(media_type,7) end end) stored,
  original_name text not null check(length(original_name) between 1 and 255),
  source text not null check(source in ('file','zip')),
  batch_id uuid not null,
@@ -55,8 +66,10 @@ create table public.rose_private_images(
  review_note text check(length(review_note)<=1500),
  created_by uuid not null,
  created_at timestamptz not null default now(),
- updated_at timestamptz not null default now()
+ updated_at timestamptz not null default now(),
+ check(case store when 'website' then stored_bytes=byte_size else stored_bytes<=1048576 end)
 );
+create index rose_private_images_batch_idx on public.rose_private_images(batch_id);
 create index rose_private_images_status_idx on public.rose_private_images(status,created_at);
 alter table public.rose_private_images enable row level security;
 revoke all on public.rose_private_images from public,anon,authenticated,service_role;
@@ -72,7 +85,7 @@ create policy rose_private_originals_read on storage.objects for select to authe
 create policy rose_private_originals_insert on storage.objects for insert to authenticated
  with check(bucket_id='rose-private-originals' and exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid()))
  and exists(select 1 from public.rose_private_images i where i.object_path=storage.objects.name and i.status='uploading'
-  and coalesce(storage.objects.metadata->>'size',i.byte_size::text)=i.byte_size::text));
+  and coalesce(storage.objects.metadata->>'size',i.stored_bytes::text)=i.stored_bytes::text));
 -- Deletable: a file no record refers to, or an unfinished upload that is the caller's own or idle for an hour.
 -- A completed or reviewed original never is. Two devices signed in to one account count as the same administrator.
 create policy rose_private_originals_delete on storage.objects for delete to authenticated
@@ -93,12 +106,12 @@ end $$;
 -- Internal helpers; not granted to any client role.
 create function public.rose_private_image_stored(i public.rose_private_images) returns boolean language sql stable security definer set search_path='' as $$
  select exists(select 1 from storage.objects o where o.bucket_id='rose-private-originals' and o.name=i.object_path
-  and o.metadata->>'size'=i.byte_size::text and o.metadata->>'mimetype'=i.media_type)
+  and o.metadata->>'size'=i.stored_bytes::text and o.metadata->>'mimetype'=case i.store when 'external' then 'image/jpeg' else i.media_type end)
 $$;
 -- Counts real stored bytes, not just declared ones: the larger of the two for each reservation, plus objects
 -- with no row. An object whose size is unknown counts as the largest allowed file.
 create function public.rose_private_image_used() returns bigint language sql stable security definer set search_path='' as $$
- select coalesce(sum(greatest(i.byte_size,o.bytes)),0)::bigint from public.rose_private_images i
+ select coalesce(sum(greatest(i.stored_bytes,o.bytes)),0)::bigint from public.rose_private_images i
  full join (select x.name,case when jsonb_typeof(x.metadata->'size')='number' then (x.metadata->>'size')::numeric else 52428800 end as bytes
   from storage.objects x where x.bucket_id='rose-private-originals') o on o.name=i.object_path
 $$;
@@ -115,7 +128,7 @@ end $$;
 create function public.rose_private_image_usage() returns jsonb language plpgsql stable security definer set search_path='' as $$
 begin
  perform public.rose_private_image_admin();
- return (select jsonb_build_object('enabled',s.enabled,'max_total_bytes',s.max_total_bytes,'used_bytes',public.rose_private_image_used(),
+ return (select jsonb_build_object('enabled',s.enabled,'store',s.store,'max_total_bytes',s.max_total_bytes,'used_bytes',public.rose_private_image_used(),
   'leftover_files',l.files,'leftover_bytes',l.bytes,
   'unfinished',(select count(*) from public.rose_private_images i where i.status='uploading')) from public.rose_private_image_settings s,
   (select count(*) as files,coalesce(sum(case when jsonb_typeof(o.metadata->'size')='number' then (o.metadata->>'size')::numeric else 52428800 end),0)::bigint as bytes
@@ -128,17 +141,68 @@ create function public.rose_private_image_leftovers() returns table(object_path 
 begin
  perform public.rose_private_image_admin();
  return query select o.name::text from storage.objects o where o.bucket_id='rose-private-originals'
-  and o.name ~ '^originals/[0-9a-f]{2}/[0-9a-f]{64}[.](jpg|png|webp|heic|heif)$'
+  and o.name ~ '^(originals|previews)/[0-9a-f]{2}/[0-9a-f]{64}[.](jpg|png|webp|heic|heif)$'
   and not exists(select 1 from public.rose_private_images i where i.object_path=o.name) order by o.name limit 500;
 end $$;
 
-create function public.rose_private_image_reserve(p_sha256 text,p_bytes bigint,p_type text,p_name text,p_batch uuid,p_source text,p_note text)
+-- Album and file-sharing links open private photos for whoever holds them, so no text saved here may hold one.
+-- This finds plainly written web addresses. The page also finds disguised ones.
+create function public.rose_private_image_has_link(p_text text) returns boolean language sql immutable security invoker set search_path='' as $$
+ select coalesce(p_text ~* '(://|(^|[^a-z0-9.-])(www[.]|([a-z0-9-]+[.])*(icloud(-content)?[.]com|share[.]icloud|photos[.]app[.]goo[.]gl|goo[.]gl|photos[.]google[.]com|drive[.]google[.]com|dropbox(usercontent)?[.]com|db[.]tt|1drv[.]ms|onedrive[.]live[.]com)([.]cn)?(:[0-9]+)?[/#?]))',false)
+$$;
+create function public.rose_private_image_text(p_text text,p_max integer) returns text language plpgsql immutable security invoker set search_path='' as $$
+declare t text:=nullif(trim(regexp_replace(coalesce(p_text,''),U&'[\0001-\0009\000B-\001F\007F-\009F\202A-\202E\2066-\2069]','','g')),'');
+begin
+ if public.rose_private_image_has_link(t) then raise exception 'Remove the link. Photo-sharing and other web addresses are never saved here'; end if;
+ if length(t)>p_max then raise exception 'Use at most % characters',p_max; end if;
+ return t;
+end $$;
+
+-- One row per import, so every file in it can be accounted for: saved, duplicate, set aside or not saved.
+create table public.rose_private_image_batches(
+ id uuid primary key,
+ label text not null,
+ found integer not null check(found between 0 and 5000),
+ duplicates jsonb not null default '[]',
+ aside jsonb not null default '[]',
+ created_by uuid not null,
+ created_at timestamptz not null default now(),
+ updated_at timestamptz not null default now()
+);
+alter table public.rose_private_image_batches enable row level security;
+revoke all on public.rose_private_image_batches from public,anon,authenticated,service_role;
+grant select on public.rose_private_image_batches to authenticated;
+create policy rose_private_image_batches_admin_read on public.rose_private_image_batches for select to authenticated
+ using(exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())));
+-- Repeating it replaces the counts. duplicates: [{sha256,name}], aside: [{name,reason}] for videos and other files
+-- that were not imported.
+create function public.rose_private_image_batch(p_id uuid,p_label text,p_found integer,p_duplicates jsonb,p_aside jsonb) returns void
+language plpgsql security definer set search_path='' as $$
+declare u uuid:=public.rose_private_image_admin(); l text:=coalesce(public.rose_private_image_text(p_label,80),'Batch '||to_char(now() at time zone 'utc','YYYY-MM-DD HH24:MI')||' UTC'); x jsonb;
+begin
+ if jsonb_typeof(p_duplicates) is distinct from 'array' or jsonb_typeof(p_aside) is distinct from 'array' or octet_length(p_duplicates::text)+octet_length(p_aside::text)>2000000 then raise exception 'Invalid batch list'; end if;
+ for x in select * from jsonb_array_elements(p_duplicates||p_aside) loop
+  if jsonb_typeof(x->'name') is distinct from 'string' or length(x->>'name') not between 1 and 255 then raise exception 'Invalid batch list'; end if;
+ end loop;
+ insert into public.rose_private_image_batches as b(id,label,found,duplicates,aside,created_by) values(p_id,l,p_found,
+  (select coalesce(jsonb_agg(jsonb_build_object('sha256',e->>'sha256','name',case when public.rose_private_image_has_link(e->>'name') then 'unnamed' else e->>'name' end)),'[]') from jsonb_array_elements(p_duplicates) e where e->>'sha256' ~ '^[0-9a-f]{64}$'),
+  (select coalesce(jsonb_agg(jsonb_build_object('name',case when public.rose_private_image_has_link(e->>'name') then 'unnamed' else e->>'name' end,'reason',left(e->>'reason',120))),'[]') from jsonb_array_elements(p_aside) e),u)
+ on conflict(id) do update set label=case when nullif(trim(p_label),'') is null then b.label else excluded.label end,found=excluded.found,duplicates=excluded.duplicates,aside=excluded.aside,updated_at=now()
+  where b.created_by=excluded.created_by;
+ if not found then raise exception 'This batch belongs to another administrator'; end if;
+end $$;
+
+-- p_store is what the page believes the setting is, and p_stored the size of the preview it will upload.
+create function public.rose_private_image_reserve(p_sha256 text,p_bytes bigint,p_type text,p_name text,p_batch uuid,p_source text,p_note text,p_store text default 'website',p_stored bigint default null)
 returns jsonb language plpgsql security definer set search_path='' as $$
-declare u uuid:=public.rose_private_image_admin(); s public.rose_private_image_settings; i public.rose_private_images; clean text;
+declare u uuid:=public.rose_private_image_admin(); s public.rose_private_image_settings; i public.rose_private_images; clean text; kept bigint; before bigint; note text:=public.rose_private_image_text(p_note,500);
 begin
  -- The settings row lock serializes reservations, so concurrent batches cannot jointly pass the cap.
  select * into s from public.rose_private_image_settings where id for update;
  if not found or not s.enabled then raise exception 'Private image intake is disabled'; end if;
+ if p_store is distinct from s.store then raise exception 'The storage choice changed. Reload this page'; end if;
+ kept:=case s.store when 'website' then p_bytes else p_stored end;
+ if kept is null then raise exception 'The preview size is missing'; end if;
  -- Reservations untouched for a day with no stored bytes are abandoned. The one being resumed is kept.
  delete from public.rose_private_images x where x.status='uploading' and x.updated_at<now()-interval '1 day'
   and (x.sha256,x.byte_size,x.media_type) is distinct from (p_sha256,p_bytes,p_type)
@@ -150,15 +214,19 @@ begin
   -- Resuming keeps the reservation alive; a pending row whose object vanished may be uploaded again.
   if i.status='uploading' or (i.status='pending' and not public.rose_private_image_stored(i)) then
    -- Taking over an idle upload also takes over the right to replace its bytes.
-   update public.rose_private_images x set status='uploading',updated_at=now(),
+   -- An unfinished upload moves to the batch and the storage choice that finish it.
+   before:=i.stored_bytes;
+   update public.rose_private_images x set status='uploading',updated_at=now(),store=s.store,stored_bytes=kept,
+    batch_id=case when i.status='uploading' then p_batch else x.batch_id end,batch_note=case when i.status='uploading' then note else x.batch_note end,
     created_by=case when x.updated_at<now()-interval '1 hour' then u else x.created_by end where x.id=i.id returning * into i;
+   if i.stored_bytes>before and public.rose_private_image_used()>s.max_total_bytes then raise exception 'Private storage limit reached'; end if;
   end if;
   return jsonb_build_object('id',i.id,'status',i.status,'object_path',i.object_path);
  end if;
- if public.rose_private_image_used()+p_bytes>s.max_total_bytes then raise exception 'Private storage limit reached'; end if;
+ if public.rose_private_image_used()+kept>s.max_total_bytes then raise exception 'Private storage limit reached'; end if;
  clean:=trim(regexp_replace(coalesce(p_name,''),U&'[\0001-\001F\007F-\009F\202A-\202E\2066-\2069]','','g'));
- insert into public.rose_private_images(sha256,byte_size,media_type,original_name,source,batch_id,batch_note,created_by)
- values(p_sha256,p_bytes,p_type,coalesce(nullif(left(clean,255),''),'unnamed'),p_source,p_batch,nullif(trim(p_note),''),u)
+ insert into public.rose_private_images(sha256,byte_size,media_type,store,stored_bytes,original_name,source,batch_id,batch_note,created_by)
+ values(p_sha256,p_bytes,p_type,s.store,kept,case when public.rose_private_image_has_link(clean) then 'unnamed' else coalesce(nullif(left(clean,255),''),'unnamed') end,p_source,p_batch,note,u)
  returning * into i;
  return jsonb_build_object('id',i.id,'status',i.status,'object_path',i.object_path);
 end $$;
@@ -192,7 +260,7 @@ declare u uuid:=public.rose_private_image_admin(); i public.rose_private_images;
 begin
  select * into i from public.rose_private_images x where x.sha256=p_sha256 for update;
  if not found then
-  select l.object_path into p from public.rose_private_image_leftovers() l where l.object_path like 'originals/__/'||p_sha256||'.%' and p_sha256 ~ '^[0-9a-f]{64}$' limit 1;
+  select l.object_path into p from public.rose_private_image_leftovers() l where split_part(l.object_path,'/',3) like p_sha256||'.%' and p_sha256 ~ '^[0-9a-f]{64}$' limit 1;
   return case when p is null then jsonb_build_object('status','none') else jsonb_build_object('status','leftover','object_path',p) end;
  end if;
  if i.status in ('accepted','rejected') or (i.status='pending' and public.rose_private_image_stored(i)) then
@@ -221,7 +289,7 @@ end $$;
 do $$ declare f record; begin
  for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace='public'::regnamespace and p.proname like 'rose\_private\_image\_%' loop
   execute format('revoke all on function %s from public,anon,authenticated,service_role',f.sig);
-  if f.sig::text !~ 'rose_private_image_(stored|used|admin)' then execute format('grant execute on function %s to authenticated',f.sig); end if;
+  if f.sig::text !~ 'rose_private_image_(stored|used|admin|text|has_link)' then execute format('grant execute on function %s to authenticated',f.sig); end if;
  end loop;
 end $$;
 commit;

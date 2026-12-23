@@ -1,6 +1,7 @@
 begin;
 -- Object deletes here stand for Storage API calls.
 set local storage.allow_delete_query='true';
+update public.rose_private_image_settings set store='website';
 create schema qa;
 create function qa.denied(cmd text,pattern text) returns void language plpgsql as $$
 begin
@@ -70,10 +71,10 @@ select qa.denied(qa.reserve(repeat('c',64)),'disabled');
 reset role;delete from public.rose_private_image_settings;
 set local role authenticated;
 select qa.denied(qa.reserve(repeat('c',64)),'disabled');
-reset role;insert into public.rose_private_image_settings default values;
+reset role;insert into public.rose_private_image_settings(store) values('website');
 -- An abandoned reservation without bytes is released after a day; one with bytes is kept.
-insert into public.rose_private_images(sha256,byte_size,media_type,original_name,source,batch_id,created_by,updated_at)
- select repeat(x,64),5,'image/png','old','file',gen_random_uuid(),gen_random_uuid(),now()-interval '2 days' from unnest(array['d','e']) x;
+insert into public.rose_private_images(sha256,byte_size,stored_bytes,store,media_type,original_name,source,batch_id,created_by,updated_at)
+ select repeat(x,64),5,5,'website','image/png','old','file',gen_random_uuid(),gen_random_uuid(),now()-interval '2 days' from unnest(array['d','e']) x;
 insert into storage.objects values('rose-private-originals','originals/ee/'||repeat('e',64)||'.png','{}');
 set local role authenticated;
 do $$ begin execute qa.reserve(repeat('c',64));
@@ -147,5 +148,67 @@ do $$ begin
  if has_table_privilege('service_role','public.rose_private_images','select') or exists(select 1 from pg_proc p where p.proname like 'rose\_private\_image\_%' and has_function_privilege('service_role',p.oid,'execute')) then
   raise exception 'service_role was granted access without a consumer'; end if;
 end $$;
+-- Previews only: the original's details are recorded and only the small preview is stored and counted.
+delete from storage.objects;delete from public.rose_private_images;
+update public.rose_private_image_settings set store='external',max_total_bytes=1000,enabled=true;
+set local role authenticated;
+do $$ declare h text:=repeat('a',64); j jsonb; n int;
+ r text:='select public.rose_private_image_reserve(%L,40000000,''image/heic'',''a.heic'',''00000000-0000-0000-0000-0000000000b1'',''zip'',null,%L,%s)'; begin
+ perform qa.denied(qa.reserve(h),'storage choice changed');
+ perform qa.denied(format(r,h,'website',600),'storage choice changed');
+ perform qa.denied(format(r,h,'external','null'),'preview size');
+ perform qa.denied(format(r,h,'external',1048577),'check constraint|limit reached');
+ execute format(r,h,'external',600) into j;
+ if j->>'object_path'<>'previews/aa/'||h||'.jpg' then raise exception 'Preview path: %',j; end if;
+ insert into storage.objects values('rose-private-originals',j->>'object_path','{"size":600,"mimetype":"image/heic"}');
+ perform qa.denied(format('select public.rose_private_image_complete(%L)',h),'does not match');
+ delete from storage.objects where name=j->>'object_path';
+ -- A second try with a preview of another size replaces the first reservation, within the cap.
+ perform qa.denied(format(r,h,'external',1001),'limit reached');
+ execute format(r,h,'external',700) into j;
+ insert into storage.objects values('rose-private-originals',j->>'object_path','{"size":700,"mimetype":"image/jpeg"}');
+ if public.rose_private_image_complete(h)->>'status'<>'pending' then raise exception 'Preview not completed'; end if;
+ j:=public.rose_private_image_usage();
+ if (j->>'used_bytes')::int<>700 or j->>'store'<>'external' then raise exception 'Original counted against storage: %',j; end if;
+ if (select byte_size from public.rose_private_images)<>40000000 then raise exception 'Original size lost'; end if;
+ delete from storage.objects;get diagnostics n=row_count;if n<>0 then raise exception 'Saved preview was deletable'; end if;
+ perform qa.denied(format(r,repeat('b',64),'external',301),'limit reached');
+end $$;
+-- An unfinished original left from before the choice changed is finished as a preview; its file becomes a leftover.
+reset role;update public.rose_private_image_settings set store='website';set local role authenticated;
+do $$ begin execute qa.reserve(repeat('c',64)); insert into storage.objects values('rose-private-originals','originals/cc/'||repeat('c',64)||'.heic','{"size":100,"mimetype":"image/heic"}'); end $$;
+reset role;update public.rose_private_image_settings set store='external';set local role authenticated;
+do $$ declare j jsonb; begin
+ j:=public.rose_private_image_reserve(repeat('c',64),100,'image/heic','c','00000000-0000-0000-0000-0000000000b2','file',null,'external',50);
+ if j->>'object_path' not like 'previews/cc/%' or (select batch_id from public.rose_private_images where sha256=repeat('c',64))<>'00000000-0000-0000-0000-0000000000b2' then raise exception 'Unfinished upload did not move'; end if;
+ if (select count(*) from public.rose_private_image_leftovers())<>1 then raise exception 'Old original not listed as leftover'; end if;
+end $$;
+
+-- Links are refused in notes and batch names and removed from file names.
+do $$ declare l text; begin
+ foreach l in array array['https://example.com/x','see www.icloud.com/sharedalbum/#B0','share.icloud.com/photos/0ab','photos.app.goo.gl/abc','drive.google.com/drive/folders/x','www.dropbox.com/s/x','ICLOUD.COM/photos/#1'] loop
+  perform qa.denied(format('select public.rose_private_image_reserve(%L,1,''image/png'',''a'',gen_random_uuid(),''file'',%L,''external'',1)',repeat('d',64),l),'Remove the link');
+  perform qa.denied(format('select public.rose_private_image_batch(gen_random_uuid(),%L,1,''[]'',''[]'')',l),'Remove the link');
+ end loop;
+ perform public.rose_private_image_reserve(repeat('d',64),1,'image/png','https:icloud.com/photos/1',gen_random_uuid(),'file','From iCloud, sent by a@icloud.com. Event/party','external',1);
+ if (select original_name from public.rose_private_images where sha256=repeat('d',64))<>'unnamed' then raise exception 'Link kept in a file name'; end if;
+end $$;
+
+-- Batch accounting.
+do $$ declare b uuid:='00000000-0000-0000-0000-0000000000b9'; r public.rose_private_image_batches; begin
+ perform public.rose_private_image_batch(b,'Synthetic batch',4,jsonb_build_array(jsonb_build_object('sha256',repeat('a',64),'name','again.heic')),'[{"name":"clip.mov","reason":"Video"},{"name":"https://x.example/a.mov","reason":"Video"}]');
+ perform public.rose_private_image_batch(b,null,5,'[]','[]');
+ select * into r from public.rose_private_image_batches where id=b;
+ if r.label<>'Synthetic batch' or r.found<>5 or r.duplicates<>'[]' then raise exception 'Batch not updated: %',r; end if;
+ perform public.rose_private_image_batch(b,null,5,'[]','[{"name":"https://x.example/a.mov","reason":"Video"}]');
+ if (select aside->0->>'name' from public.rose_private_image_batches where id=b)<>'unnamed' then raise exception 'Link kept in a video name'; end if;
+ perform qa.denied('select public.rose_private_image_batch(gen_random_uuid(),null,1,''{}'',''[]'')','Invalid batch');
+ perform qa.denied('select public.rose_private_image_batch(gen_random_uuid(),null,1,''[1]'',''[]'')','Invalid batch');
+ perform qa.denied('update public.rose_private_image_batches set found=0','permission denied');
+end $$;
+set local request.jwt.sub='00000000-0000-0000-0000-00000000000f';
+do $$ begin if exists(select 1 from public.rose_private_image_batches) then raise exception 'Non-admin can read batches'; end if; end $$;
+select qa.denied('select public.rose_private_image_batch(gen_random_uuid(),null,1,''[]'',''[]'')','Administrator');
+reset role;
 do $$ begin if (select public from storage.buckets where id='rose-private-originals') then raise exception 'Bucket is public'; end if; end $$;
 rollback;

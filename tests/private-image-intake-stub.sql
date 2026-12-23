@@ -1,6 +1,8 @@
 -- Minimal stand-in for the Supabase objects this migration uses. Not a full Supabase emulation.
 do $$ declare r text; begin foreach r in array array['anon','authenticated','service_role','rose_intake_owner'] loop
  if not exists(select 1 from pg_roles where rolname=r) then execute 'create role '||r; end if; end loop; end $$;
+-- As on Supabase, and shared with the campaign tests when both run on one server.
+alter role service_role bypassrls;
 create schema auth;create schema storage;
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.sub',true),'')::uuid$$;
 grant usage on schema auth,storage to anon,authenticated,service_role;
@@ -32,6 +34,6 @@ grant all on all tables in schema storage,public to rose_intake_owner;
 create function storage.own_like_supabase() returns void language plpgsql as $$
 declare f record; begin
  grant create on schema public to rose_intake_owner;
- alter table public.rose_private_images owner to rose_intake_owner;alter table public.rose_private_image_settings owner to rose_intake_owner;
+ alter table public.rose_private_images owner to rose_intake_owner;alter table public.rose_private_image_settings owner to rose_intake_owner;alter table public.rose_private_image_batches owner to rose_intake_owner;
  for f in select p.oid::regprocedure as sig from pg_proc p where p.proname like 'rose\_private\_image\_%' loop execute format('alter function %s owner to rose_intake_owner',f.sig); end loop;
 end $$;
