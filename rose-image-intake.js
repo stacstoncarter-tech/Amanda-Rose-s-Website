@@ -2,11 +2,13 @@
    No DOM, no network. File names never leave this module except as return values. */
 (function(scope){'use strict';
 const MB=1048576;
-const LIMITS=Object.freeze({fileBytes:50*MB,batchFiles:500,archiveBytes:1024*MB,archiveEntries:2000,expandedBytes:2048*MB,ratio:100});
+const LIMITS=Object.freeze({fileBytes:50*MB,batchFiles:500,archiveBytes:4095*MB,archiveEntries:2000,expandedBytes:16384*MB,ratio:100});
 const EXT={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/heic':'heic','image/heif':'heif'};
 const HEIC=['heic','heix','heim','heis','hevc','hevx','hevm','hevs'];
 class IntakeError extends Error{constructor(code,message){super(message);this.name='IntakeError';this.code=code}}
 const fail=(code,message)=>{throw new IntakeError(code,message)};
+// iCloud downloads hold a short video beside each Live Photo. Videos are listed, never imported.
+const isVideo=name=>/\.(mov|mp4|m4v|avi|mkv|webm|3gp|3g2|mts|m2ts|mpe?g|wmv)$/i.test(name);
 const ascii=(b,o,n)=>String.fromCharCode(...b.subarray(o,o+n));
 
 // The bytes decide the type. Extensions and browser-reported MIME types are not trusted.
@@ -81,6 +83,7 @@ async function openZip(file,limits=LIMITS){
   if(name.endsWith('/')||name.startsWith('__MACOSX/')||base==='.DS_Store'||base.startsWith('._'))continue;
   const skip=reason=>skipped.push({name:base,reason});
   if(mode===0xa000){skip('Link, not a file');continue}
+  if(isVideo(base)){skipped.push({name:base,reason:'Video, not imported',video:true});continue}
   if(/\.(zip|rar|7z|tar|t?gz|bz2|xz)$/i.test(base)){skip('Archive inside an archive');continue}
   if(!/\.(jpe?g|png|webp|hei[cf])$/i.test(base)){skip('Not a supported image');continue}
   if(method!==0&&method!==8){skip('Unsupported ZIP compression');continue}
@@ -121,6 +124,6 @@ async function extract(entry){
  if(crc!==entry.crc)fail('zip_crc','ZIP entry failed its integrity check');
  return new Blob(parts);
 }
-const api={LIMITS,EXT,IntakeError,cleanName,detect,inspect,objectPath,crc32,openZip,extract};
+const api={LIMITS,EXT,isVideo,IntakeError,cleanName,detect,inspect,objectPath,crc32,openZip,extract};
 scope.RoseImageIntake=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

@@ -95,7 +95,8 @@ function showReview(){
 function fileDownload(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 function assetCard(a){const row=el('article','','item');row.append(el('strong',a.kind.replaceAll('_',' ')),el('p',links.hide(a.source_note),'muted'),el('p',new Date(a.created_at).toLocaleString(),'muted'));if(a.kind==='campaign_image')row.append(typeWords(a.image_type)?el('p','Image type: '+typeWords(a.image_type),'muted'):el('p','Image type not recorded. View the image to record it.','pill warning'));const b=el('button','View private image','secondary');b.type='button';b.onclick=()=>perform(()=>openAsset(a),b,false);row.append(b);return row}
 function render(){
- const c=chosen(),refs=assets.filter(a=>a.kind!=='campaign_image');
+ // A reference removed in the Private Image Library keeps its record but can no longer be used.
+ const c=chosen(),refs=assets.filter(a=>a.kind!=='campaign_image'&&!a.object_path.startsWith('revoked/'));
  $('references').replaceChildren(...refs.map(assetCard));if(!refs.length)$('references').append(el('p','No authorized references saved.','muted'));
  const previous=$('likeness').value||selected.likeness;const likeness=refs.filter(a=>a.kind==='likeness');
  $('likeness').replaceChildren(new Option(likeness.length?'Choose authorized likeness':'No likeness references saved',''),...likeness.map(a=>new Option(links.hide(a.source_note).slice(0,85),a.id)));if(likeness.some(a=>a.id===previous))$('likeness').value=previous;
@@ -175,6 +176,12 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type){
    list:body=>request('/storage/v1/object/list/'+bucket,'POST',JSON.stringify(body),'application/json'),read:path=>request('/storage/v1/object/authenticated/'+bucket+'/'+pathFor(path))})}
   catch(e){alive(mine);throw bad(tokenRefused(e)?'the sign-in was no longer accepted. Your entries are kept; try again.':'it could not be compared with the private reference photos, so nothing was uploaded. Your entries are kept; try again.')}
   alive(mine);if(same)throw bad('it is identical to a private reference photo. Choose the finished artwork instead.');
+ }
+ // Photos in the Private Image Library become references only there, where who is in them and the permission are
+ // recorded. Without that library (404) nothing is known about the file.
+ else{
+  const known=await rest('rose_private_images?select=id&sha256=eq.'+hash+'&limit=1').catch(e=>{if(e.stopped)throw e;if(e.status===404)return [];throw bad(tokenRefused(e)?'the sign-in was no longer accepted. Your entries are kept; try again.':'the Private Image Library could not be checked, so nothing was uploaded. Your entries are kept; try again.')});
+  if(!Array.isArray(known)||known.length)throw bad('it is in the Private Image Library. Make it a reference there, so that its permission is recorded.');
  }
  // Saving the same image again after an unconfirmed attempt resumes that upload, so bytes are never stored twice.
  const key=[hash,kind,campaign,reference].join('|');

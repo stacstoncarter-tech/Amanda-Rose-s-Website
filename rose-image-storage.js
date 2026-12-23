@@ -1,10 +1,14 @@
-/* Storage adapter for private image intake.
-   Interface: usage(), lookup(hashes), reserve(item), put(item,blob,onProgress,signal), complete(item),
-   release(item), leftovers(), discard(path).
-   Only a private Supabase bucket is implemented. Google Drive is NOT connected; an adapter for it
-   needs a trusted server-side credential and must keep the same reserve/complete guarantees. */
+/* The one place that knows where private originals are kept. Pages use only this interface:
+   usage(), lookup(hashes), prepare(item,original), reserve(item), put(item,blob,onProgress,signal), complete(item),
+   release(item), leftovers(), discard(path), batch(record), picture(row), original(row), call(rpc,body).
+   The database setting decides which of two ways is used, and every record says which one it was saved with:
+   'external'  the original stays with the owner (Google Drive, iCloud, a disk). Its checksum and details are
+               recorded, and a small preview made in this browser is kept in the private bucket.
+   'website'   the unchanged original is kept in the private bucket.
+   Google Drive itself is NOT connected. An adapter that reads it would replace original() for 'external' records;
+   it needs the owner's Google sign-in and must return bytes whose SHA-256 equals row.sha256. */
 (function(scope){'use strict';
-const bucket='rose-private-originals';
+const bucket='rose-private-originals',preview={edge:1024,limit:1000000};
 class StorageError extends Error{constructor(message,status,retry){super(message);this.status=status;this.retry=retry}}
 const transient=s=>s===0||s===408||s===429||s>=500;
 // Storage usually answers HTTP 400 and puts the real status in the body.
@@ -13,12 +17,12 @@ const policy=d=>/row-level security/i.test(d?.message||'');
 const expired=(status,d)=>status===401||(status===403&&!policy(d)&&/jwt|token|exp\b|signature|unauthorized/i.test([d?.message,d?.error,d?.code].join(' ')));
 function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
  const headers=async force=>({apikey:cfg.key,Authorization:'Bearer '+await getToken(force)});
- async function call(path,options,signal){
+ async function call(path,options,signal,read=r=>r.json()){
   for(let force=false;;force=true){
-   const h=await headers(force),c=new AbortController(),stop=()=>c.abort(),timer=setTimeout(stop,rpcMs);let r,d;
+   const h=await headers(force),c=new AbortController(),stop=()=>c.abort(),timer=setTimeout(stop,options.method?rpcMs:300000);let r,d;
    if(signal?.aborted){clearTimeout(timer);throw new DOMException('Stopped','AbortError')}
    signal?.addEventListener('abort',stop);
-   try{r=await fetch(cfg.url+path,{...options,cache:'no-store',signal:c.signal,headers:{...h,...options.headers}});d=await r.json().catch(e=>{if(r.ok)throw e;return null})}
+   try{r=await fetch(cfg.url+path,{...options,cache:'no-store',signal:c.signal,headers:{...h,...options.headers}});d=await (r.ok?read(r):r.json().catch(()=>null))}
    catch{if(signal?.aborted)throw new DOMException('Stopped','AbortError');throw new StorageError('Connection interrupted',0,true)}
    finally{clearTimeout(timer);signal?.removeEventListener('abort',stop)}
    const status=statusOf(r.status,d);
@@ -31,6 +35,8 @@ function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
   if(status>=400)throw new StorageError(d?.message||'Request failed ('+status+')',status,transient(status));
   return d;
  }
+ let mode='';
+ async function usage(signal){const u=await rpc('usage',{},signal);mode=u.store;return u}
  const objectUrl=path=>'/storage/v1/object/'+bucket+'/'+path;
  // XMLHttpRequest because fetch cannot report upload progress. The Blob is sent as is.
  function send(item,blob,h,onProgress,signal){return new Promise((resolve,reject)=>{
@@ -38,7 +44,7 @@ function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
   // Large files may take long, so only a lack of progress counts as a stall.
   const alive=()=>{clearTimeout(timer);timer=setTimeout(()=>{stalled=true;x.abort()},stallMs)};
   x.open('POST',cfg.url+objectUrl(item.path));
-  for(const [k,v] of Object.entries({...h,'Content-Type':item.type,'x-upsert':'false','Cache-Control':'private, no-store'}))x.setRequestHeader(k,v);
+  for(const [k,v] of Object.entries({...h,'Content-Type':item.kept.type&&item.store==='external'?item.kept.type:item.type,'x-upsert':'false','Cache-Control':'private, no-store'}))x.setRequestHeader(k,v);
   x.upload.onprogress=e=>{alive();if(e.lengthComputable)onProgress?.(e.loaded/e.total)};
   x.onload=()=>{let d=null;try{d=JSON.parse(x.responseText)}catch{}resolve({status:statusOf(x.status,d),d})};
   x.onerror=()=>reject(new StorageError('Connection interrupted',0,true));
@@ -48,10 +54,15 @@ function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
   signal?.addEventListener('abort',stop);alive();x.send(blob);
  })}
  return {
-  name:'Private website storage',
-  usage:signal=>rpc('usage',{},signal),
+  name:'Private website storage',usage,call:rpc,
+  // What will be kept for this item: the original itself, or its preview.
+  async prepare(item,original,signal){
+   if(!mode)await usage(signal);
+   item.kept=mode==='external'?await window.RoseImagePreview.jpeg(original,preview):original;item.store=mode;return item.kept;
+  },
   lookup:(hashes,signal)=>rpc('lookup',{p_hashes:hashes},signal),
-  reserve:(item,signal)=>rpc('reserve',{p_sha256:item.sha256,p_bytes:item.size,p_type:item.type,p_name:item.name,p_batch:item.batch,p_source:item.source,p_note:item.note},signal),
+  reserve:(item,signal)=>rpc('reserve',{p_sha256:item.sha256,p_bytes:item.size,p_type:item.type,p_name:item.name,p_batch:item.batch,p_source:item.source,p_note:item.note,p_store:item.store,p_stored:item.kept.size},signal),
+  batch:(b,signal)=>rpc('batch',{p_id:b.id,p_label:b.label,p_found:b.found,p_duplicates:b.duplicates,p_aside:b.aside},signal),
   complete:(item,signal)=>rpc('complete',{p_sha256:item.sha256},signal),
   leftovers:signal=>rpc('leftovers',{},signal),
   release:(item,signal)=>rpc('release',{p_sha256:item.sha256},signal),
@@ -64,6 +75,14 @@ function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
    // A policy refusal usually means another device just finished this file; a new reservation tells which.
    throw new StorageError(policy(r.d)?'Storage refused this file':'Upload failed ('+r.status+')',r.status,policy(r.d)||transient(r.status));
   },
+  // The picture kept for a record: its preview, or the original itself.
+  async picture(row,signal){
+   const {status,d}=await call('/storage/v1/object/authenticated/'+bucket+'/'+row.object_path,{},signal,r=>r.blob());
+   if(status>=400)throw new StorageError(status===404?'The stored file is missing':'Could not open the stored file ('+status+')',status,transient(status));
+   return d;
+  },
+  // The unchanged original, or null when it is kept elsewhere and a person has to choose it.
+  original(row,signal){return row.store==='website'?this.picture(row,signal):Promise.resolve(null)},
   // True if this call deleted the file, false if Storage found nothing it may delete there.
   async discard(path,signal){
    const {status}=await call(objectUrl(path),{method:'DELETE'},signal);

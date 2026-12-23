@@ -3,7 +3,7 @@ const {chromium}=require('playwright'),http=require('node:http'),fs=require('nod
 const {png,jpeg,heif,zip}=require('./bulk-fixtures.cjs'),root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const sha=b=>createHash('sha256').update(b).digest('hex'),id='00000000-0000-0000-0000-00000000000a';
 function backend(){
- const s={rows:new Map(),objects:new Map(),log:[],puts:0,admin:true,dropAfterStore:0,fail503:0,expire:false,hold:null,failRpc:{},drop:{}};
+ const s={rows:new Map(),objects:new Map(),log:[],puts:0,admin:true,dropAfterStore:0,fail503:0,expire:false,hold:null,failRpc:{},drop:{},store:'website',batches:new Map()};
  s.server=http.createServer((req,res)=>{const chunks=[];req.on('data',c=>chunks.push(c));req.on('end',async()=>{
   const body=Buffer.concat(chunks),url=new URL(req.url,'http://x'),p=url.pathname,json=(d,c=200)=>{res.writeHead(c,{'content-type':'application/json'});res.end(JSON.stringify(d))};
   if(p==='/rose-supabase.js'){res.setHeader('content-type','text/javascript');return res.end('window.ROSE_SUPABASE={url:location.origin,key:"fixture"}')}
@@ -19,12 +19,13 @@ function backend(){
   if(rpc&&s.drop[rpc]>0){s.drop[rpc]--;const r=s.rows.get(b.p_sha256);if(rpc==='complete')r.status='pending';res.writeHead(200,{'content-type':'application/json','content-length':'50'});res.write('{');return setTimeout(()=>req.socket.destroy(),20)} // Cut off mid-reply: browsers resend silently after a clean reset.
   const by=rpc&&JSON.parse(Buffer.from(req.headers.authorization.split('.')[1],'base64url')).sub,loose=()=>[...s.objects].filter(([k])=>!s.rows.has(k.split('/')[2]?.split('.')[0]));
   if(rpc==='leftovers')return json(loose().filter(([k])=>/^originals\/[0-9a-f]{2}\/[0-9a-f]{64}\.\w+$/.test(k)).map(([object_path])=>({object_path})));
-  if(rpc==='usage')return json({leftover_files:loose().length,leftover_bytes:loose().reduce((n,[,o])=>n+o.body.length,0),enabled:true,max_total_bytes:524288000,used_bytes:[...s.rows.values()].reduce((n,r)=>n+r.size,0),unfinished:[...s.rows.values()].filter(r=>r.status==='uploading').length});
+  if(rpc==='usage')return json({store:s.store,leftover_files:loose().length,leftover_bytes:loose().reduce((n,[,o])=>n+o.body.length,0),enabled:true,max_total_bytes:524288000,used_bytes:[...s.rows.values()].reduce((n,r)=>n+r.size,0),unfinished:[...s.rows.values()].filter(r=>r.status==='uploading').length});
+  if(rpc==='batch'){s.batches.set(b.p_id,b);return json(true)}
   if(rpc==='lookup')return json(b.p_hashes.filter(h=>s.rows.has(h)).map(h=>({sha256:h,status:s.rows.get(h).status,stored:[...s.objects.keys()].some(k=>k.includes(h))})));
   if(rpc==='release'){const r=s.rows.get(b.p_sha256),k=[...s.objects.keys()].find(k=>k.includes(b.p_sha256));if(k)return json({status:'uploading',object_path:k});s.rows.delete(b.p_sha256);return json({status:'released'})}
   if(rpc==='reserve'&&s.rows.has(b.p_sha256)){const r=s.rows.get(b.p_sha256);if(r.size!==b.p_bytes||r.type!==b.p_type)return json({message:'Checksum already belongs to a different file'},400);if(r.status==='pending'&&![...s.objects.keys()].some(k=>k.includes(b.p_sha256)))r.status='uploading'}
-  if(rpc==='reserve'){if(!s.rows.has(b.p_sha256))s.rows.set(b.p_sha256,{by,status:'uploading',size:b.p_bytes,type:b.p_type,name:b.p_name,source:b.p_source,note:b.p_note});return json({status:s.rows.get(b.p_sha256).status})}
-  if(rpc==='complete'){const r=s.rows.get(b.p_sha256),o=[...s.objects].find(([k])=>k.includes(b.p_sha256))?.[1];if(!o)return json({message:'Private upload not found'},400);if(o.body.length!==r.size||o.type!==r.type)return json({message:'Stored file does not match the reservation'},400);r.status='pending';return json({status:'pending'})}
+  if(rpc==='reserve'){if(!s.rows.has(b.p_sha256))s.rows.set(b.p_sha256,{by,status:'uploading',size:b.p_bytes,type:b.p_type,name:b.p_name,source:b.p_source,note:b.p_note});const ext={'image/jpeg':'jpg','image/png':'png','image/heic':'heic','image/webp':'webp','image/heif':'heif'}[b.p_type],dir=b.p_sha256.slice(0,2);assert.equal(b.p_store,s.store);Object.assign(s.rows.get(b.p_sha256),{kept:b.p_stored});return json({status:s.rows.get(b.p_sha256).status,object_path:s.store==='external'?'previews/'+dir+'/'+b.p_sha256+'.jpg':'originals/'+dir+'/'+b.p_sha256+'.'+ext})}
+  if(rpc==='complete'){const r=s.rows.get(b.p_sha256),o=[...s.objects].find(([k])=>k.includes(b.p_sha256))?.[1];if(!o)return json({message:'Private upload not found'},400);if(o.body.length!==(r.kept??r.size)||o.type!==(s.store==='external'?'image/jpeg':r.type))return json({message:'Stored file does not match the reservation'},400);r.status='pending';return json({status:'pending'})}
   if(p.startsWith('/storage/v1/object/rose-private-originals/')){
    const name=p.split('/rose-private-originals/')[1];
    if(req.method==='DELETE'){
@@ -113,8 +114,8 @@ async function edges(browser){
  {const h=await load();let go;s.hold=new Promise(r=>{go=r});const n=s.puts;await click('start');await until(()=>s.puts>n);await asB();go();s.hold=null;await status('Another administrator signed in');assert(!await names());await new Promise(r=>setTimeout(r,200));assert.equal(s.rows.get(h).by,'admin-a');assert.equal(s.rows.get(h).status,'uploading','registered under another account');await click('logout');await status('Signed out.');await signIn()}
  {const h=await load(),tab=await ctx.newPage();await tab.goto(origin+'/bulk-upload.html');await tab.locator('#workspace').waitFor();await tab.evaluate(()=>RoseAdminSession.signIn('b@example.com','x'));await status('Another administrator signed in');assert(!await names());assert(!s.rows.has(h));await tab.close();await click('logout');await status('Signed out.');await signIn()}
 
- // Skipped ZIP entries do not use up the 500 limit.
- await page.locator('#archive').setInputFiles(file('m.zip',zip([...Array(495).keys()].map(i=>({name:i+'.mov',data:Buffer.from('x')})).concat([...Array(10).keys()].map(i=>({name:i+'.png',data:img()}))))));await summary('10 ready · 495 not accepted');await pick(file('more.png',img()));await summary('11 ready · 495 not accepted');
+ // Videos and other skipped ZIP entries do not use up the 500 limit.
+ await page.locator('#archive').setInputFiles(file('m.zip',zip([...Array(495).keys()].map(i=>({name:i+'.mov',data:Buffer.from('x')})).concat([...Array(10).keys()].map(i=>({name:i+'.png',data:img()}))))));await summary('10 ready · 495 set aside');await pick(file('more.png',img()));await summary('11 ready · 495 set aside');
 
  // Screen reader announcements are throttled.
  await page.clock.runFor(6000);await click('clear');await page.evaluate(()=>{window.heard=0;new MutationObserver(m=>heard+=m.length).observe(document.querySelector('#announce'),{childList:true})});

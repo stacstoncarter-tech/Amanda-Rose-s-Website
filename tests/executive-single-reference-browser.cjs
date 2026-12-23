@@ -43,12 +43,12 @@ async function admin(browser,width,s,who){
   async close(){assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);await ctx.close()}};
 }
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await launch();try{
- // The two file pickers take one file each, and only this script writes to the private bucket.
+ // The two file pickers take one file each, and only this script and the Private Image Library, which copies one chosen reference, write to the private bucket.
  const pickers=fs.readFileSync(path.join(root,'executive-creative.html'),'utf8').match(/<input[^>]*type="file"[^>]*>/g);assert.equal(pickers.length,2);assert(!pickers.some(x=>/\b(multiple|webkitdirectory)\b/.test(x)));
  assert(!/type="file"/.test(fs.readFileSync(path.join(root,'executive.html'),'utf8')));
- const users=fs.readdirSync(root).filter(f=>/\.(js|html)$/.test(f)&&fs.readFileSync(path.join(root,f),'utf8').includes('rose-executive-assets'));assert.deepEqual(users.sort(),['rose-executive-creative.js','rose-executive.js']);
+ const users=fs.readdirSync(root).filter(f=>/\.(js|html)$/.test(f)&&fs.readFileSync(path.join(root,f),'utf8').includes('rose-executive-assets'));assert.deepEqual(users.sort(),['rose-executive-creative.js','rose-executive.js','rose-image-library.js']);
  assert.deepEqual(fs.readFileSync(path.join(root,'rose-executive.js'),'utf8').match(/[\w/]*rose-executive-assets/g),['/storage/v1/object/authenticated/rose-executive-assets','/storage/v1/object/list/rose-executive-assets'],'the Command Center only reads the private bucket');
- console.log('PASS no page has a bulk upload; one script writes to the private bucket, one file at a time');
+ console.log('PASS these pages have no bulk upload; only two known scripts write to the reference bucket, one file at a time');
  for(const width of [390,1440]){
   const s=backend(),one=await admin(browser,width,s,'one');
   // Both replies are lost: still one file and one record.

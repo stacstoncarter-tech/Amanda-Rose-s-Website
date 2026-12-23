@@ -176,7 +176,7 @@ create policy rose_private_image_batches_admin_read on public.rose_private_image
  using(exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())));
 -- Repeating it replaces the counts. duplicates: [{sha256,name}], aside: [{name,reason}] for videos and other files
 -- that were not imported.
-create function public.rose_private_image_batch(p_id uuid,p_label text,p_found integer,p_duplicates jsonb,p_aside jsonb) returns void
+create function public.rose_private_image_batch(p_id uuid,p_label text,p_found integer,p_duplicates jsonb,p_aside jsonb) returns boolean
 language plpgsql security definer set search_path='' as $$
 declare u uuid:=public.rose_private_image_admin(); l text:=coalesce(public.rose_private_image_text(p_label,80),'Batch '||to_char(now() at time zone 'utc','YYYY-MM-DD HH24:MI')||' UTC'); x jsonb;
 begin
@@ -190,6 +190,7 @@ begin
  on conflict(id) do update set label=case when nullif(trim(p_label),'') is null then b.label else excluded.label end,found=excluded.found,duplicates=excluded.duplicates,aside=excluded.aside,updated_at=now()
   where b.created_by=excluded.created_by;
  if not found then raise exception 'This batch belongs to another administrator'; end if;
+ return true;
 end $$;
 
 -- p_store is what the page believes the setting is, and p_stored the size of the preview it will upload.
@@ -277,13 +278,14 @@ begin
  return jsonb_build_object('status','released');
 end $$;
 
-create function public.rose_private_image_review(p_id uuid,p_status text,p_note text) returns void language plpgsql security definer set search_path='' as $$
+create function public.rose_private_image_review(p_id uuid,p_status text,p_note text) returns boolean language plpgsql security definer set search_path='' as $$
 begin
  perform public.rose_private_image_admin();
  if p_status is null or p_status not in ('accepted','rejected') then raise exception 'Decision must be accepted or rejected'; end if;
  if p_note is null or length(trim(p_note)) not between 10 and 1500 then raise exception 'Document the review'; end if;
- update public.rose_private_images set status=p_status,review_note=trim(p_note),updated_at=now() where id=p_id and status='pending';
+ update public.rose_private_images set status=p_status,review_note=public.rose_private_image_text(p_note,1500),updated_at=now() where id=p_id and status='pending';
  if not found then raise exception 'Only a pending image can be reviewed'; end if;
+ return true;
 end $$;
 
 do $$ declare f record; begin
