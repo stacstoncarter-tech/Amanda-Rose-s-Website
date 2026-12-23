@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Image queue acceptance on a disposable local PostgreSQL with the Supabase STUB. Installs as a non-superuser.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+case "${PGHOST:-127.0.0.1}" in 127.0.0.1|localhost) ;; *) echo 'Refusing a non-local database host' >&2; exit 2;; esac
+unset PGSERVICE PGSERVICEFILE PGHOSTADDR; export PGHOST="${PGHOST:-127.0.0.1}" PGUSER="${PGUSER:-postgres}" PGOPTIONS='-c client_min_messages=warning'
+db="rose_exec_test_$$_image"; trap 'dropdb --if-exists "$db"' EXIT
+q(){ psql -X -q -At -v ON_ERROR_STOP=1 -d "$db" "$@"; }
+owner(){ PGOPTIONS="$PGOPTIONS -c role=rose_test_owner -c request.jwt.claim.sub=00000000-0000-4000-8000-00000000ad01" q "$@"; }
+shape(){ q -c "select md5(coalesce(string_agg(d,E'\n' order by d),'')) from (select pg_get_functiondef(oid)||coalesce(array_to_string(proacl,','),'') d from pg_proc where pronamespace='public'::regnamespace and proname like 'rose_%' and proname<>'rose_image_audit_guard' union all select tgname||tgrelid::regclass from pg_trigger where not tgisinternal and tgname<>'rose_image_audit_fixed' union all select polname||polrelid::regclass from pg_policy where polrelid='storage.objects'::regclass) x"; }
+createdb "$db"; q -f tests/db/supabase-stub.sql; q -f tests/db/release-roles.sql
+for f in admin_catalog scalable_catalog scalable_catalog_readonly; do owner -f "database/$f.sql"; done; owner -1 -f database/catalog_stored_search.sql
+for f in executive_agent executive_agent_assets executive_agent_mobile_capture executive_publication_gate executive_publication_release; do owner -f "database/$f.sql"; done
+before=$(shape); owner -f database/image_generation_queue.sql; after=$(shape); owner -f database/image_generation_queue.sql
+[ "$(shape)" = "$after" ] || { echo 'FAIL repeated apply differs'; exit 1; }
+owner -f database/image_generation_queue_rollback.sql
+[ "$(shape)" = "$before" ] && [ "$(q -c "select count(*) from pg_class where relname like 'rose_image%'")" = 0 ] || { echo 'FAIL unused rollback left something'; exit 1; }
+owner -f database/image_generation_queue.sql; echo 'PASS installs without superuser rights, reapplies, and rolls back completely when unused'
+# The existing release tests must behave the same with the queue installed.
+for t in executive-publication-release executive-single-reference executive-publication-gate executive-publication-hardening; do out=$(q -f "tests/$t.sql" 2>&1) || { echo "$out"; exit 1; }; ! grep -q '^FAIL' <<<"$out" || { echo "$out"; exit 1; }; echo "PASS $t with the queue installed ($(grep -c '^PASS' <<<"$out") checks)"; done
+node tests/db/image-generation.cjs "$db"
+jobs=$(q -c 'select count(*) from rose_image_audit'); owner -f database/image_generation_queue_rollback.sql
+[ "$(shape)" = "$before" ] && [ "$(q -c 'select count(*) from rose_image_audit')" = "$jobs" ] && [ "$(q -c "select count(*) from rose_image_jobs where status in ('queued','running')")" = 0 ] || { echo 'FAIL rollback'; exit 1; }
+if q -c 'delete from rose_image_audit' 2>/dev/null; then echo 'FAIL history became editable'; exit 1; fi
+owner -f database/image_generation_queue.sql; [ "$(shape)" = "$after" ] || { echo 'FAIL reapply differs'; exit 1; }
+echo 'PASS rollback after use restores the release, keeps the history protected, and can be reapplied'
