@@ -11,8 +11,11 @@ const uncertain=e=>!e.stopped&&(!e.status||e.status>=500||e.status===408||e.stat
 // The token was refused, so nothing is known to be wrong with the file or its details.
 const tokenRefused=e=>e.status===401||/jwt|claim timestamp/i.test(e.message);
 const locked=()=>session.problem()||'Sign in required';
+// Words for a recorded type come from the import form, so both always say the same. No type is assumed.
+const picked=name=>document.querySelector('input[name="'+name+'"]:checked')?.value||'';
+const typeWords=type=>[...document.querySelectorAll('input[name="image-type"]')].find(i=>i.value===type)?.parentNode.textContent.trim()||'';
 const steps=[['creative','Creative brief'],['copy','Draft caption'],['affiliate','ShopMy link'],['image','Reviewed artwork'],['quality','Combined quality review'],['distribution','Website publication']];
-const nextStep={creative:'Waiting for the scheduled worker to draft the creative brief.',copy:'Waiting for the scheduled worker to draft the caption.',affiliate:'Record the verified ShopMy link in ShopMy attribution below.',image:'Import finished artwork, view it, then attach the reviewed image.',quality:'Ready for the separate combined quality review. This page cannot approve it.',distribution:'Approved campaigns are published to the website in Executive Command Center. Nothing is published from this page, and social posting is not built.'};
+const nextStep={creative:'Waiting for the scheduled worker to draft the creative brief.',copy:'Waiting for the scheduled worker to draft the caption.',affiliate:'Record the verified ShopMy link in ShopMy attribution below.',image:'Import finished artwork, choose how it was made, view it, then attach the reviewed image.',quality:'Ready for the separate combined quality review. This page cannot approve it.',distribution:'Approved campaigns are published to the website in Executive Command Center. Nothing is published from this page, and social posting is not built.'};
 // Stored task results can outlive the evidence they were based on. Only the live database answer counts as
 // reviewed or ready; without one (an older database or a failed check) the result is shown as unverified.
 const gateFor=c=>gates?.get(c.id),changed=g=>!!g?.missing?.some(m=>m==='product'||m==='campaign');
@@ -22,6 +25,7 @@ function nextFor(c){
  const g=gateFor(c),kind=steps.find(([k])=>taskFor(c,k)?.status!=='done'||!confirmed(k,c))?.[0]||'distribution';
  if(changed(g))return 'The product changed or the campaign was closed. Press “Assign to executive again” in Executive Command Center, then add the artwork and ShopMy link again.';
  if(taskFor(c,kind)?.status==='done'&&!confirmed(kind,c))return unverifiedNote(c,kind)+' Check it in Executive Command Center.';
+ if(g?.missing?.includes('image_type'))return 'View the attached artwork below and record how it was made. It cannot be reviewed before that.';
  return nextStep[kind];
 }
 let pendingUpload=null,leftovers=[];
@@ -82,12 +86,14 @@ async function recheck(){
  if(session.read()?.access_token!==s.access_token)return;
  unlock(s);if(!before||previousOwner!==owner)await refresh().then(notice=>say('Signed in.'+notice),e=>{if(!e.stopped)say(e.message)});
 }
-function clearView(){viewRevision++;if(viewUrl)URL.revokeObjectURL(viewUrl);viewUrl=null;view=null;$('preview').removeAttribute('src');$('preview-note').textContent='';$('viewer').hidden=true;$('attach-form').hidden=true;$('attach-form').reset()}
+function clearView(){viewRevision++;if(viewUrl)URL.revokeObjectURL(viewUrl);viewUrl=null;view=null;$('preview').removeAttribute('src');$('preview-note').textContent='';$('viewer').hidden=true;for(const id of ['attach-form','type-form']){$(id).hidden=true;$(id).reset()}}
 function showReview(){
- const c=chosen(),a=view?.asset;$('attach-form').hidden=!(a?.kind==='campaign_image'&&c?.id===a.campaign_id&&!stale(a,c)&&!attached(a,c));
+ const c=chosen(),a=view?.asset,art=a?.kind==='campaign_image',words=typeWords(a?.image_type);
+ $('type-form').hidden=!art;$('type-now').textContent='Image type: '+(words||'not recorded. This image cannot be attached or published until it is.');
+ $('attach-form').hidden=!(words&&a?.kind==='campaign_image'&&c?.id===a.campaign_id&&!stale(a,c)&&!attached(a,c));
 }
 function fileDownload(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
-function assetCard(a){const row=el('article','','item');row.append(el('strong',a.kind.replaceAll('_',' ')),el('p',links.hide(a.source_note),'muted'),el('p',new Date(a.created_at).toLocaleString(),'muted'));const b=el('button','View private image','secondary');b.type='button';b.onclick=()=>perform(()=>openAsset(a),b,false);row.append(b);return row}
+function assetCard(a){const row=el('article','','item');row.append(el('strong',a.kind.replaceAll('_',' ')),el('p',links.hide(a.source_note),'muted'),el('p',new Date(a.created_at).toLocaleString(),'muted'));if(a.kind==='campaign_image')row.append(typeWords(a.image_type)?el('p','Image type: '+typeWords(a.image_type),'muted'):el('p','Image type not recorded. View the image to record it.','pill warning'));const b=el('button','View private image','secondary');b.type='button';b.onclick=()=>perform(()=>openAsset(a),b,false);row.append(b);return row}
 function render(){
  const c=chosen(),refs=assets.filter(a=>a.kind!=='campaign_image');
  $('references').replaceChildren(...refs.map(assetCard));if(!refs.length)$('references').append(el('p','No authorized references saved.','muted'));
@@ -114,7 +120,7 @@ async function refresh(){
  const ids=nextCampaigns.map(c=>c.id),nextTasks=ids.length?await rest('rose_exec_tasks?select=*&campaign_id=in.('+ids.join(',')+')&limit=600'):[];
  const nextGates=ids.length?await rpc('publication_queue',{p_campaigns:ids}).then(rows=>new Map((rows||[]).map(g=>[g.campaign_id,g])),e=>{if(e.stopped)throw e;return null}):null;
  alive(mine);const previous=$('campaign').value||selected.campaign;const name=chosen()?.product?.name||selected.name;campaigns=nextCampaigns;assets=nextAssets;tasks=nextTasks;gates=nextGates;
- const has=id=>campaigns.some(c=>c.id===id),lost=previous&&!has(previous),entries=['image-note','affiliate-url','affiliate-note'].some(id=>$(id).value)||$('image-file').files.length||$('affiliate-confirm').checked;
+ const has=id=>campaigns.some(c=>c.id===id),lost=previous&&!has(previous),entries=['image-note','affiliate-url','affiliate-note'].some(id=>$(id).value)||$('image-file').files.length||picked('image-type')||$('affiliate-confirm').checked;
  $('campaign').replaceChildren(new Option(campaigns.length?'Choose campaign':'No active campaigns',''),...campaigns.map(c=>new Option(c.product?.name||c.id,c.id)));
  // Never move typed entries to a different campaign when the selected one has gone.
  $('campaign').value=previous?(lost?'':previous):gone?(has(gone.id)?gone.id:''):(campaigns[0]?.id||'');
@@ -138,7 +144,7 @@ async function perform(fn,anchor=null,reload=true){
 }
 const documented=(value,what)=>{const text=value.trim();links.refuse(text);if(text.length<20)throw Error('Write at least 20 characters describing '+what+'.');return text};
 // Clears a form after saving only if it still holds what was submitted.
-const formState=form=>JSON.stringify([...form.elements].filter(n=>n.type!=='file').map(n=>n.type==='checkbox'?n.checked:n.value)),fileIn=form=>form.querySelector('input[type=file]')?.files[0];
+const formState=form=>JSON.stringify([...form.elements].filter(n=>n.type!=='file').map(n=>n.type==='checkbox'||n.type==='radio'?n.checked:n.value)),fileIn=form=>form.querySelector('input[type=file]')?.files[0];
 const settle=form=>{const before=formState(form),file=fileIn(form);return ()=>{if(formState(form)===before&&fileIn(form)===file)form.reset()}};
 async function isType(file){
  const b=new Uint8Array(await file.slice(0,12).arrayBuffer()),text=(from,to)=>String.fromCharCode(...b.slice(from,to));
@@ -153,7 +159,7 @@ async function removeUnregistered(){
  }
  return leftovers.length?' An unregistered private file could not be removed yet: '+leftovers.join(', ')+'. It will be retried with the next save.':'';
 }
-async function upload(file,kind,campaign,reference,sourceNote,done){
+async function upload(file,kind,campaign,reference,sourceNote,done,type){
  if(!file)throw Error('Choose an image first');
  const mine=epoch,bad=reason=>Error('“'+(links.has(file.name)?'The chosen image':file.name)+'” was not saved: '+reason);
  if(!allowed[file.type])throw bad('only JPEG, PNG or WebP is accepted here.');
@@ -188,18 +194,29 @@ async function upload(file,kind,campaign,reference,sourceNote,done){
   job.stored=true;
  }
  const register=()=>rpc('register_asset',{p_path:job.path,p_kind:kind,p_campaign:campaign,p_reference:reference,p_note:sourceNote});
+ // The type is recorded with the image. Until it is, the database refuses to review or publish the image.
+ const recordType=async id=>{
+  if(!type)return '';
+  const save=()=>rpc('set_image_type',{p_asset:id,p_type:type});
+  try{await save().catch(e=>{if(uncertain(e))return save();throw e});return ''}
+  catch(e){
+   if(e.stopped)throw e;if(tokenRefused(e))throw expired();
+   if(uncertain(e))throw bad('it is stored privately, but its image type is not yet recorded. Your entries are kept; press save again to finish.');
+   return ' Its image type could NOT be recorded: '+e.message+'. View the image to record it; until then it cannot be used.';
+  }
+ };
  const unconfirmed=()=>bad('it is stored privately but not yet registered. Your entries are kept; press save again to finish.');
- try{await register().catch(e=>{if(uncertain(e))return register();throw e})}
+ let id;try{id=await register().catch(e=>{if(uncertain(e))return register();throw e})}
  catch(e){
   if(e.stopped)throw e;if(tokenRefused(e))throw expired();if(uncertain(e))throw unconfirmed();
   // An earlier attempt may have registered it although its reply was lost. Check before calling this a failure.
-  let known;try{known=(await rest('rose_exec_assets?select=id,object_path&object_path=eq.'+encodeURIComponent(job.path))).some(a=>a.object_path===job.path)}catch(e2){if(e2.stopped)throw e2;throw unconfirmed()}
+  let known;try{known=(await rest('rose_exec_assets?select=id,object_path&object_path=eq.'+encodeURIComponent(job.path))).find(a=>a.object_path===job.path)}catch(e2){if(e2.stopped)throw e2;throw unconfirmed()}
+  if(known){const typed=await recordType(known.id);pendingUpload=null;return 'Saved. An earlier attempt had already registered this image, with the note entered at that time.'+typed+await removeUnregistered()}
   pendingUpload=null;
-  if(known)return 'Saved. An earlier attempt had already registered this image, with the note entered at that time.'+await removeUnregistered();
   leftovers.push(job.path);const left=await removeUnregistered();
   throw Object.assign(bad(e.message+(left?'.'+left:'. The unregistered upload was removed.')),{refresh:true});
  }
- pendingUpload=null;return done+await removeUnregistered();
+ const typed=await recordType(id);pendingUpload=null;return done+typed+await removeUnregistered();
 }
 // A lost reply is not a failure: read the task back before deciding.
 async function recordEvidence(name,body,kind,confirmed){
@@ -227,14 +244,17 @@ $('logout').onclick=()=>{session.signOut();lock();say('Signed out.')};
 $('campaign').onchange=()=>{const next=$('campaign').value,cleared=gone&&next&&next!==gone.id?gone.name:'';clearView();if(selected.campaign||cleared){$('affiliate-form').reset();$('image-form').reset()}if(next)gone=null;selected={campaign:next};render();if(cleared){spot(null);say('Entries made for “'+cleared+'” were cleared.')}};
 $('refresh').onclick=()=>perform(async()=>clearView(),$('refresh'));
 $('reference-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('reference-file').files[0],kind=$('reference-type').value,text=$('reference-note').value,confirmed=$('reference-confirm').checked,finish=settle(form);perform(async()=>{if(!confirmed)throw Error('Verify source and authorized use');const saved=await upload(file,kind,null,null,documented(text,'the source and authorized use'),'Reference saved privately.');finish();say(saved)},form.querySelector('button'))};
-$('image-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('image-file').files[0],campaign=chosen()?.id,likeness=$('likeness').value,text=$('image-note').value,finish=settle(form);perform(async()=>{if(!campaign||!likeness)throw Error('Choose campaign and authorized reference');const saved=await upload(file,'campaign_image',campaign,likeness,documented(text,'how the image was made'),'Image stored privately. View it to review and attach.');finish();say(saved)},form.querySelector('button'))};
+$('image-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('image-file').files[0],campaign=chosen()?.id,likeness=$('likeness').value,text=$('image-note').value,type=picked('image-type'),finish=settle(form);perform(async()=>{if(!campaign||!likeness)throw Error('Choose campaign and authorized reference');if(!type)throw Error('Choose how the image was made');const saved=await upload(file,'campaign_image',campaign,likeness,documented(text,'how the image was made'),'Image stored privately. View it to review and attach.',type);finish();say(saved)},form.querySelector('button'))};
 $('image-evidence').oninput=()=>{if(view)draftReview={asset:view.asset.id,text:$('image-evidence').value}};
 $('attach-form').onsubmit=e=>{e.preventDefault();const asset=view?.asset,campaign=chosen()?.id,confirmed=$('image-confirm').checked,text=$('image-evidence').value;perform(async()=>{if(!asset||!confirmed||asset.campaign_id!==campaign)throw Error('Review the selected campaign image first');await recordEvidence('attach_asset',{p_campaign:campaign,p_asset:asset.id,p_evidence:documented(text,'your image review')},'image',o=>o.asset_id===asset.id);draftReview=null;if(view?.asset.id===asset.id)clearView();spot($('artwork-title'));say('Reviewed image attached. Combined quality and publication are still separate.')},e.currentTarget.querySelector('button'))};
+$('type-form').onsubmit=e=>{e.preventDefault();const wanted=view,type=picked('type-fix');perform(async()=>{if(!type)throw Error('Choose how the image was made');if(!wanted||view!==wanted)throw Error('Open the image again first');
+ try{await rpc('set_image_type',{p_asset:wanted.asset.id,p_type:type})}catch(e){if(e.stopped)throw e;throw Error(uncertain(e)?'This was not confirmed as saved. Try again.':e.message)}
+ clearView();spot($('artwork-title'));say('Image type recorded. View the image again to attach it.')},e.currentTarget.querySelector('button'))};
 $('affiliate-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,campaign=chosen()?.id,confirmed=$('affiliate-confirm').checked,url=$('affiliate-url').value.trim(),text=$('affiliate-note').value,finish=settle(form);perform(async()=>{if(!campaign||!confirmed)throw Error('Verify account attribution first');links.refuse(url);const evidence=documented(text,'the creator-account record');await recordEvidence('attach_affiliate',{p_campaign:campaign,p_url:url,p_evidence:evidence},'affiliate',o=>o.url===url&&o.evidence===evidence);finish();say('Account attribution evidence recorded. No publication performed.')},form.querySelector('button'))};
 // Access is confirmed again before private bytes leave the page.
 $('download').onclick=()=>{const wanted=view;if(wanted)perform(async()=>{if(view!==wanted)throw Error('Open the image again to download it');fileDownload(wanted.blob,wanted.asset.object_path.split('/').pop());say('Download started.')},$('close-preview'),false)};
 $('close-preview').onclick=clearView;
-$('packet').onclick=()=>perform(async()=>{const c=chosen();if(!c)return;const packet={campaign_id:c.id,product:c.product,creative_brief:tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative')?.output||null,caption:tasks.find(t=>t.campaign_id===c.id&&t.kind==='copy')?.output||null,authorized_reference_ids:assets.filter(a=>a.kind==='likeness').map(a=>a.id),instructions:'Use only an authorized reference. If you pick one by hand from the private album, use it directly in the image tool and do not record the album link. Preserve exact product design. Label AI imagery; do not imply Amanda actually used the product. Import the real result for review.'};const brief=JSON.stringify(links.hide(packet),null,2);fileDownload(new Blob([brief],{type:'application/json'}),'campaign-'+c.id+'.json');say('Production brief downloaded.'+(brief===JSON.stringify(packet,null,2)?'':' Text containing a private photo link was left out.'))},$('packet'),false);
+$('packet').onclick=()=>perform(async()=>{const c=chosen();if(!c)return;const packet={campaign_id:c.id,product:c.product,creative_brief:tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative')?.output||null,caption:tasks.find(t=>t.campaign_id===c.id&&t.kind==='copy')?.output||null,authorized_reference_ids:assets.filter(a=>a.kind==='likeness').map(a=>a.id),instructions:'Use only an authorized reference. If you pick one by hand from the private album, use it directly in the image tool and do not record the album link. Preserve exact product design. Do not imply Amanda actually used the product. When importing the finished image, record truthfully whether it is a real photo, a layout made from a photo, or made or changed with AI, in whole or in part. Say so wherever an AI image is posted.'};const brief=JSON.stringify(links.hide(packet),null,2);fileDownload(new Blob([brief],{type:'application/json'}),'campaign-'+c.id+'.json');say('Production brief downloaded.'+(brief===JSON.stringify(packet,null,2)?'':' Text containing a private photo link was left out.'))},$('packet'),false);
 session.watch(recheck);
 (async()=>{
  let linkError='';try{await session.completeLink()}catch(e){linkError=e.message;say(linkError)}
