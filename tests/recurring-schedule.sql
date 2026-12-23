@@ -2,8 +2,17 @@
 \set ON_ERROR_STOP 1
 create table creator_content(id uuid primary key default gen_random_uuid(),name text,status text not null,publish_at timestamptz,unpublish_at timestamptz);
 create table shopping_offers(like creator_content including all);
-create table rose_schedule_rules(id uuid primary key default gen_random_uuid(),item_type text not null,item_id uuid not null,frequency text not null,interval_count integer not null default 1,next_at timestamptz not null,last_at timestamptz,active boolean not null default true,unique(item_type,item_id));
+create table rose_schedule_rules(id uuid primary key default gen_random_uuid(),item_type text not null,item_id uuid not null,frequency text not null,interval_count integer default 1,next_at timestamptz not null,last_at timestamptz,active boolean not null default true,unique(item_type,item_id));
+-- Refuses to create the function where it is missing.
+\set ON_ERROR_STOP 0
 \i database/recurring_schedule_keep_drafts.sql
+rollback;
+\set ON_ERROR_STOP 1
+do $t$ begin assert to_regprocedure('public.rose_advance_schedule_rules()') is null,'a missing function was created'; end $t$;
+create function rose_advance_schedule_rules() returns integer language sql security definer set search_path to 'public' as 'select -1';
+revoke all on function rose_advance_schedule_rules() from public;
+\i database/recurring_schedule_keep_drafts.sql
+do $t$ begin assert (select prosecdef and proconfig=array['search_path=public'] and not exists(select 1 from aclexplode(proacl) where grantee=0) from pg_proc where proname='rose_advance_schedule_rules'),'permissions changed'; end $t$;
 do $t$
 declare k text; tab text; f text; n integer; a record; b record; r record; x uuid; step interval; begin
  foreach k in array array['content','product'] loop foreach f in array array['weekly','monthly'] loop
@@ -27,6 +36,11 @@ declare k text; tab text; f text; n integer; a record; b record; r record; x uui
   select rose_advance_schedule_rules() into n; assert n=0,k||' moved while showing';
   execute format('update %I set unpublish_at=null where id=$1',tab) using x; select rose_advance_schedule_rules() into n; assert n=0,k||' without an end moved';
   delete from rose_schedule_rules where id=r.id;
+  -- An empty interval never empties the dates.
+  execute format('insert into %I(name,status,publish_at,unpublish_at) values($1,$2,now()-interval ''3 days'',now()-interval ''1 day'') returning id',tab) into x using 'none','published';
+  insert into rose_schedule_rules(item_type,item_id,frequency,interval_count,next_at) values(k,x,f,null,now()-interval '3 days');
+  select rose_advance_schedule_rules() into n; execute format('select * from %I where id=$1',tab) into b using x;
+  assert n=0 and b.unpublish_at<now() and b.publish_at is not null,k||' empty interval changed the dates'; delete from rose_schedule_rules where item_id=x;
  end loop; end loop;
  -- A draft or a missing item must not lend its dates to the next rule, or stop it.
  insert into rose_schedule_rules(item_type,item_id,frequency,next_at) values('product',gen_random_uuid(),'weekly',now()-interval '9 days');
