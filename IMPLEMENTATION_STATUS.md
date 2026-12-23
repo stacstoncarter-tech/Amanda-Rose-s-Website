@@ -551,3 +551,12 @@ Root cause: the product page called every campaign image AI-generated, because n
 - VISUALLY VERIFIED: local Chromium screenshots at 390 and 1440 px with synthetic images only. Not on a real device or with a real photo.
 - FOUND, not changed: the timing test "long text is checked quickly" in `tests/executive-links.test.cjs` fails now and then on a busy machine (about 1.7 s against a limit of 1.5 s for 20,000 spaces), also without this change.
 - Not covered: whether a recorded type is true, and PostgreSQL 17, which only CI runs.
+
+## Recurring items keep drafts — 2026-12-23 (branch claude/recurring-draft-fix)
+
+Root cause: the scheduled job set `status='published'` on a recurring item without checking its status, so an item an administrator had moved back to draft was published again. Owner decision: it must stay a draft.
+
+- IMPLEMENTED: `database/recurring_schedule_keep_drafts.sql`, one function. A draft keeps its status and dates; its rule waits until a person publishes it again.
+- TESTED locally on PostgreSQL 16 with synthetic tables: `tests/db/recurring-schedule.sh`, which also proves that a version ignoring drafts is caught.
+- DEPLOYED: no. Not applied to production. The earlier function was never in this repository: save its definition before applying.
+- FOUND, not changed: saving a schedule or dragging an item in the publishing calendar always sends `status:'published'` (`publishing-calendar.html`, `rose-schedule-extra.js`), so rescheduling a draft publishes it when its date arrives.
