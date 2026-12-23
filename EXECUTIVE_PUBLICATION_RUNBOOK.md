@@ -15,20 +15,40 @@ Do not apply `database/private_image_intake.sql`. It is not part of this release
 ## Release
 
 1. **Backup.** Complete the checklist below. Without a restored copy, stop here.
-2. **First check.** Run `database/executive_publication_preflight.sql`. It only reads. Any `STOP` row ends the release until someone has dealt with it. `WAIT` for the worker is expected now. Read the `NOTE` rows: they say how many approvals will be cleared and how many campaigns will lose evidence because their product was edited.
+2. **First check.** Run `database/executive_publication_preflight.sql`. It only reads. Any `STOP` row ends the release until someone has dealt with it. Expect `REVIEW` rows the first time: see "Confirming a REVIEW row". `WAIT` for the worker is expected now. Read the `NOTE` rows: they say how many approvals will be cleared and how many campaigns will lose evidence because their product was edited.
 3. **Pause.** Press Pause in Executive Command Center, or run `update public.rose_exec_settings set paused=true where id=true;`. This waits for a run in progress.
    - The schedule keeps firing. Paused runs do nothing, but the schedule still records them as succeeded.
    - Pausing also stops new claims in the coordination ledger.
    - It does not stop administrators. Ask them not to capture products or edit campaigns until step 6.
 4. **Second check.** Run the pre-flight again. Continue only if the first row says `PASS`. Save the `RECORD` rows.
 5. **Apply.** Run the gate file, then the release file straight after it. Then run `database/executive_publication_verify.sql`.
-   - Expect `WAIT`, with no `STOP`, because the worker is still paused.
+   - Put the same confirmed codes in it. Expect `WAIT`, with no `STOP` or `REVIEW`, because the worker is still paused.
    - Compare the `RECORD` rows. Products, administrators, agents, private artwork records, stored files, campaigns and tasks must be identical. The activity log grows by one row for each approval cleared.
    - If it says `STOP`, do not resume. Go to "Reverse".
 6. **Resume.** Press Resume, or set `paused=false`. After ten minutes run the verification again. The first row must say `PASS`, and the last worker run must be later than the one recorded in step 4.
 7. **Frontend.** Release it only with the owner's explicit approval, then do the live checks in IMPLEMENTATION_STATUS.md (sign-in, one test publication and take down, Safari on an iPhone).
+   - Check the comparison with private photos (PR #36, needed only if it is part of the release). With synthetic pictures, as an administrator: register one picture as a private likeness, then import a different one as campaign artwork. That must work. Then import the likeness picture itself as campaign artwork. It must be refused as identical to a private photo. If either result differs, do not publish: take the frontend back.
 
 If the gate file is ever applied again, apply the release file straight after it.
+
+### Confirming a REVIEW row
+
+The original rules on `shopping_offers` and `shop_admins`, and Supabase's own settings on stored files, are not recorded in this repository. The check files therefore print them and never pass them by themselves.
+
+1. Read everything after "Found:". Rights such as `rawdDxt` for `anon` are the Supabase default and are safe only because row security is on and the rules limit them (r read, a insert, w update, d delete, D truncate, x references, t trigger).
+2. Confirm only when each statement is true:
+   - **Products:** visitors can read published products only. Every insert, update, delete or "all actions" rule names `shop_admins` with `auth.uid()`. If a rule calls a function, open that function and read it. No trigger changes a product by itself.
+   - **Administrator list:** a person can read at most their own entry. There is no insert, update or delete rule for website users.
+   - **Stored files:** the triggers, columns and rights are Supabase's own. Any rule printed here cannot reach `rose-executive-assets` or `rose-campaign-public`.
+   - **Unexpected columns:** none changes by itself, such as a view counter. Each one becomes part of every approval, so a change ends the approval.
+   - **Other ways to these tables:** each view and function refuses visitors and signed-in people who are not administrators.
+   - **Shop functions, `auth.uid()`:** the text is what you expect. `auth.uid()` must only read the ID (`sub`) from the signed-in person's token. Supabase's own version may be written differently from the test copy.
+3. Put the 12-character code in the first line of the query: `(values (''),('0123456789ab'),('ba9876543210'))`. Run it again. The row then says `PASS`, "Confirmed by a person", and still prints the text.
+4. Record who confirmed which code, and when, with the release notes. Do not commit codes to this repository.
+
+A code covers the exact text that was printed. If anything in it changes, the code stops working and the row says `REVIEW` again. If you are not sure, do not add the code. `STOP` rows cannot be confirmed: fix the cause, or change the repository and rebuild the files with `bash tests/db/rehearsal-checks.sh --rebuild`.
+
+"File rules for other buckets only" is a `NOTE`. Those rules are provably limited to other buckets, but read them too.
 
 ### What changes in existing data
 
@@ -92,13 +112,26 @@ Proof that it restores:
 4. Run the pre-flight there with the session time zone set to `UTC`, and compare its `RECORD` rows with those from the live project. Counts and checksums must match. Its other rows can say `STOP` on a plain server.
 5. Open a few downloaded files and compare their size with `storage.objects`.
 
+**The warning about circular foreign keys.** A data-only export prints that `rose_exec_assets` has circular foreign-key constraints, because artwork points at its likeness photo in the same table. The export is complete. Tested here with synthetic rows:
+
+- A full backup (tables and data together) restores without a problem. Prefer it.
+- Data only, into empty tables from before this release: loads as it is, with every link intact.
+- Data only, into tables that already have this release: the approval guards refuse it. In the restore session only, run `set session_replication_role=replica;` first, load in one transaction, then close the session. This also skips foreign key checks, so compare every count and checksum afterwards. The account needs the right to change that setting.
+
 The counts and checksums do not depend on the language settings of either database.
 
 A backup file holds personal data and unpublished work. Keep it private, never in this repository or an issue.
 
-## What the rehearsal cannot show
+## What a PASS and the rehearsal cannot show
 
-Tested only on local PostgreSQL 16 with a stand-in for Supabase. Not verified: the live database's actual columns, functions and permissions (the pre-flight reads them), hosted Storage and sign-in, the SQL editor itself, and any real backup.
+Tested only on local PostgreSQL 16 with a stand-in for Supabase; CI runs the same scripts on its own version. A PASS cannot show:
+
+- that a backup exists or restores, or that stored files were copied;
+- that a rule someone confirmed is really safe, or that every listed administrator should be one;
+- that sign-in, hosted Storage, API settings, Edge Functions or the website work;
+- anything about tables outside this release, including the coordination ledger and the content and banner tables;
+- a view built on top of another listed view, or a function that calls another one. The first view or function in such a chain is listed, not the rest;
+- that nothing changes after the check. Run it again immediately before applying.
 
 Rehearse again after any change to these files, against a disposable local database:
 

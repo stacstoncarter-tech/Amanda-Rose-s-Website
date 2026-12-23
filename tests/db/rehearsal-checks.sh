@@ -150,7 +150,11 @@ mutate(){ local db=$1 f=$2 n; psql -X -q -At -d "$db" -v only="${ONLY:-}" -f tes
  n=$(wc -l <"$tmp/m.$db"); grep -vE '^(STOP|REVIEW)' "$tmp/got.$db" >"$tmp/miss.$db"
  if [ "$n" -gt 0 ] && [ ! -s "$tmp/miss.$db" ] && [ "$(wc -l <"$tmp/got.$db")" = "$n" ]; then echo "PASS: $3: none of $n changes passes ($(grep -c ^STOP "$tmp/got.$db") stop, $(grep -c ^REVIEW "$tmp/got.$db") review)"; else echo "FAIL: $3: $(wc -l <"$tmp/miss.$db") of $n changes were missed"; head -${SHOW:-40} "$tmp/miss.$db" | cut -c1-260; fi; }
 mutate "$old" "$tmp/pre.sql" 'pre-flight' >"$tmp/r1" & mutate "$new" "$tmp/post.sql" 'verification' >"$tmp/r2"; wait
-for f in "$tmp/r1" "$tmp/r2"; do cat "$f"; if grep -q '^PASS' "$f"; then passes=$((passes+1)); else fails=$((fails+1)); fi; done
+# After a rollback the pre-flight also has to judge the two history tables that stay.
+back=${pre}_back; make "$back" "$new"; own "$back" -f $UNREL; own "$back" -f $UNGATE; pause "$back"
+same 'a clean state after a rollback passes' "$(overall "$back" $PRE)" PASS
+ONLY="${ONLY:-rose_exec_(reviews|releases)}" mutate "$back" "$tmp/pre.sql" 'pre-flight after a rollback, history tables' >"$tmp/r3"
+for f in "$tmp"/r[123]; do cat "$f"; if grep -q '^PASS' "$f"; then passes=$((passes+1)); else fails=$((fails+1)); fi; done
 [ -z "${ONLY:-}" ] || { finish; exit; }
 
 see "$new" $POST WAIT 'No approval without a valid review' "alter table rose_exec_campaigns disable trigger rose_exec_guard_campaign; update rose_exec_campaigns set status='ready' where status='blocked'; alter table rose_exec_campaigns enable trigger rose_exec_guard_campaign" 'a false ready label the worker still has to correct'

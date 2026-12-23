@@ -105,5 +105,16 @@ r=${pre}_restored; make "$r"; pg_restore -d "$r" "$tmp/backup" 2>"$tmp/err"; [ -
 same 'the backup restores to the starting functions, grants and rules' "$(shape "$r")" "$old"
 su_ "$r" -c "select rehearsal.take('restored')" >/dev/null; same 'every restored row equals the row at the start' "$(diff_ "$r" start restored)$(su_ "$r" -c "select count(*)>0 from rehearsal.snap where step='start'")" "$(su_ "$r" -c "select count(*)>0 from rehearsal.snap where step='restored'")"
 same 'the RECORD rows of the pre-flight match on the restored copy' "$(check "$r" $PRE | grep ^RECORD)" "$(cat "$tmp/before")"
+# Data only, into tables that already exist: what the "circular foreign-key constraints" warning is about.
+# plain: loaded as it is. off: triggers and foreign keys off while loading, with session_replication_role.
+dataonly(){ local from=$1 how=$2; r=${pre}_data; drop "$r"; make "$r"; pg_dump --schema-only -d "$from" -f "$tmp/schema.sql"; psql -X -q -d "$r" -f "$tmp/schema.sql" >/dev/null 2>&1
+ pg_dump --data-only -n public -n storage -d "$from" -f "$tmp/data.sql" 2>"$tmp/warn"; snap "$from" source
+ { [ "$how" = off ] && echo "set session_replication_role=replica;"; cat "$tmp/data.sql"; } | su_ "$r" -1 -f - >/dev/null 2>"$tmp/err" || { grep -m1 ERROR "$tmp/err" | sed 's/.*ERROR: */-- refused: /' >&2; echo refused; return; }
+ su_ "$r" -c "select rehearsal.take('restored')" >/dev/null; [ "$(su_ "$r" -c "select string_agg(tbl||n||sum,',' order by tbl) from rehearsal.sums where step='restored'")" = "$(su_ "$from" -c "select string_agg(tbl||n||sum,',' order by tbl) from rehearsal.sums where step='source' and tbl not like 'rose_ops%'")" ] || echo -n 'rows differ, '
+ [ "$(su_ "$r" -c "select count(*) from rose_exec_assets a where reference_id is not null and not exists(select 1 from rose_exec_assets b where b.id=a.reference_id)")" = 0 ] && echo "same rows, $(su_ "$r" -c 'select count(*) from rose_exec_assets where reference_id is not null') linked"; }
+c=${pre}_start; make "$c"; pg_restore -d "$c" "$tmp/backup" 2>/dev/null
+same 'data only, before the release: loads as it is, artwork links complete' "$(dataonly "$c" plain)" "$(dataonly "$c" off)"
+same 'pg_dump warns about rose_exec_assets' "$(grep -c 'rose_exec_assets' "$tmp/warn")" 1; echo "-- $(dataonly "$c" plain)"
+same 'data only, after the release: the guards refuse it unless they are off while loading' "$(dataonly "$d" plain)/$(dataonly "$d" off | sed 's/[0-9]* linked/linked/')" 'refused/same rows, linked'
 else echo 'SKIPPED restore: pg_dump is older than the server'; fi
 finish
