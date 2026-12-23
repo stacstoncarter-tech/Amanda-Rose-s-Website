@@ -173,6 +173,14 @@ rollback to acct;
 :admin
 select public.rose_social_configure('instagram','17840000000000001','qa_instagram'),public.rose_social_switch('instagram',true) \g /dev/null
 
+-- The binding to the exact live publication holds by itself, without the checks and the take-down trigger above.
+:root
+do $$ declare p public.rose_social_posts; x text; begin
+ select * into p from public.rose_social_posts where id=current_setting('p.lost')::uuid; perform pg_temp.want(public.rose_social_problem(p) is null,'Unchanged post refused');
+ foreach x in array array['{"release_id":"00000000-0000-4000-8000-000000000000"}','{"fingerprint":"0"}','{"image_path":"x"}','{"image_size":1}','{"image_md5":"0"}','{"image_mimetype":"image/png"}','{"shop_url":"https://go.shopmy.us/p/2"}','{"image_type":"photo"}'] loop
+  perform pg_temp.want(public.rose_social_problem(jsonb_populate_record(p,x::jsonb))='campaign_changed','Not bound: '||x); end loop;
+end $$;
+
 -- A change between the claim and the send is caught by the last check.
 :root
 select pg_temp.shift(current_setting('p.account')::uuid,'61 minutes') \g /dev/null

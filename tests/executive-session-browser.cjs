@@ -259,7 +259,7 @@ for(const width of [390,1440]){
   ['unreadable',{[C1]:gate(C1,{state:'unknown',missing:['evidence']})},'Unverified','Unverified',/could not be verified/],
   ['on an older database',null,'Unverified','Unverified',/could not be verified/],
   ['when really ready',{[C1]:gate(C1,{state:'ready',approved:true,ready:true})},'Done','Not current',/not confirmed as showing/],
-  ['when live on the website',{[C1]:gate(C1,{state:'ready',approved:true,ready:true,publication:{channel:'website',state:'live'}})},'Done','Live on website',/social posting is not built/],
+  ['when live on the website',{[C1]:gate(C1,{state:'ready',approved:true,ready:true,publication:{channel:'website',state:'live'}})},'Done','Live on website',/social posts are separate/],
  ])check('Creative '+width+'px '+label+': review shows '+quality+', publication '+publication,at,async b=>{done(b);b.gates=gates;const page=await b.page();await open(page);await page.locator('#handoff li').nth(5).waitFor();assert.deepEqual([await step(page,'Combined quality review'),await step(page,'Website publication')],[quality,publication]);const text=await page.locator('#next-step').textContent();assert.match(text,next);if(process.env.SHOT_DIR&&label==='after a product edit')await page.locator('#handoff').screenshot({path:path.join(process.env.SHOT_DIR,'handoff-'+width+'.png')});assert(await page.evaluate(()=>document.documentElement.scrollWidth)<=width)});
 }
 

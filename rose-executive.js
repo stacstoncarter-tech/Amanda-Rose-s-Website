@@ -90,7 +90,7 @@ const checks={product_accuracy:'The artwork matches the exact product, color and
 const imageTypes={photo:{is:'Real photo. No part was made or changed with AI',seen:'Campaign photo.'},layout:{is:'Layout made from a real photo or product image. No part was made or changed with AI',seen:'Campaign image made from a photo.'},ai:{is:'AI-generated or AI-edited, in whole or in part',seen:'AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.'}};
 const holds={not_published:'still a draft in Shop Manager',scheduled:'scheduled for later',unavailable:'expired or ended',not_ready:'not approved'};
 function field(label,value,link){const p=text('p','');p.append(text('strong',label+': '));if(link&&/^https:\/\//i.test(value||'')){const a=text('a',value);a.href=value;a.target='_blank';a.rel='noopener noreferrer';p.append(a)}else p.append(document.createTextNode(value||'None'));return p}
-// Website publication as it is right now. Social posting does not exist and is never implied.
+// Website publication as it is right now. Social posts have their own page and are never implied.
 function websitePanel(c,g){
  const p=g.publication||{},box=text('div','','website'),state=p.channel==='website'?p.state:'missing';
  const button=(label,run,cls)=>{const b=text('button',label,cls);b.type='button';b.onclick=()=>perform(async()=>{try{await run()}catch(e){if(!e.stopped)await refresh().catch(x=>{if(x.stopped)throw x});throw e}});return b};
@@ -98,7 +98,7 @@ function websitePanel(c,g){
  if(state==='missing'||state==='unknown'){if(g.ready===true)box.append(text('p',state==='missing'?'Not published. Website publishing is not installed yet.':'Website publication could not be checked. Refresh to try again.','muted'));return box}
  if(state==='live'){
   const line=text('p','');line.append(pill('Live on website',true),document.createTextNode(' Since '+date(p.published_at)+'. '));const a=text('a','Open product page');a.href='product.html?id='+encodeURIComponent(c.product_id);a.target='_blank';a.rel='noopener';line.append(a);
-  box.append(line,text('p','Website only. Social posting is not built.','muted'),down('Take down'));return box}
+  box.append(line,text('p','Website only. Social posts are separate.','muted'),down('Take down'));return box}
  if(state==='lapsed')box.append(pill('No longer showing',false,true),text('p','This campaign was published, but the product, approval or file has changed. The product page is back to the retailer link. The public file still exists until you take it down'+(p.available?' or publish the new version':'')+'.'));
  if(state==='preparing')box.append(pill('Publication unfinished',false,true),text('p','An earlier attempt did not finish. Nothing is shown on the website. Publish again to continue, or cancel it.'));
  if(p.available===true&&g.preview&&g.fingerprint)box.append(text('p','Publishing makes the approved artwork public and points this product’s shop button to '+g.preview.affiliate_url+'. The retailer link stays on record.'),button('Publish to website',()=>publishCampaign(c.id,g.fingerprint,g.preview.artwork_path)));
@@ -110,7 +110,7 @@ function websitePanel(c,g){
 function websiteTask(t,g){
  const live=g?.publication?.state==='live';
  if(t.status==='done')return live?t:{...t,status:'not current',reason:'The website publication is no longer confirmed as showing.'};
- return {...t,reason:'Website: '+(g?.publication?.channel==='website'?'not published. An administrator publishes each approved campaign above.':'publishing is not installed yet.')+' Social posting is not built.'};
+ return {...t,reason:'Website: '+(g?.publication?.channel==='website'?'not published. An administrator publishes each approved campaign above.':'publishing is not installed yet.')+' Social posts are separate.'};
 }
 const leftover={ended:'Taken down or replaced; the file was not deleted',unfinished:'Publication was never finished',unknown:'Not connected to any campaign',lapsed:'No longer showing; the approval, product or file changed'};
 function renderProblems(){

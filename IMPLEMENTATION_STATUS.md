@@ -563,10 +563,17 @@ Root cause: Save schedule, Remove scheduling and dragging in the publishing cale
 - NOT TESTED: Supabase, a phone, Safari, GitHub CI, and the Playwright browser suites (not run; none of them opens this page).
 - NOT COVERED: the database function `rose_advance_schedule_rules()` also publishes recurring drafts. Its fix is separate and has not been applied, so do not add repeat rules until it is.
 
-## Social publishing: dry run only — 2026-12-22
+## Social publishing: dry run only — 2026-12-22 (replaced)
 
-- **IMPLEMENTED:** `scripts/social-dry-run/`, an isolated simulation of approval, scheduling, disclosure, retry and audit rules for Instagram, Facebook, Pinterest and TikTok. It has no network code or live adapter, and no page loads it.
-- **TESTED:** `tests/social-publish.test.cjs`, 25 tests, synthetic data only. Not tested against a real database or any platform. Platform limits are unverified.
-- **DEPLOYED:** no. No social account is connected, and social posting is still not built.
-- **VISUALLY VERIFIED:** not applicable; there is no interface.
-- **Next:** owner decisions in `scripts/social-dry-run/PLATFORM_REQUIREMENTS.md`.
+A simulation for four platforms (#34) with 25 synthetic tests. Its rules moved into the integration below and its files were removed. It was never deployed.
+
+## Instagram and Facebook publishing — 2026-12-23 (branch claude/social-publishing)
+
+Outcome: an administrator can approve and schedule a post for a campaign that is live on the website, and it goes out at most once. Details, sources and setup: `SOCIAL_PUBLISHING.md`.
+
+- IMPLEMENTED: queue, approval and rules in `database/executive_social.sql` with a rollback; the sender in `supabase/functions/social-sender/`; its schedule file; the page `executive-social.html`. All switches are off by default. Pinterest and TikTok are not included.
+- TESTED locally, synthetic data: database rules, eight two-session races, rollback and reapply on PostgreSQL 16 with the Supabase stub (`tests/db/social.sh`); the sender alone (`tests/social-sender.test.cjs`) and with the real database functions, both against a local stand-in for Meta; the page in Chromium at 390 and 1440 px (`tests/executive-social-browser.cjs`).
+- DEPLOYED: no. The SQL is not applied, the function is not deployed, and no Meta app or token has been created for it.
+- VISUALLY VERIFIED: local Chromium screenshots with synthetic data only.
+- NOT PROVEN: anything about the real Meta service, including permissions, labels, error codes, read-back and deletion; the function on Supabase (Deno), `pg_net` and Vault; PostgreSQL 17, which only CI runs; Safari and phones.
+- KNOWN LIMITS: Instagram needs a JPEG between 4:5 and 1.91:1, so a PNG campaign must be imported again as a JPEG, reviewed and republished. The read-back does not compare the picture. Facebook's paid partnership and AI labels must be checked by hand. Tokens are not renewed automatically.
