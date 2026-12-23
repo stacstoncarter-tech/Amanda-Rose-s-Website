@@ -28,6 +28,7 @@ for (const platform of ['instagram', 'facebook']) {
     assert.equal(post.text, BODY);
     assert.ok((post.image_url || post.url).endsWith(`/rose-campaign-public/${FILE}`));
     if (platform === 'instagram') { assert.equal(post.is_paid_partnership, true); assert.equal(post.is_ai_generated, undefined); assert.equal(post.alt_text, 'Campaign photo for QA Lamp'); }
+    else assert.equal(post.alt_text_custom, 'Campaign photo for QA Lamp');
     assert.deepEqual(c.log.map(l => l[0]), ['begin', 'report']);
     assert.equal(c.log[1][1].p_remote, id);
     jobs.push({ kind: 'readback', post: 'p1', platform, remote_id: id, account: job(platform).account, body: BODY });

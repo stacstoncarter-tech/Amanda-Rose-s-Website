@@ -21,9 +21,9 @@ async function open(width,over={}){
   if(p.includes('/object/public/rose-campaign-public/'))return route.fulfill({contentType:'image/svg+xml',body:b.image});
   if(!p.includes('/rpc/rose_social_'))return route.fallback();
   const name=p.split('rose_social_')[1],body=req.postDataJSON();if(name!=='overview')b.calls.push([name,body]);
-  if(b.fail[name]){const f=b.fail[name];if(!f.keep)delete b.fail[name];return f==='offline'?route.abort('failed'):send({message:f.message,code:f.code},400)}
+  if(b.fail[name]){const f=b.fail[name];if(!f.keep)delete b.fail[name];return f==='offline'?route.abort('failed'):send({message:f.message,code:f.code},f.status||400)}
   const s=b.settings;
-  if(name==='overview')return send({settings:s,now:new Date().toISOString(),campaigns:b.campaigns||[{id:C,name:'QA Lamp'}],posts:b.posts});
+  if(name==='overview')return send({settings:s,paused:!!b.paused,now:new Date().toISOString(),campaigns:b.campaigns||[{id:C,name:'QA Lamp'}],posts:b.posts});
   if(name==='switch')s[body.p_which==='all'?'enabled':body.p_which+'_enabled']=body.p_on;
   if(name==='configure'){s[body.p_platform+'_account']=body.p_account;s[body.p_platform+'_name']=body.p_name}
   if(name==='draft')return send({platform:body.p_platform,account:s[body.p_platform+'_account'],account_name:s[body.p_platform+'_name'],release_id:'r',fingerprint:'f',image_path:'a.jpeg',image_type:'photo',alt_text:'Campaign photo for QA Lamp',product_name:'QA Lamp',shop_url:url,opening,body:opening+'\n\nDiscover QA Lamp.\n\n'+url,limit:2200,time_zone:s.time_zone,problem:b.problem||null});
@@ -50,6 +50,7 @@ async function width(w){
  await page.locator('#sure').check();await page.locator('#when').fill('2030-11-03T01:30');assert.equal(await page.locator('#sure').isChecked(),false);
  b.fail.approve={message:'That time happens twice because the clocks go back. Choose the first or the second'};await page.locator('#sure').check();await page.locator('#approve').click();await b.status('happens twice');await page.locator('#twice').waitFor();
  assert.match(await page.locator('#body').inputValue(),/Edited/,'the text was lost after a refusal');
+ b.fail.approve={message:'JWT expired',code:'PGRST303',status:401};await page.locator('#occurrence').selectOption('second');await page.locator('#sure').check();await page.locator('#approve').click();await b.status('The sign-in was no longer accepted, so nothing was saved. Your entries are kept; try again.');assert.match(await page.locator('#body').inputValue(),/Edited/);assert(!/JWT/.test(await page.locator('body').innerText()));
  await page.locator('#occurrence').selectOption('second');await page.locator('#sure').check();await page.locator('#approve').click();await b.status('Approved and scheduled');
  assert.deepEqual(b.calls.at(-1),['approve',{p_campaign:C,p_platform:'instagram',p_shown:{account:'17840000000000001',release_id:'r',fingerprint:'f',image_path:'a.jpeg',time_zone:'America/New_York'},p_body:opening+'\n\nEdited.\n\n'+url,p_local:'2030-11-03T01:30',p_occurrence:'second',p_window_minutes:120}]);
  assert.equal(await page.locator('#approve-form').isHidden(),true);
@@ -76,7 +77,8 @@ async function width(w){
  b.me=OTHER;await page.locator('#when').fill('2030-01-10T10:00');await page.locator('#sure').check();await page.locator('#approve').click();await b.status('different administrator');assert(!b.calls.some(c=>c[0]==='approve'));assert.equal(await page.locator('#body').inputValue(),'');
  const tab=await b.context.newPage();await tab.goto(base+'rose-supabase.js');await tab.evaluate(()=>localStorage.removeItem('rose_admin_session_v1'));await page.locator('#auth').waitFor();assert.equal(await page.locator('#workspace').isHidden(),true);assert.equal((await page.locator('#posts').textContent())+(await page.locator('.account [name=account]').first().inputValue()),'');await wide(page);assert.deepEqual(b.errors,[]);await b.context.close();
  b=await open(w,{admin:false});await b.page.locator('#auth').waitFor();assert.equal(b.calls.length,0);await b.context.close();
+ b=await open(w,{paused:true,posts:[post('8','scheduled',{reason:'paused',campaign_live:false})],settings:{enabled:false,off_reason:'sender_gap',time_zone:'America/New_York',sender_seen_at:null,...ready}});page=b.page;await page.locator('#posts article').waitFor();assert.match(await page.locator('#held').innerText(),/PAUSED in the Executive Command Center[\s\S]*Removals still work[\s\S]*restored from a backup/);assert.match(await page.locator('#posts article').innerText(),/Held back by Pause[\s\S]*no longer live on the website, so this will not be posted/);await wide(page);await shot(page,'social-held-'+w);await b.context.close();
  b=await open(w,{fail:{overview:{message:'x',code:'PGRST202',keep:true}}});await b.status('not installed');await b.context.close();
- pass(w+'px: wrong image shape, other administrators, sign-out, strangers and a missing migration');
+ pass(w+'px: wrong image shape, other administrators, sign-out, strangers, Pause, a restored copy and a missing migration');
 }
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port+'/';browser=await launch();try{for(const w of [390,1440])await width(w);console.log(passed+' social publishing browser checks passed')}finally{await browser.close();server.close()}})().catch(e=>{console.error('FAIL',e);process.exit(1)});

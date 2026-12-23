@@ -19,11 +19,14 @@ Posts campaigns that are **live on the website** to one Instagram account and on
 ## Rules
 
 - **Switches:** one for all sending and one per platform. All start off. The global switch also stops removals and read-backs.
+- **Pause** in the Executive Command Center also holds back posts. A post that was prepared but not sent goes back to waiting. A post whose latest time passes during the pause is not sent. Removals and read-backs go on.
 - **Approval ends** if the campaign, evidence, image, link, account or approver changes, or the campaign is taken down. This is checked at every run, when a post is due, and immediately before sending. To change the text or time, approve again; this replaces the earlier approval.
-- **Text:** starts with the affiliate disclosure and the image label for photo, layout or AI. It must contain the reviewed ShopMy link once and no other link. Account tags, hidden characters and wording that suggests Amanda used the product are refused. That wording check is a simple screen, so a person must still read the text. Text that is too long is refused, never cut.
+- **Text:** starts with the affiliate disclosure and the image label for photo, layout or AI. It must contain the reviewed ShopMy link once. Anything else that looks like a link or domain is refused, so "wool.Warm" without a space is refused too. Account tags and hidden characters are refused. Text that is too long is refused, never cut.
+- **Wording:** common phrases that contradict the disclosure ("not an ad") or the image label ("a real photo" on an AI image), or that claim Amanda used or approved the product, are refused. **This is a word list and cannot catch everything.** Other wording, other languages, spelling tricks and claims spread over two sentences get through, and some harmless sentences are refused. A person must read the whole text before approving it.
 - **Time:** in the saved time zone. A time skipped by a clock change is refused, and a repeated one needs a choice. If a post cannot go out by its latest time (2 hours by default), it is marked as missed and not sent.
 - **Never twice:** the request that makes a post public is made once per approval. A lost or unclear answer becomes "Check by hand" and is never sent again. A clear refusal ends as "Not posted" and needs a new approval. Only the steps before that request are retried, at most three times.
 - **One post per campaign and platform**, unless it was certainly not posted or has been removed. After "It is not there" the campaign stays blocked on that platform, because a mistaken check would cause a double post.
+- **The website comes first:** taking a campaign down, the emergency stop and publishing a new version work even if the social tables are missing, locked or unreadable. If waiting posts could not be cancelled at that moment, the Command Center's activity list says so, and the sender still refuses them.
 - **Tokens** exist only in the function's secrets. They are never in the database, browser, logs or this repository. Meta's error texts are dropped; only the numbers are kept.
 
 ## Taking a post down
@@ -33,6 +36,17 @@ Taking a campaign down cancels its waiting posts at once. A post that is already
 - **Facebook:** deletion through the API is documented.
 - **Instagram:** deletion through the API is documented for the Facebook Login route, with the extra permission `instagram_manage_contents`.
 - **By hand:** if Meta does not confirm a deletion, or the post was confirmed only by a person, someone must delete it on the platform.
+
+## After restoring a backup
+
+A restored database can contain posts that were waiting when the backup was made and have since gone out. Meta offers no way to recognise a repeat, so follow this order **before the restored database can reach the sender**:
+
+1. **Stop the job.** In the SQL editor: `select cron.unschedule('rose-social-sender');`. If the restore went to a second project, do this in both until it is clear which one stays.
+2. **Switch off.** Press "Turn off all sending", or run `update public.rose_social_settings set enabled=false;`.
+3. **Check the platforms.** Compare every waiting post on the page with Instagram and Facebook. Cancel each one that is already public there, and note that its campaign must not be approved for that platform again. The restored records cannot know this.
+4. **Go on.** Run `executive_social_verify.sql`, switch on, then run `executive_social_schedule.sql`.
+
+There is also a safety net: if the sender has not run for 30 minutes, its next run switches all sending off, and the page asks a person to look first. This also happens after an ordinary outage. **It does not cover** a backup that is less than 30 minutes old, so the steps above are always needed.
 
 ## Where it runs for $0
 
@@ -57,6 +71,7 @@ Meta's site could not be opened from the development environment. "Docs" means t
 | Text | Instagram: 2,200 characters and 30 hashtags; links in captions are not clickable. Facebook: 5,000 is our own limit | Docs, except clickable links (general knowledge) |
 | Daily limit | Instagram: 100 API posts in 24 hours; one passage says 50 for carousels | Docs: [publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing) |
 | Meta's own scheduling | Facebook Pages have it, but Meta's pages disagree on 30 or 75 days. None was found for Instagram. Not used, so both platforms get the same last check | Docs |
+| Image description | Sent as `alt_text` on Instagram and `alt_text_custom` on Facebook | Docs: [Page photos](https://developers.facebook.com/docs/graph-api/reference/page/photos/), [photo](https://developers.facebook.com/docs/graph-api/reference/photo/). **Not tried** |
 | Affiliate posts | Meta treats commission links as branded content that needs the **paid partnership label**. The sender sets it on Instagram (`is_paid_partnership`). No way without naming a partner was found for Facebook, so a person must check there | Docs and [Instagram help](https://help.instagram.com/616901995832907); accepted without a named partner per Docs, **not tried** |
 | AI label | Set on Instagram for AI images (`is_ai_generated`). For Facebook photos no confirmed setting was found | Docs: [changelog](https://developers.facebook.com/documentation/instagram-platform/changelog/) |
 
@@ -73,7 +88,7 @@ Meta:
 
 Then, in Supabase:
 
-7. Take a backup. Apply `executive_social.sql`. Everything is still off.
+7. Take a backup. Apply `executive_social.sql`. Everything is still off. Run `executive_social_verify.sql`; it must say PASS.
 8. Deploy the function with JWT checking off. Enter its secrets: `META_INSTAGRAM_TOKEN`, `META_FACEBOOK_PAGE_TOKEN` and a random `SOCIAL_SENDER_SECRET` of at least 32 characters.
 9. Deploy the website page. Enter the two accounts.
 10. Create the two Vault secrets named in `executive_social_schedule.sql` and run that file.
@@ -84,7 +99,19 @@ Then, in Supabase:
 ## Tests
 
 - `node --test tests/social-sender.test.cjs`
-- `bash tests/db/social.sh` (disposable local database)
+- `bash tests/db/social.sh` and `bash tests/db/social-verify.sh` (disposable local databases)
 - `node tests/executive-social-browser.cjs`
 
-`executive_publication_verify.sql` predates these functions and may list them for review if it is run after this file is applied.
+## Database checks after applying
+
+`executive_social_verify.sql` is read-only and checks only this part. PASS is expected until sending or the job is on; those then show as LOOK.
+
+`executive_publication_verify.sql` checks the website release and does not know this part. After `executive_social.sql` it shows **one STOP row and 28 REVIEW rows** that are expected, so its first row says STOP:
+
+- **STOP, "Exactly as released: triggers"**, naming only `rose_social_release_down` on `public.rose_exec_releases`.
+- **REVIEW, "Function rose_social_…"**, once for each of these:
+  - Called by signed-in administrators, shown with WARNING: `approve`, `cancel`, `configure`, `draft`, `overview`, `remove`, `resolve`, `set_zone`, `switch`.
+  - Called by the sender: `begin`, `next`, `readback`, `report`, `sweep`.
+  - Internal: `clean`, `image_problem`, `image_type`, `length`, `limit`, `live`, `log`, `moment`, `on`, `opening`, `paused`, `problem`, `release_down`, `text_problem`.
+
+Any other STOP or REVIEW row, or another name in the STOP row, is not expected and must be looked at. `rose_social_guard` is not listed, because it is only used on the social tables. The review codes depend on the database, so take them from the output there. `tests/db/social-verify.sh` checks this list.

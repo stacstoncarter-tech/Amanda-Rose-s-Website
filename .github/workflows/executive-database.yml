@@ -44,6 +44,7 @@ jobs:
           PGPORT: '5432'
           PGUSER: postgres
       - run: bash tests/db/social.sh
+      - run: bash tests/db/social-verify.sh
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'

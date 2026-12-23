@@ -85,7 +85,7 @@ const adapters = {
   facebook: {
     // Facebook needs no preparation; reading the Page proves the token still belongs to it.
     async prepare(api, job) { if ((await api('GET', `/${job.account}`, { fields: 'id' })).id !== job.account) throw new Problem('stop', 'wrong_account'); return null; },
-    publish: async (api, job, _container, imageUrl) => (await api('POST', `/${job.account}/photos`, { url: imageUrl, message: job.body, published: true }, SEND_MS)).post_id,
+    publish: async (api, job, _container, imageUrl) => (await api('POST', `/${job.account}/photos`, { url: imageUrl, message: job.body, alt_text_custom: job.alt_text, published: true }, SEND_MS)).post_id,
     async read(api, job) {
       const post = await api('GET', `/${job.remote_id}`, { fields: 'message,permalink_url,is_published,from' });
       return { ok: same(post.message, job.body) && post.is_published === true && post.from?.id === job.account, permalink: post.permalink_url };
