@@ -540,3 +540,13 @@ Based on candidate `2e793bd` and the automatic run's `7a86352` (draft #32), whic
 - **VISUALLY VERIFIED:** developer looked at local screenshots of the review form and one refusal. Not on a preview or a phone.
 - **NOT TESTED:** Supabase's real file list reply (`POST /storage/v1/object/list/rose-executive-assets`) for a signed-in administrator. If it does not answer as expected, artwork import and publishing are refused, so check it before release.
 - **Post-launch option, not built:** in `rose_exec_release_check`, also refuse when the artwork's Storage eTag and size equal those of any object under `references/`. This would enforce the same exact-copy rule in the database.
+
+## Campaign image type and label — 2026-12-23 (branch claude/campaign-image-label)
+
+Root cause: the product page called every campaign image AI-generated, because nothing recorded how it was made. Outcome: an administrator records real photo, layout or AI; the reviewer confirms it; visitors read the matching label.
+
+- IMPLEMENTED: `image_type` on artwork records and `rose_exec_set_image_type` in the gate file; the type is in the fingerprint, the review and the public answer. Import, viewer, review and product pages. The caption template no longer calls every image generated. The check files are regenerated, and also mark a product read rule that contains OR and any owner-rights function that visitors or signed-in users can call and that reaches these tables. A name at the very end of a function body is now followed.
+- TESTED: PENDING
+- DEPLOYED: no. No migration has been applied to production.
+- VISUALLY VERIFIED: local Chromium screenshots at 390 and 1440 px with synthetic images only. Not on a real device or with a real photo.
+- Not covered: whether a recorded type is true, and PostgreSQL 17, which only CI runs.

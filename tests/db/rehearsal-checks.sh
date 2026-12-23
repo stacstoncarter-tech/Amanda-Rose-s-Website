@@ -171,7 +171,9 @@ r 'Unusual rule, public.shop_admins: x' 'create policy x on shop_admins for sele
 routine(){ local o; for f in "$old $PRE" "$new $POST"; do set -- "$1" $f; o=$(su_ "$2" -F ' | ' <<<"begin; $1; set local role $OWNER; $(file "$3") rollback;" 2>&1)
  if grep -q '^REVIEW | OVERALL | 0 stop, 1 to review' <<<"$o" && grep -qE '^REVIEW | (Products|Administrator list): rules' <<<"$o"; then ok "routine in $3: $1"; else bad "routine in $3: $1" "$o"; fi; done; }
 for q in "$ADM" 'exists(select 1 from shop_admins where user_id=auth.uid())' 'exists(select from shop_admins b where auth.uid()=b.user_id)' 'auth.uid() in (select user_id from shop_admins)' '(select auth.uid()) in (select b.user_id from shop_admins b)' 'exists(select * from shop_admins z where z.user_id=auth.uid())'; do routine "$(upd "$q" all)"; done
-routine "$(upd "status='published' and (publish_at is null or publish_at<=now())" select anon)"
+routine "$(upd "status='published' and publish_at<=now() and url is not null" select anon)"
+r "$W" "$(upd "(status='published' and url is not null) or status='draft'" select anon)" 'products: published with a link, or a draft'
+r "$W" "$(upd "status='published' and (publish_at is null or publish_at<=now())" select anon)" 'products: published AND, with an OR inside'
 routine 'create policy x on shop_admins for select to authenticated using((select auth.uid())=user_id)'
 
 # Owners.
@@ -216,6 +218,24 @@ r 'View api.q' 'create schema api; create view api.q as select * from rose_publi
 r 'View mm' 'create materialized view mm as select * from storage.objects' 'a stored copy'
 same 'a function that may make administrators is marked and shown first' "$(su_ "$old" -F ' | ' <<<"begin; create function mk() returns void $sd as 'insert into public.shop_admins values(auth.uid())'; set local role $OWNER; $(file $PRE) rollback;" | sed -n 2p | cut -c1-40)" 'REVIEW | Function mk() | code '"$(su_ "$old" -F ' | ' <<<"begin; create function mk() returns void $sd as 'insert into public.shop_admins values(auth.uid())'; set local role $OWNER; $(file $PRE) rollback;" | sed -n 2p | grep 'WARNING: it runs with extra rights' | cut -c31-40)"
 
+# WARNING when visitors or signed-in users can call a function with owner's rights that reaches these tables. Row, SQL, wanted, label.
+warns(){ local f o; for f in "$old $PRE" "$new $POST"; do set -- "$1" "$2" "$3" "$4" $f; o=$(su_ "$5" -F ' | ' <<<"begin; $2; set local role $OWNER; $(file "$6") rollback;" 2>&1)
+ if [ "$(grep -F "REVIEW | $1 |" <<<"$o" | grep -c 'WARNING: visitors or signed-in users can call it')" = "$3" ] && grep -qF "REVIEW | $1 |" <<<"$o"; then ok "$6: $4"; else bad "$6: $4" "$o"; fi; done; }
+closed='revoke execute on function lf() from public,anon,authenticated'
+warns 'Function lf()' "create function lf() returns setof text $sd as 'select name from storage.objects'" 1 'warning: callable, names a table'
+warns 'Function lf()' "create function lf() returns bigint $sd as 'select count(*) from public.shopping_offers'; revoke execute on function lf() from public,anon; grant execute on function lf() to authenticated" 1 'warning: signed-in users only'
+warns 'Function lf()' "create function h_() returns setof text language sql as 'select name from storage.objects'; create function lf() returns setof text $sd as 'select * from h_()'" 1 'warning: callable, through a helper'
+warns 'Function lf()' "create function h2_() returns uuid language sql as 'select user_id from public.shop_admins limit 1'; create function h_() returns uuid language sql as 'select h2_()'; create function lf() returns uuid $sd as 'select h_()'" 1 'warning: callable, through two helpers'
+warns 'Function lf()' "create view v1 as select name from storage.objects; create function lf() returns setof text $sd as 'select name from v1'" 1 'warning: callable, through a view'
+warns 'Function lf()' "create function lf() returns uuid $sd begin atomic select user_id from shop_admins limit 1; end" 1 'warning: callable, standard SQL body'
+warns 'Function lf()' "create function lf() returns jsonb $sd as 'select public.rose_exec_tick()'" 1 'warning: callable, runs a campaign function'
+r 'View v1' "create view v1 as select name from storage.objects; revoke all on v1 from anon,authenticated; create function \"o\$d\"() returns text language sql as 'select max(name) from v1'; create function lf() returns text $sd as 'select \"o\$d\"()'" 'names at the very end of a body, and with a dollar sign'
+r 'Function "o$d"()' "create function \"o\$d\"() returns text language sql as 'select 1::text'; create function lf() returns text $sd as 'select \"o\$d\"()'" 'a helper with a dollar sign in its name'
+warns 'Function lf()' "create function lf() returns setof text $sd as 'select name from storage.objects'; $closed" 0 'no warning when nobody can call it'
+warns 'Function lf()' "create function lf() returns int $sd as 'select 1'" 0 'no warning when it reaches none of them'
+r 'Function agg_(text,text)' "create function agg_(text,text) returns text language sql as 'select max(name) from storage.objects'; create aggregate lastfile(text)(sfunc=agg_,stype=text)" 'the helper of a custom aggregate'
+same 'what is not followed is named in both files and the runbook' "$(grep -l 'rewrite rules on other tables' $PRE $POST EXECUTIVE_PUBLICATION_RUNBOOK.md | wc -l)" 3
+
 # A rule that is provably for other buckets does not stop the release, but its text is shown.
 for f in "$old $PRE" "$new $POST"; do set -- $f; for q in "for select to anon using(bucket_id='banners')" "for all to authenticated using(bucket_id='banners' and auth.uid() is not null) with check(bucket_id='banners' and name like 'x%')" "for insert to authenticated with check(auth.uid() is not null and bucket_id in ('banners','logos'))" "for select to anon using(name like 'x%' and bucket_id='banners' and version is not null)" "for select to anon using(bucket_id='banners' or bucket_id='logos')" "for select to anon using((bucket_id='banners' and name='a') or (name='b' and bucket_id='logos'))"; do
  out=$(su_ "$1" -F ' | ' <<<"begin; create policy other on storage.objects $q; set local role $OWNER; $(file "$2") rollback;" 2>&1)
@@ -245,7 +265,7 @@ start(){ local label=$1 want=$2 before; shift 2; make "$x"; base "$x" "$@"; paus
  local first; first=$(overall "$x" $PRE); [ "$first" = PASS ] || check "$x" $PRE | grep '^STOP | ' | grep -v OVERALL | cut -c1-170 | sed 's/^/-- /'
  editor "$x" $GATE >/dev/null 2>"$tmp/err" && editor "$x" $REL >/dev/null 2>>"$tmp/err"; local applied=$?
  if [ $applied = 0 ]; then resume "$x"; worker "$x" >"$tmp/run" 2>&1; su_ "$x" -c "insert into cron.job_run_details(jobid,status,start_time) select jobid,'succeeded',now() from cron.job"
-  local after; after=$(overall "$x" $POST); editor "$x" $UNREL >/dev/null; editor "$x" $UNGATE >/dev/null; su_ "$x" -c 'drop table rose_exec_releases,rose_exec_reviews'
+  local after; after=$(overall "$x" $POST); editor "$x" $UNREL >/dev/null; editor "$x" $UNGATE >/dev/null; su_ "$x" -c 'drop table rose_exec_releases,rose_exec_reviews; alter table rose_exec_assets drop image_type'
   same "start: $label" "$first/applied/$after/$([ "$(shape "$x")" = "$before" ] && echo restored)" "$want"
  else same "start: $label" "$first/refused/$([ "$(shape "$x")" = "$before" ] && echo unchanged)" "$want"; echo "-- $(grep -m1 ERROR "$tmp/err" | sed 's/.*ERROR: //')"; fi; drop "$x"; }
 start 'documented files, no coordination ledger, empty campaigns' PASS/applied/PASS/restored $CORE

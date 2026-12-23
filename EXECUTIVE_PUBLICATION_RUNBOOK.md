@@ -23,11 +23,13 @@ Do not apply `database/private_image_intake.sql`. It is not part of this release
 4. **Second check.** Run the pre-flight again. Continue only if the first row says `PASS`. Save the `RECORD` rows.
 5. **Apply.** Run the gate file, then the release file straight after it. Then run `database/executive_publication_verify.sql`.
    - Put the same confirmed codes in it. Expect `WAIT`, with no `STOP` or `REVIEW`, because the worker is still paused.
-   - Compare the `RECORD` rows. Products, administrators, agents, private artwork records, stored files, campaigns and tasks must be identical. The activity log grows by one row for each approval cleared.
+   - Compare the `RECORD` rows. Products, administrators, agents, private artwork records (compared without the new image type), stored files, campaigns and tasks must be identical. The activity log grows by one row for each approval cleared.
    - If it says `STOP`, do not resume. Go to "Reverse".
 6. **Resume.** Press Resume, or set `paused=false`. After ten minutes run the verification again. The first row must say `PASS`, and the last worker run must be later than the one recorded in step 4.
 7. **Frontend.** Release it only with the owner's explicit approval, then do the live checks in IMPLEMENTATION_STATUS.md (sign-in, one test publication and take down, Safari on an iPhone).
    - Check the comparison with private photos (PR #36, needed only if it is part of the release). With synthetic pictures, as an administrator: register one picture as a private likeness, then import a different one as campaign artwork. That must work. Then import the likeness picture itself as campaign artwork. It must be refused as identical to a private photo. If either result differs, do not publish: take the frontend back.
+8. **Image types.** Artwork imported before this release has no image type, so its campaign says "Evidence incomplete" and cannot be reviewed. Open each image in Creative Production, choose how it was made, and save. This lists them:
+   `select a.id,c.product->>'name' as product from public.rose_exec_assets a join public.rose_exec_campaigns c on c.id=a.campaign_id where a.kind='campaign_image' and a.image_type is null;`
 
 If the gate file is ever applied again, apply the release file straight after it.
 
@@ -38,12 +40,12 @@ The original rules on `shopping_offers` and `shop_admins`, and Supabase's own se
 1. Read everything after "Found:". In each row the rules come first and the settings last. Rights such as `rawdDxt` for `anon` are the Supabase default and are safe only because row security is on and the rules limit them (r read, a insert, w update, d delete, D truncate, x references, t trigger).
 2. Read the rows with `WARNING` first. They are listed at the top and are not routine. If you cannot say why such a rule or function is safe, do not confirm it.
 3. Confirm only when each statement is true:
-   - **Products:** every rule that changes products is only the administrator test, with no OR: a row in `shop_admins` whose `user_id` equals `auth.uid()`. Visitors can read published products only. No trigger changes a product by itself.
+   - **Products:** every rule that changes products is only the administrator test, with no OR: a row in `shop_admins` whose `user_id` equals `auth.uid()`. Visitors can read published products only. A rule such as "published and (no date or date has passed)" also gets a `WARNING` row because it contains OR: check that "published" applies to every way through it. No trigger changes a product by itself.
    - **Unusual rule:** the rule is something else, for example a function. It is safe only if every way through it needs an administrator. Look for OR, NOT, `IS NOT NULL`, and tests that do not mention the caller. Then read the row of every function it names. If it reads another table, check in the Table Editor that website users cannot change that table.
    - **Administrator list:** a person can read their own entry and nothing more. A rule that lets the website add, change or delete administrators is always `STOP`.
    - **Stored files:** the triggers and rights are Supabase's own. Any rule printed here cannot reach `rose-executive-assets` or `rose-campaign-public`.
    - **Unexpected columns:** none changes by itself, such as a view counter. Each one becomes part of every approval, so a change ends the approval.
-   - **Function rows:** every function that runs with its owner's rights is listed, whatever it does, and every function that a rule, trigger, default, constraint or view on these tables uses. Read the whole body (` ⏎ ` marks a line break). A function that visitors or signed-in users can call, or that runs at sign-up, must not add administrators, change products or return private data. A function used in a rule must be true for administrators only.
+   - **Function rows:** every function that runs with its owner's rights is listed, whatever it does, and every function that a rule, trigger, default, constraint or view on these tables, or a custom aggregate, uses. A `WARNING` marks the ones that visitors or signed-in users can call and that reach these tables. Read the whole body (` ⏎ ` marks a line break). A function that visitors or signed-in users can call, or that runs at sign-up, must not add administrators, change products or return private data. A function used in a rule must be true for administrators only.
    - **View rows:** a view "that ignores the rules of the tables it reads" shows everything in its definition to everyone listed under rights.
    - **`auth.uid()`:** it only reads the ID (`sub`) from the signed-in person's token. Supabase's own version is written a little differently from the test copy, so expect this row once.
 4. Put the 12-character code in the first line of the query: `(values (''),('0123456789ab'),('ba9876543210'))`. Run it again. The row then says `PASS`, "Confirmed by a person".
@@ -72,11 +74,11 @@ A code covers the full text, also what is too long to print, and the owner and r
 | Step | Rows that change |
 | --- | --- |
 | Pause, resume | `paused` in the one settings row |
-| Gate file | Campaigns marked `ready` go to `queued`. Completed quality results without a valid review, which is all of them the first time, go to `queued` and are emptied. Each old value and note is copied to `rose_exec_events` as `review_gate_reset`. A new empty column, `gate_checked_at`, appears on campaigns |
+| Gate file | Campaigns marked `ready` go to `queued`. Completed quality results without a valid review, which is all of them the first time, go to `queued` and are emptied. Each old value and note is copied to `rose_exec_events` as `review_gate_reset`. A new empty column, `gate_checked_at`, appears on campaigns, and `image_type` on artwork records. One sentence, "Digitally generated product illustration where applicable.", is removed from drafted captions |
 | Release file | None. It adds one empty public bucket |
 | First worker run | Normal processing. Campaigns whose product was edited without the old worker noticing lose their artwork, link and review evidence |
 
-Products, administrators, stored files and artwork records are never changed.
+Products, administrators and stored files are never changed. Artwork records only gain the empty `image_type`.
 
 ## Reverse
 
@@ -86,8 +88,8 @@ Products, administrators, stored files and artwork records are never changed.
 4. Run `database/executive_publication_release_rollback.sql` first, then `database/executive_publication_gate_rollback.sql`.
 5. Run the pre-flight. `PASS`, with a note about kept history, means the previous functions are back.
 
-- **Kept:** products, campaigns, evidence, reviews, publication history, activity log.
-- **Not put back:** approvals cleared by the gate file. The old values are in the activity log.
+- **Kept:** products, campaigns, evidence, reviews, publication history, activity log, recorded image types.
+- **Not put back:** approvals cleared by the gate file, whose old values are in the activity log, and the sentence removed from captions.
 - **Lost:** the worker failure list.
 - **Applying again later:** needs an empty public bucket. Unchanged approvals are valid again, but nothing is republished until an administrator presses Publish.
 
@@ -147,7 +149,8 @@ Tested only on local PostgreSQL 16 with a stand-in for Supabase; CI runs the sam
 - that a rule someone confirmed is really safe, or that every listed administrator should be one;
 - that sign-in, hosted Storage, API settings, Edge Functions or the website work;
 - anything about tables outside this release, including the coordination ledger and the content and banner tables;
-- what is not followed: a name that a function puts together while running or writes as Unicode escapes; the rules of other tables that a rule or function reads; what Supabase's own functions and extensions do; triggers on other tables, unless they run with their owner's rights; scheduled jobs other than the worker. Every function with its owner's rights is listed, but only a person can judge it;
+- what is not followed: a name that a function puts together while running or writes as Unicode escapes; the rules of other tables that a rule or function reads; what Supabase's own functions and extensions do; triggers on other tables, unless they run with their owner's rights; rewrite rules on other tables; scheduled jobs other than the worker. Every function with its owner's rights is listed, but only a person can judge it;
+- that a recorded image type is true. The database checks that there is one, not that it is right;
 - which tables are sent out live through Realtime. Row security still applies there;
 - that nothing changes after the check. Run it again immediately before applying.
 
