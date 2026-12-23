@@ -194,6 +194,21 @@ do $$ declare l text; begin
  if (select original_name from public.rose_private_images where sha256=repeat('d',64))<>'unnamed' then raise exception 'Link kept in a file name'; end if;
 end $$;
 
+-- No picture kept: only details, nothing counted, no path, and leftovers of an earlier attempt must go first.
+do $$ declare h text:=repeat('9',64); j jsonb; n int; r text:='select public.rose_private_image_reserve(%L,5000,''image/heic'',''n.heic'',''00000000-0000-0000-0000-0000000000b7'',''zip'',null,%L,%s)'; used int:=(public.rose_private_image_usage()->>'used_bytes')::int; begin
+ execute format(r,h,'external',60) into j; insert into storage.objects values('rose-private-originals',j->>'object_path','{"size":60,"mimetype":"image/jpeg"}');
+ execute format(r,h,'none','null') into j;
+ if j->>'object_path' is not null or j->'remove'<>jsonb_build_array('previews/99/'||h||'.jpg') then raise exception 'Leftover preview not named: %',j; end if;
+ perform qa.denied(format('select public.rose_private_image_complete(%L)',h),'still stored');
+ delete from storage.objects where name=j->'remove'->>0; get diagnostics n=row_count; if n<>1 then raise exception 'Leftover preview not deletable'; end if;
+ perform qa.denied(format('insert into storage.objects values(''rose-private-originals'',%L,''{"size":0}'')',j->'remove'->>0),'row-level');
+ if public.rose_private_image_complete(h)->>'status'<>'pending' then raise exception 'Not completed without a picture'; end if;
+ if (public.rose_private_image_usage()->>'used_bytes')::int<>used then raise exception 'Counted storage for no picture'; end if;
+ if (select l.status||l.stored from public.rose_private_image_lookup(array[h]) l)<>'pendingtrue' then raise exception 'Duplicate not recognised without a picture'; end if;
+ perform qa.denied(format('select public.rose_private_image_release(%L)',h),'cannot be released');
+ perform qa.denied('select * from public.rose_private_image_deletions','permission denied');
+end $$;
+
 -- Batch accounting.
 do $$ declare b uuid:='00000000-0000-0000-0000-0000000000b9'; r public.rose_private_image_batches; begin
  perform public.rose_private_image_batch(b,'Synthetic batch',4,jsonb_build_array(jsonb_build_object('sha256',repeat('a',64),'name','again.heic')),'[{"name":"clip.mov","reason":"Video"},{"name":"https://x.example/a.mov","reason":"Video"}]');

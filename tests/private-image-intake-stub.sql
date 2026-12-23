@@ -34,6 +34,6 @@ grant all on all tables in schema storage,public to rose_intake_owner;
 create function storage.own_like_supabase() returns void language plpgsql as $$
 declare f record; begin
  grant create on schema public to rose_intake_owner;
- alter table public.rose_private_images owner to rose_intake_owner;alter table public.rose_private_image_settings owner to rose_intake_owner;alter table public.rose_private_image_batches owner to rose_intake_owner;
+ alter table public.rose_private_images owner to rose_intake_owner;alter table public.rose_private_image_settings owner to rose_intake_owner;alter table public.rose_private_image_batches owner to rose_intake_owner;alter table public.rose_private_image_deletions owner to rose_intake_owner;
  for f in select p.oid::regprocedure as sig from pg_proc p where p.proname like 'rose\_private\_image\_%' loop execute format('alter function %s owner to rose_intake_owner',f.sig); end loop;
 end $$;

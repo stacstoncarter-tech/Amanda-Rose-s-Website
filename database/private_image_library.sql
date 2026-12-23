@@ -14,6 +14,11 @@
 -- revoked/<id>. The released checks need that file, so from that moment no campaign can be reviewed, published or
 -- shown with it, and the released storage rule lets an administrator delete the file. No released function, rule,
 -- trigger or column changes. Live campaigns that use it are named first and are taken down in the same step.
+--
+-- DELETING a photo is permanent and has two steps, because files can only be deleted through the Storage API.
+-- rose_private_image_delete first clears the tags and marks the photo 'deleting', and returns its files. Called again
+-- once the files are gone, it removes the record. Interrupted, it stays listed as unfinished and can be continued.
+-- What remains is in rose_private_image_deletions. Database backups made earlier still hold the old record.
 begin;
 set local lock_timeout='3s';
 do $$ begin
@@ -73,7 +78,7 @@ begin
   pose=case when p_tags ? 'pose' then public.rose_private_image_text(p_tags->>'pose',80) else i.pose end,
   setting=case when p_tags ? 'setting' then public.rose_private_image_text(p_tags->>'setting',80) else i.setting end,
   intended_use=case when p_tags ? 'use' then public.rose_private_image_text(p_tags->>'use',80) else i.intended_use end,
-  tagged_by=u,tagged_at=now() where i.id=any(p_ids) and i.status<>'uploading';
+  tagged_by=u,tagged_at=now() where i.id=any(p_ids) and i.status not in ('uploading','deleting');
  get diagnostics n=row_count;
  if n<>(select count(distinct x) from unnest(p_ids) x) then raise exception 'An image in this selection no longer exists. Refresh the list'; end if;
  return n;
@@ -93,7 +98,7 @@ declare f jsonb:=coalesce(p_filter,'{}'); m uuid[]; n integer; out jsonb;
 begin
  perform public.rose_private_image_admin();
  if p_limit is null or p_limit not between 1 and 100 or p_offset is null or p_offset<0 then raise exception 'Invalid page'; end if;
- select coalesce(array_agg(i.id order by i.created_at desc,i.id),'{}') into m from public.rose_private_images i where i.status<>'uploading'
+ select coalesce(array_agg(i.id order by i.created_at desc,i.id),'{}') into m from public.rose_private_images i where i.status not in ('uploading','deleting')
   and (f->>'batch' is null or i.batch_id::text=f->>'batch')
   and (f->>'status' is null or i.status=f->>'status')
   and (f->>'type' is null or i.media_type=f->>'type')
@@ -122,10 +127,13 @@ begin
     cross join lateral (values('source',i.tag_source),('look',i.look),('pose',i.pose),('setting',i.setting),('use',i.intended_use)) t(k,v) group by t.k) z),
   'batches',(select coalesce(jsonb_agg(to_jsonb(z) order by z.created_at desc),'[]') from (
     select x.id,b.label,min(coalesce(b.created_at,x.at)) as created_at,b.found,sum(x.saved)::int as saved,sum(x.unfinished)::int as unfinished,
-     coalesce(jsonb_array_length(b.duplicates),0) as duplicates,coalesce(b.aside,'[]') as aside
-    from (select i.batch_id as id,min(i.created_at) as at,count(*) filter(where i.status<>'uploading') as saved,count(*) filter(where i.status='uploading') as unfinished from public.rose_private_images i group by i.batch_id
-     union all select q.id,q.created_at,0,0 from public.rose_private_image_batches q) x left join public.rose_private_image_batches b on b.id=x.id
+     coalesce(jsonb_array_length(b.duplicates),0) as duplicates,coalesce(b.aside,'[]') as aside,coalesce(b.deleted,0)+sum(x.deleting)::int as deleted
+    from (select i.batch_id as id,min(i.created_at) as at,count(*) filter(where i.status not in ('uploading','deleting')) as saved,count(*) filter(where i.status='uploading') as unfinished,count(*) filter(where i.status='deleting') as deleting from public.rose_private_images i group by i.batch_id
+     union all select q.id,q.created_at,0,0,0 from public.rose_private_image_batches q) x left join public.rose_private_image_batches b on b.id=x.id
     group by x.id,b.id) z),
+  -- Deletions that were started and not finished: whole photos, and previews whose file is still there.
+  'deleting',(select coalesce(jsonb_agg(jsonb_build_object('id',i.id,'name',i.original_name,'preview_only',i.status<>'deleting') order by i.updated_at),'[]') from public.rose_private_images i
+    where i.status='deleting' or i.status<>'uploading' and i.store='none' and i.sha256 in (select split_part(split_part(o.name,'/',3),'.',1) from storage.objects o where o.bucket_id='rose-private-originals')),
   'references',(select coalesce(jsonb_agg(jsonb_build_object('id',r.id,'image_id',r.image_id,'name',i.original_name,'kind',r.kind,'converted',r.converted,'permission',r.permission,'created_at',r.created_at,
      'removed_at',r.removed_at,'removed_reason',r.removed_reason,'file_path',r.file_path,
      'file_kept',exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=r.file_path),
@@ -141,7 +149,7 @@ create function public.rose_private_image_promote(p_image uuid,p_kind text,p_pat
 declare u uuid:=public.rose_private_image_admin(); i public.rose_private_images; r public.rose_private_image_references; conv boolean; asset uuid;
 begin
  select * into i from public.rose_private_images x where x.id=p_image for update;
- if not found or i.status='uploading' then raise exception 'Image not found'; end if;
+ if not found or i.status in ('uploading','deleting') then raise exception 'Image not found'; end if;
  if p_kind is null or p_kind not in ('likeness','pose') then raise exception 'Choose likeness or pose'; end if;
  if i.status='rejected' then raise exception 'This image was set aside and cannot be a reference'; end if;
  if i.subject is distinct from 'amanda_alone' then raise exception 'Only an image marked "Amanda alone" can be a reference'; end if;
@@ -188,8 +196,47 @@ begin
  return jsonb_build_object('file_path',r.file_path,'taken_down',cardinality(live));
 end $$;
 
+-- All or nothing for the selection. p_preview_only keeps the record and its tags, and removes only the picture kept here.
+-- Returns the files still to delete through Storage and how many photos are unfinished. Call it again after deleting
+-- them. Repeating it is safe, and photos that are already gone are ignored.
+create function public.rose_private_image_delete(p_ids uuid[],p_preview_only boolean) returns jsonb language plpgsql security definer set search_path='' as $$
+declare u uuid:=public.rose_private_image_admin(); n integer; files jsonb; gone uuid[]; hashes text[];
+begin
+ if coalesce(cardinality(p_ids),0) not between 1 and 500 or p_preview_only is null then raise exception 'Choose 1 to 500 images'; end if;
+ perform 1 from public.rose_private_images i where i.id=any(p_ids) order by i.id for update;
+ if exists(select 1 from public.rose_private_images i where i.id=any(p_ids) and i.status='uploading') then raise exception 'An image in this selection is still being uploaded'; end if;
+ -- A record without a path no longer protects its file, so the existing storage rule allows deleting it.
+ if p_preview_only then
+  update public.rose_private_images i set store='none',stored_bytes=0,updated_at=now() where i.id=any(p_ids) and i.store<>'none';
+ else
+  select count(distinct r.image_id) into n from public.rose_private_image_references r where r.image_id=any(p_ids) and r.removed_at is null;
+  if n>0 then raise exception '% in this selection % in use as a reference. Remove the reference first, under "References made here"',n||case n when 1 then ' photo' else ' photos' end,case n when 1 then 'is' else 'are' end; end if;
+  insert into public.rose_private_image_deletions(sha256,deleted_by) select i.sha256,u from public.rose_private_images i where i.id=any(p_ids) and i.status<>'deleting' on conflict do nothing;
+  update public.rose_private_images i set status='deleting',store='none',stored_bytes=0,batch_note=null,review_note=null,subject=null,permission=null,tag_source=null,look=null,pose=null,setting=null,intended_use=null,
+   tagged_by=null,tagged_at=null,updated_at=now() where i.id=any(p_ids) and i.status<>'deleting';
+ end if;
+ select array_agg(i.sha256) into hashes from public.rose_private_images i where i.id=any(p_ids);
+ -- A removed reference may have left its copy behind. That is a file of this photo too.
+ with f as (select i.id,'rose-private-originals' as bucket,p.path from public.rose_private_image_stored_files(hashes) p join public.rose_private_images i on i.sha256=p.sha256
+   union select r.image_id,'rose-executive-assets',r.file_path from public.rose_private_image_references r join public.rose_private_images i on i.id=r.image_id and i.status='deleting'
+    where r.image_id=any(p_ids) and exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=r.file_path))
+ select coalesce(jsonb_agg(jsonb_build_object('bucket',f.bucket,'path',f.path) order by f.path),'[]'),count(distinct f.id),
+  (select array_agg(i.id) from public.rose_private_images i where i.id=any(p_ids) and i.status='deleting' and i.id not in (select g.id from f g)) into files,n,gone from f;
+ if gone is not null then
+  select array_agg(i.sha256) into hashes from public.rose_private_images i where i.id=any(gone);
+  update public.rose_private_image_batches b set deleted=b.deleted+(select count(*) from public.rose_private_images i where i.id=any(gone) and i.batch_id=b.id),
+   duplicates=(select coalesce(jsonb_agg(case when e->>'sha256'=any(hashes) then '{"name":"Deleted photo"}'::jsonb else e end order by k),'[]') from jsonb_array_elements(b.duplicates) with ordinality d(e,k))
+   where b.id in (select i.batch_id from public.rose_private_images i where i.id=any(gone)) or exists(select 1 from jsonb_array_elements(b.duplicates) e where e->>'sha256'=any(hashes));
+  -- Finished artwork points to the asset record of a removed reference, so that row stays, without its source text.
+  update public.rose_exec_assets a set source_note='Deleted from the Private Image Library, with its source and permission text.' where a.id in (select r.asset_id from public.rose_private_image_references r where r.image_id=any(gone));
+  delete from public.rose_private_image_references r where r.image_id=any(gone);
+  delete from public.rose_private_images i where i.id=any(gone);
+ end if;
+ return jsonb_build_object('files',files,'left',n);
+end $$;
+
 do $$ declare f record; begin
- for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('rose_private_image_tag','rose_private_image_reference_uses','rose_private_image_browse','rose_private_image_overview','rose_private_image_promote','rose_private_image_reference_remove') loop
+ for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('rose_private_image_tag','rose_private_image_reference_uses','rose_private_image_browse','rose_private_image_overview','rose_private_image_promote','rose_private_image_reference_remove','rose_private_image_delete') loop
   execute format('revoke all on function %s from public,anon,authenticated,service_role',f.sig);
   if f.sig::text !~ 'reference_uses' then execute format('grant execute on function %s to authenticated',f.sig); end if;
  end loop;

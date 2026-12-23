@@ -30,11 +30,13 @@ do $$ begin
  perform pg_temp.must_fail('select public.rose_private_image_browse(''{}'',10,0)','%permission denied%');
  perform pg_temp.must_fail('select public.rose_private_image_overview()','%permission denied%');
  perform pg_temp.must_fail('select * from public.rose_private_image_references','%permission denied%');
+ perform pg_temp.must_fail('select public.rose_private_image_delete(array[gen_random_uuid()],false)','%permission denied%');
 end $$;
 set role authenticated;
 do $$ begin perform pg_temp.become('stranger');
  perform pg_temp.must_fail('select public.rose_private_image_browse(''{}'',10,0)','%Administrator%');
  perform pg_temp.must_fail('select public.rose_private_image_overview()','%Administrator%');
+ perform pg_temp.must_fail('select public.rose_private_image_delete(array[gen_random_uuid()],false)','%Administrator%');
  perform pg_temp.must_fail('select public.rose_private_image_tag(array[gen_random_uuid()],''{"look":"x"}'')','%Administrator%');
  perform pg_temp.must_fail('select public.rose_private_image_promote(gen_random_uuid(),''likeness'',''x'')','%Administrator%');
  perform pg_temp.must_fail('select public.rose_private_image_reference_remove(gen_random_uuid(),''Synthetic reason'',null)','%Administrator%');
@@ -144,7 +146,62 @@ do $$ declare c1 uuid:=current_setting('lib.c1'); c2 uuid:=current_setting('lib.
  perform pg_temp.want(public.rose_private_image_promote(pg_temp.img(1),'likeness',pg_temp.copy('png','image/png',5000))<>current_setting('lib.ref')::uuid,'Old reference returned');
  perform pg_temp.want(not pg_temp.live(c2) and not pg_temp.shown(c1),'A new reference revived an old approval');
 end $$;
+
+-- Deleting only the preview keeps the record and the tags.
+do $$ declare i uuid:=pg_temp.img(4); j jsonb; n integer; begin perform pg_temp.become('one');
+ perform pg_temp.tag(i,'{"subject":"child","look":"synthetic look"}');
+ j:=public.rose_private_image_delete(array[i],true); perform pg_temp.want(j->>'left'='1' and j->'files'->0->>'path'='previews/'||left(pg_temp.h(4),2)||'/'||pg_temp.h(4)||'.jpg','Preview not listed: '||j::text);
+ perform pg_temp.want((select x->>'preview_only'='true' from jsonb_array_elements(public.rose_private_image_overview()->'deleting') x where x->>'id'=i::text),'Unfinished preview deletion not shown');
+ delete from storage.objects where bucket_id='rose-private-originals' and name=j->'files'->0->>'path'; get diagnostics n=row_count; perform pg_temp.want(n=1,'Preview not deletable');
+ perform pg_temp.want(public.rose_private_image_delete(array[i],true)='{"files":[],"left":0}' and public.rose_private_image_overview()->'deleting'='[]','Preview deletion not finished');
+ j:=public.rose_private_image_browse('{"look":"synthetic look"}',10,0)->'rows'->0; perform pg_temp.want(j->>'store'='none' and j->>'subject'='child' and j->>'object_path' is null,'Record or tags lost with the preview');
+ perform pg_temp.want((select l.stored and l.status='pending' from public.rose_private_image_lookup(array[pg_temp.h(4)]) l),'A photo without preview looks incomplete');
+end $$;
+-- Deleting photos: refused while one is a reference, then two steps, continued by another administrator.
+do $$ declare i1 uuid:=pg_temp.img(1); i4 uuid:=pg_temp.img(4); i5 uuid:=pg_temp.img(5); j jsonb; f jsonb; r uuid; a uuid; n integer; b uuid; h text; begin perform pg_temp.become('one');
+ perform pg_temp.must_fail(format('select public.rose_private_image_delete(array[%L,%L]::uuid[],false)',i1,i5),'1 photo in this selection is in use%');
+ perform pg_temp.must_fail(format('select public.rose_private_image_delete(array[%L]::uuid[],null)',i5),'%Choose%');
+ perform pg_temp.want(not exists(select 1 from public.rose_private_images where status='deleting') and not exists(select 1 from public.rose_private_image_lookup(array[pg_temp.h(5)]) l where l.status='deleted'),'A refused deletion changed something');
+ select id,asset_id into r,a from public.rose_private_image_references where image_id=i1 and removed_at is null;
+ perform public.rose_private_image_reference_remove(r,'Synthetic permission withdrawn',null);
+ perform pg_temp.tag(i5,'{"look":"secret look","permission":"Secret permission text for tests"}');
+ j:=public.rose_private_image_delete(array[i1,i4,i5],false);
+ -- Photo 4 has no file, so it is gone at once. Photo 1 also has the copy that its removed reference left.
+ perform pg_temp.want(j->>'left'='2' and jsonb_array_length(j->'files')=3 and pg_temp.img(4) is null,'Files: '||j::text);
+ perform pg_temp.want((select status='deleting' and look is null and permission is null and object_path is null from public.rose_private_images where id=i5),'Tags kept while deleting');
+ perform pg_temp.want(jsonb_array_length(public.rose_private_image_overview()->'deleting')=2 and public.rose_private_image_browse('{}',50,0)::text not like '%'||i5||'%','Unfinished deletion not listed, or still browsable');
+ perform pg_temp.must_fail(format('select pg_temp.tag(%L,''{"look":"x"}'')',i5),'%no longer exists%');
+ perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''pose'',''x'')',i5),'%not found%');
+ perform pg_temp.must_fail(format('select public.rose_private_image_review(%L,''rejected'',''Synthetic review text'')',i5),'%');
+ perform pg_temp.must_fail(format('select public.rose_private_image_release(%L)',pg_temp.h(5)),'%cannot be released%');
+ perform pg_temp.must_fail(format('select pg_temp.add(5,gen_random_uuid())'),'%has not finished%');
+ perform pg_temp.become('two');
+ for f in select * from jsonb_array_elements(j->'files') loop
+  delete from storage.objects where bucket_id=f->>'bucket' and name=f->>'path'; get diagnostics n=row_count; perform pg_temp.want(n=1,'Not deletable: '||f::text);
+ end loop;
+ perform pg_temp.want(public.rose_private_image_delete(array[i1,i4,i5],false)='{"files":[],"left":0}' and public.rose_private_image_delete(array[i1],false)='{"files":[],"left":0}','Deletion not finished');
+ -- Only the checksum, who and when remain.
+ perform pg_temp.want(not exists(select 1 from public.rose_private_images where id=any(array[i1,i4,i5])) and not exists(select 1 from public.rose_private_image_references where image_id=i1),'Records kept');
+ perform pg_temp.want((select object_path='revoked/'||a and source_note like 'Deleted from%' from public.rose_exec_assets where id=a),'Source text of the old reference kept');
+ select x into j from jsonb_array_elements(public.rose_private_image_overview()->'batches') x where x->>'label'='Second'; perform pg_temp.want(j->>'duplicates'='2','Duplicate count changed');
+ perform pg_temp.want((select duplicates='[{"name":"Deleted photo"},{"name":"Deleted photo"}]' from public.rose_private_image_batches where label='Second'),'Name kept in a batch list');
+ select x into j from jsonb_array_elements(public.rose_private_image_overview()->'batches') x where x->>'label'='First'; perform pg_temp.want(j->>'saved'='2' and j->>'deleted'='3','Batch counts after deleting: '||j::text);
+ -- An open upload page that saves its list again does not bring the name back.
+ b:=gen_random_uuid(); perform public.rose_private_image_batch(b,'Late',1,jsonb_build_array(jsonb_build_object('sha256',pg_temp.h(5),'name','SECRET NAME')),'[]');
+ perform pg_temp.want((select duplicates::text not like '%SECRET%' and duplicates::text not like '%'||pg_temp.h(5)||'%' from public.rose_private_image_batches where id=b),'A late list kept the name');
+ -- Importing again is refused unless asked for. An abandoned attempt keeps the mark; a finished one removes it.
+ h:=pg_temp.h(5); perform pg_temp.want((select l.status='deleted' from public.rose_private_image_lookup(array[h]) l),'Mark not reported');
+ perform pg_temp.must_fail('select pg_temp.add(5,gen_random_uuid())','%was deleted from the library%');
+ perform public.rose_private_image_reserve(h,5000,'image/png','again',b,'file',null,'none',null,true);
+ perform pg_temp.want((select l.status='deleted' from public.rose_private_image_lookup(array[h]) l),'Mark lost before the import finished');
+ perform pg_temp.must_fail('select pg_temp.add(5,gen_random_uuid())','%was deleted from the library%');
+ perform public.rose_private_image_complete(h); perform pg_temp.want((select l.status='pending' from public.rose_private_image_lookup(array[h]) l),'Not imported again');
+end $$;
 reset role; reset session authorization;
+do $$ begin
+ perform pg_temp.want((select count(*)=2 and bool_and(deleted_by='00000000-0000-4000-8000-00000000ad01') from public.rose_private_image_deletions),'Deletion marks');
+ perform pg_temp.want(not exists(select 1 from public.rose_private_images i where to_jsonb(i)::text ~ 'secret look|Secret permission'),'Deleted text kept');
+end $$;
 \o
-select 'PASS library: access, tags, filters, batch counts, duplicates, who can be a reference, exact copy, HEIC copy, removal with and without live campaigns, take-down reason, file deletion, choosing again';
+select 'PASS library: access, tags, filters, batch counts, duplicates, who can be a reference, exact copy, HEIC copy, removal with and without live campaigns, take-down reason, file deletion, choosing again, deleting previews and photos, importing again';
 rollback;

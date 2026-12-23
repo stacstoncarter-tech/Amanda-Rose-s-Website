@@ -49,7 +49,15 @@ r -c "update rose_private_images set media_type='image/png',byte_size=5000 where
 (s "select public.rose_private_image_tag(array['$i4'::uuid],'{\"subject\":\"child\"}')" 1 >/dev/null) & sleep 0.4; got=$(s "select public.rose_private_image_promote('$i4','pose','references/11111111-1111-4111-8111-111111111111.png')"); wait
 case "$got" in *'Amanda alone'*) ;; *) echo "FAIL a photo marked as a child during the save became a reference: $got"; exit 1;; esac
 [ "$(r -c "select subject from rose_private_images where id='$i4'")" = child ] || { echo 'FAIL the mark was not saved'; exit 1; }
-dropdb --force "$race"; echo 'PASS races: publishing during a removal, and marking a child while a reference is saved'
+# Deleting a photo while it becomes a reference, in both orders.
+i5=$(r -c "update rose_private_images set subject='amanda_alone',permission='Synthetic written permission text',media_type='image/png',byte_size=5000,status='pending' where id=(select id from rose_private_images i where id<>'$i4' and not exists(select 1 from rose_private_image_references where image_id=i.id) limit 1) returning id")
+promote="select public.rose_private_image_promote('$i5','pose','references/11111111-1111-4111-8111-111111111111.png')"
+(s "$promote" 1 >/dev/null) & sleep 0.4; got=$(s "select public.rose_private_image_delete(array['$i5'::uuid],false)"); wait
+case "$got" in *'in use as a reference'*) ;; *) echo "FAIL a photo was deleted while it became a reference: $got"; exit 1;; esac
+r -c "delete from rose_private_image_references where image_id='$i5'; delete from rose_exec_assets where object_path like 'references/11111111%'"
+(s "select public.rose_private_image_delete(array['$i5'::uuid],false)" 1 >/dev/null) & sleep 0.4; got=$(s "$promote"); wait
+case "$got" in *'Image not found'*) ;; *) echo "FAIL a photo being deleted became a reference: $got"; exit 1;; esac
+dropdb --force "$race"; echo 'PASS races: publishing during a removal, marking a child or deleting the photo while a reference is saved'
 for t in executive-publication-release executive-single-reference executive-image-type executive-publication-gate; do runtest "tests/$t.sql"; done
 echo 'PASS the released campaign tests still pass with intake and library installed'
 # The campaign files can still be applied again and rolled back.
