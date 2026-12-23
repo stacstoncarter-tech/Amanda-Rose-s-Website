@@ -1,13 +1,13 @@
 name: Image worker checks
 on:
   pull_request:
-    paths: ['workers/**', 'database/image_generation_queue*.sql', 'database/executive_*.sql', 'tests/image-worker*', 'tests/db/**', 'tests/fixtures/comfyui-workflow.json', 'tests/fixtures/synthetic-gradient.jpg', 'rose-image-metadata.js', '.github/workflows/image-generation.yml']
+    paths: ['workers/**', 'database/image_generation_*.sql', 'database/executive_*.sql', 'tests/image-worker*', 'tests/db/**', 'tests/fixtures/comfyui-workflow.json', 'tests/fixtures/synthetic-gradient.jpg', 'rose-image-metadata.js', '.github/workflows/image-generation.yml']
 permissions:
   contents: read
 jobs:
   image-worker:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17
@@ -35,6 +35,12 @@ jobs:
           PGPORT: '5432'
           PGUSER: postgres
       - run: bash tests/db/image-release-checks.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      # The runbook's own SQL and the packed Edge Function, over the released database files with live data.
+      - run: npm install --no-save --no-audit --no-fund deno@2.9.10 && DENO="$PWD/node_modules/.bin/deno" bash tests/db/image-production.sh
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'

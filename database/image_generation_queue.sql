@@ -1,7 +1,8 @@
 -- Private, automatic queue for AI campaign images. OPTIONAL: nothing in the website or the release needs it.
 -- Apply as "postgres" after executive_publication_release.sql (the version with image types). Reverse with
--- image_generation_queue_rollback.sql. While it is applied, executive_publication_verify.sql shows two STOP rows, for the
--- trigger rose_image_asset_source and the Storage rules rose_image_worker_*. See workers/image-generation/README.md.
+-- image_generation_queue_rollback.sql. executive_publication_verify.sql knows this file: it must still say PASS, with
+-- the queue applied or rolled back. After any change here run: bash tests/db/rehearsal-checks.sh --rebuild
+-- Nothing runs by itself until image_generation_schedule.sql is applied. See workers/image-generation/RUNBOOK.md.
 --
 -- FLOW: the Executive worker prepares a campaign's brief and assigns its image task. When the image worker asks
 -- for work, each such campaign that the standing permissions allow becomes ONE request, built from the
@@ -199,15 +200,23 @@ declare t text:=lower(public.rose_exec_plain_text(p_address)); begin
 create or replace function public.rose_image_host_matches(p_host text,p_rule text) returns boolean language sql immutable set search_path=pg_catalog,pg_temp as $$
  select coalesce(p_host=p_rule or right(p_host,length(p_rule)+1)='.'||p_rule,false) $$;
 -- Affiliate and short-link services. A link on one says nothing about the real shop, so it never gets a rule or an
--- image. This is the only list; it holds well-known services, and one that is missing cannot be recognised.
+-- image. This is the only list; it holds well-known services, and one that is missing cannot be recognised by name.
 create or replace function public.rose_image_link_service(p_host text) returns boolean language sql immutable set search_path=pg_catalog,pg_temp as $$
- select exists(select 1 from unnest(array['shopmy.us','ltk.com','liketk.it','liketoknow.it','shopltk.com','rstyle.me','amzn.to','a.co','bit.ly','tinyurl.com','t.co','goo.gl','linktr.ee','shop-links.co',
-  'skimresources.com','redirectingat.com','linksynergy.com','shareasale.com','awin1.com','anrdoezrs.net','dpbolvw.net','jdoqocy.com','kqzyfj.com','tkqlhc.com','pxf.io','sjv.io','sovrn.co']) x where public.rose_image_host_matches(p_host,x)) $$;
+ select exists(select 1 from unnest(array['shopmy.us','ltk.com','liketk.it','liketoknow.it','shopltk.com','rstyle.me','shopstyle.it','geni.us','howl.link','howl.me','narrativ.com','prf.hn','avantlink.com','magik.ly','fave.co','mavely.app','mavely.com',
+  'amzn.to','a.co','bit.ly','bitly.com','tinyurl.com','t.co','goo.gl','ow.ly','buff.ly','rebrand.ly','cutt.ly','is.gd','t.ly','lnk.to','shorturl.at','linktr.ee','linkin.bio','beacons.ai','app.link','onelink.me','page.link',
+  'shop-links.co','skimresources.com','skimlinks.com','redirectingat.com','viglink.com','sovrn.co','digidip.net','linksynergy.com','shareasale.com','shrsl.com','awin1.com','zenaps.com','tidd.ly',
+  'anrdoezrs.net','dpbolvw.net','jdoqocy.com','kqzyfj.com','tkqlhc.com','emjcd.com','dotomi.com','pxf.io','sjv.io','7eer.net','evyy.net','ojrq.net','flexlinkspro.com','flexlinks.com','pepperjamnetwork.com',
+  'pntra.com','pntrs.com','pntrac.com','gopjn.com','pjtra.com','pjatr.com','webgains.com','tradedoubler.com']) x where public.rose_image_host_matches(p_host,x)) $$;
+-- The same for a whole address: also true when another web address travels inside it, which is how services that are
+-- not on the list pass people on. A short link of an unknown service still looks like a shop.
+create or replace function public.rose_image_forwards(p_address text) returns boolean language sql immutable set search_path=pg_catalog,pg_temp as $$
+ select public.rose_image_link_service(public.rose_image_host_key(p_address)) or coalesce(regexp_replace(public.rose_exec_plain_text(p_address),'^[a-z]+:[/\\]*[^/\\?#]*','','i') ~* '(https?|ftp)(:|%(25)*3a)([/\\]|%(25)*(2f|5c)){1,}|[=/](www[.]|%(25)*2f%(25)*2f)',false) $$;
 -- Endings shared by unrelated shops, such as co.uk: a rule for one would cover them all. Also a short list, not the
 -- complete public one; the products listed when a rule is saved show what it really covers.
 create or replace function public.rose_image_shared_suffix(p_host text) returns boolean language sql immutable set search_path=pg_catalog,pg_temp as $$
- select coalesce(p_host ~ '^(co|com|net|org|gov|ac|edu|or|ne)[.][a-z]{2}$' or p_host in ('me.uk','ltd.uk','plc.uk','myshopify.com','square.site','wixsite.com','squarespace.com','bigcartel.com','mybigcommerce.com',
-  'wordpress.com','blogspot.com','github.io','vercel.app','netlify.app','pages.dev','workers.dev','web.app','herokuapp.com'),false) $$;
+ select coalesce(p_host ~ '^(co|com|net|org|gov|gob|gouv|ac|edu|or|ne|go|gen|web|biz|info|firm|store|shop|ltd|plc|me|nom|mil|sch|asn|id|ind|res|tv|pro|name|press|art|blog|eco)[.][a-z]{2}$'
+  or p_host ~ '^(uk|us|eu|de|gb|br|cn|jp|jpn|kr|mex|ru|sa|se|za|africa|qc|hu|no|co)[.](com|net|org)$' or p_host in ('myshopify.com','shopify.com','square.site','weebly.com','wixsite.com','wix.com','squarespace.com','bigcartel.com','mybigcommerce.com','etsy.com','storenvy.com','ecwid.com','company.site','carrd.co','webflow.io',
+  'wordpress.com','blogspot.com','github.io','vercel.app','netlify.app','pages.dev','workers.dev','web.app','firebaseapp.com','herokuapp.com','framer.website','glitch.me'),false) $$;
 -- The brand saved for a product, or null. The catalog also knows brands that are not saved with older products.
 create or replace function public.rose_image_maker(p_product uuid,p_catalog jsonb) returns text language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
  select public.rose_image_brand_key(public.rose_catalog_meta(p_product,p_catalog)->>'brand') $$;
@@ -289,12 +298,14 @@ declare c public.rose_exec_campaigns; p public.shopping_offers; e public.rose_im
  if not public.rose_exec_offer_available(to_jsonb(p)) or not coalesce(public.rose_exec_try_same_product(c.product,p),false) then why:=why||'product_changed'::text; end if;
  if not exists(select 1 from public.rose_exec_tasks t where t.campaign_id=c.id and t.kind='creative' and t.status='done') then why:=why||'brief'::text; end if;
  if not exists(select 1 from public.rose_exec_tasks t join public.rose_exec_agents a on a.id=t.agent_id and a.active and a.capability='image' where t.campaign_id=c.id and t.kind='image') then why:=why||'image_agent'::text; end if;
- select * into e from public.rose_image_engines where enabled and (id=p_engine or (p_engine is null and automatic)); if not found then why:=why||'engine'::text; end if;
+ select * into e from public.rose_image_engines where enabled and (id=p_engine or (p_engine is null and kind<>'test')) order by automatic desc,id limit 1; if not found then why:=why||'engine'::text; end if;
  maker:=public.rose_image_maker(c.product_id,c.product->'catalog'); host:=public.rose_image_host_key(c.product->>'url');
  select coalesce(bool_and(r.ai_images),false),coalesce(bool_and(r.people),false),count(*) filter(where r.kind='brand'),count(*) filter(where r.kind='retailer') into ai,people,brands,shops
-  from public.rose_image_brand_rules r where (r.kind='brand' and r.key=maker) or (r.kind='retailer' and public.rose_image_host_matches(host,r.key));
+  from public.rose_image_brand_rules r where (r.kind='brand' and r.key=maker) or (r.kind='retailer' and public.rose_image_host_matches(host,r.key)
+   -- A yes saved before an ending or service was on these lists no longer counts. A no still does.
+   and not (r.ai_images and (public.rose_image_shared_suffix(r.key) or public.rose_image_link_service(r.key))));
  if brands=0 then why:=why||'brand_rule_missing'::text; end if;
- if public.rose_image_link_service(host) then why:=why||'real_retailer_unknown'::text; elsif shops=0 then why:=why||'retailer_rule_missing'::text; end if;
+ if public.rose_image_forwards(c.product->>'url') then why:=why||'real_retailer_unknown'::text; elsif shops=0 then why:=why||'retailer_rule_missing'::text; end if;
  if brands+shops>0 and not ai then why:=why||'brand_forbids_ai'::text; end if;
  select * into product from public.rose_image_references r where r.role='product' and r.product_id=c.product_id and r.withdrawn_at is null;
  if not public.rose_image_reference_ok(product) then why:=why||'product_reference'::text; end if;
@@ -303,7 +314,7 @@ declare c public.rose_exec_campaigns; p public.shopping_offers; e public.rose_im
   and (e.kind is distinct from 'cloudflare' or coalesce((select l.likeness_transfer from public.rose_image_limits l where l.provider='cloudflare'),false));
  if coalesce(e.max_references,0)<(case when people then 2 else 1 end) then why:=why||'engine_references'::text; end if;
  -- The publishing rules link every artwork to one saved likeness, even when it is not used.
- gate:=case when people then person.asset_id else (select a.id from public.rose_exec_assets a join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=a.object_path where a.kind='likeness' order by a.created_at,a.id limit 1) end;
+ gate:=case when people then person.asset_id else (select a.id from public.rose_exec_assets a join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=a.object_path where a.kind='likeness' order by a.created_at desc,a.id limit 1) end;
  if gate is null then why:=why||'saved_likeness'::text; end if;
  if cardinality(why)>0 then return jsonb_build_object('allowed',false,'reasons',to_jsonb(why)); end if;
  -- Retailer text is data: shortened, without links, and placed before the rules so that the rules come last.
@@ -539,6 +550,26 @@ declare j public.rose_image_jobs; o storage.objects; asset uuid; cid uuid; clean
  perform public.rose_image_log(j,case when asset is null then 'test_completed' when hang then 'draft_attached' else 'draft_saved' end,clean||jsonb_build_object('path',j.result_path,'asset',asset));
  return jsonb_build_object('status','succeeded','asset_id',asset,'attached',hang,'repeated',false);
 end $$;
+
+-- Every five minutes, run by pg_cron as the owner (image_generation_schedule.sql). The database decides here whether
+-- there is anything to do; only then is the worker woken. The message holds no job, product or picture, and all that
+-- its key allows is to ask the worker to look for work.
+create or replace function public.rose_image_wake() returns text language plpgsql security invoker set search_path=pg_catalog,pg_temp as $$
+declare address text; key text; begin
+ if (select paused from public.rose_exec_settings where id) then return 'paused'; end if;
+ if not exists(select 1 from public.rose_image_engines where enabled and kind='cloudflare') then return 'engine_off'; end if;
+ if not exists(select 1 from public.rose_image_workers where active) then return 'no_worker'; end if;
+ perform public.rose_image_recover();
+ if exists(select 1 from public.rose_image_limits where provider='cloudflare' and stopped_until>clock_timestamp()) then return 'stopped'; end if;
+ perform public.rose_image_assign();
+ if exists(select 1 from public.rose_image_jobs where status='running') then return 'busy'; end if;
+ if not exists(select 1 from public.rose_image_jobs j join public.rose_image_engines e on e.id=j.engine_id and e.enabled and e.kind='cloudflare' where j.status='queued' and j.next_attempt_at<=clock_timestamp()) then return 'idle'; end if;
+ select decrypted_secret into address from vault.decrypted_secrets where name='rose_image_worker_url';
+ select decrypted_secret into key from vault.decrypted_secrets where name='rose_image_worker_key';
+ if coalesce(address,'') !~ '^https://[a-z0-9]{20}[.]supabase[.]co/functions/v1/rose-image-worker$' or coalesce(key,'') !~ '^[A-Za-z0-9_-]{43,100}$' then
+  raise exception 'The worker address or key in Vault is missing or malformed'; end if;
+ perform net.http_post(url:=address,body:='{}'::jsonb,headers:=jsonb_build_object('content-type','application/json','x-rose-worker-key',key),timeout_milliseconds:=10000);
+ return 'called'; end $$;
 
 -- Storage rule: a worker may add one file at its job's path, and read only that file and that job's references.
 create or replace function public.rose_image_object_allowed(p_name text,p_write boolean) returns boolean language sql stable security definer set search_path=pg_catalog,pg_temp as $$

@@ -78,7 +78,7 @@ test('time limits, stopping, changed products and mismatched engines are reporte
 });
 test('the program opens no port, signs in again when needed and logs nothing private',async t=>{
  const seen=[];let signs=0,claims=0;const server=http.createServer(async(q,r)=>{const b=await body(q);seen.push(q.url);r.setHeader('content-type','application/json');
-  if(q.url.startsWith('/auth')){signs++;return r.end(JSON.stringify({access_token:'TOKEN-SECRET-'+signs}))}
+  if(q.url.startsWith('/auth/v1/logout')){r.statusCode=204;return r.end()}if(q.url.startsWith('/auth')){signs++;return r.end(JSON.stringify({access_token:'TOKEN-SECRET-'+signs}))}
   if(q.url.endsWith('claim')){if(!claims++){r.statusCode=401;return r.end('{}')}return r.end(JSON.stringify({...job(),prompt:'PRIVATE PROMPT',token:'LEASE-SECRET',result_path:'PRIVATE-PATH/x.png'}))}
   if(q.url.startsWith('/storage')){r.statusCode=400;return r.end('{"statusCode":"409","error":"Duplicate","message":"PRIVATE-PATH"}')}
   if(q.url.endsWith('complete')){assert.equal(JSON.parse(b).p_result.seed,1);return r.end('{"status":"succeeded"}')}r.end('"running"')});
@@ -86,7 +86,7 @@ test('the program opens no port, signs in again when needed and logs nothing pri
  const run=(env,pre=[])=>new Promise(done=>{const p=spawn(process.execPath,[...pre,program,'--once'],{env:{PATH:process.env.PATH,...env}});let out='';p.stdout.on('data',x=>out+=x);p.stderr.on('data',x=>out+=x);p.on('close',status=>done({status,out}))});
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rose-'));t.after(()=>fs.rmSync(dir,{recursive:true}));const trap=path.join(dir,'trap.cjs');fs.writeFileSync(trap,"require('net').Server.prototype.listen=()=>{console.log('LISTENED')}");
  const env={ROSE_API_URL:url,ROSE_API_KEY:'KEY-SECRET',ROSE_WORKER_EMAIL:'worker@example.test',ROSE_WORKER_PASSWORD:'PASS-SECRET',ROSE_IMAGE_ENGINE:'test'},{status,out}=await run(env,['-r',trap]);
- assert.equal(status,0,out);assert.match(out,/"event":"succeeded"/);assert.equal(signs,2);assert.doesNotMatch(out,/SECRET|PRIVATE|example|LISTENED/);
+ assert.equal(status,0,out);assert.match(out,/"event":"succeeded"/);assert.equal(signs,2);assert.equal(seen.at(-1),'/auth/v1/logout?scope=local');assert.doesNotMatch(out,/SECRET|PRIVATE|example|LISTENED/);
  const failed=await run({...env,ROSE_API_URL:'http://127.0.0.1:1'});assert.equal(failed.status,1);assert.doesNotMatch(failed.out,/SECRET|example/);
  const none=await run({});assert.equal(none.status,1);assert.match(none.out,/Missing settings/);
 });

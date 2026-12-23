@@ -11,6 +11,15 @@ const admin=async sql=>{const r=await as(ADMIN,sql);assert(r.ok,r.message);retur
 const mug=()=>encode(800,800,(x,y)=>{const body=x>=220&&x<=540&&y>=200+18*Math.sqrt(Math.max(0,1-((x-380)/160)**2))*-1&&y<=600+18*Math.sqrt(Math.max(0,1-((x-380)/160)**2)),ring=((x-545)/105)**2+((y-390)/125)**2,shade=1-Math.abs((x-330)/320)*.45;
  if(((x-380)/160)**2+((y-200)/18)**2<=1&&((x-380)/146)**2+((y-200)/12)**2<=1)return [18,78,82];if(body)return (y>=360&&y<=430?[245,245,240]:[24,140,146]).map(v=>v*shade|0);
  if(x>540&&ring<=1&&ring>=.5)return [20,120,126];return y>610?[226,222,214]:[240,238,232]});
+// With DENO=path: the packed Edge Function in Deno, woken once like the database would, instead of the Node program.
+async function edge(env,cloud){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'rose-edge-')),key=crypto.randomBytes(48).toString('base64url'),port=await new Promise(r=>{const s=require('node:net').createServer().listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>r(p))})}),pre=path.join(dir,'pre.mjs'),file=path.join(dir,'index.ts');let p;
+ let text=require('../../workers/image-generation/build.cjs').build();if(cloud)text=text.replace("'https://api.cloudflare.com'",`'${cloud.url}'`);fs.writeFileSync(file,text);fs.writeFileSync(pre,"globalThis.EdgeRuntime={waitUntil:p=>{p.then(()=>console.log('BACKGROUND DONE'))}};");
+ const proxy=env.HTTPS_PROXY||env.https_proxy,hosts=['127.0.0.1:'+port,new URL(env.ROSE_API_URL).host,cloud?new URL(cloud.url).host:'api.cloudflare.com',...(proxy?[new URL(proxy).host]:[])];
+ try{return await new Promise((done,no)=>{let out='',asked=false;const late=setTimeout(()=>no(Error('The function did not finish')),150000);
+  p=spawn(process.env.DENO,['run','--no-check','--no-prompt','--no-remote','--preload',pre,'--allow-env=SUPABASE_URL,ROSE_API_KEY,ROSE_WORKER_EMAIL,ROSE_WORKER_PASSWORD,ROSE_WORKER_KEY,CLOUDFLARE_ACCOUNT_ID,CLOUDFLARE_API_TOKEN','--allow-net='+hosts,file],{env:{...env,HOME:dir,NO_COLOR:'1',DENO_NO_UPDATE_CHECK:'1',DENO_SERVE_ADDRESS:'tcp:127.0.0.1:'+port,SUPABASE_URL:env.ROSE_API_URL,ROSE_WORKER_KEY:key,...(env.NODE_EXTRA_CA_CERTS?{DENO_CERT:env.NODE_EXTRA_CA_CERTS}:{})}});
+  const more=x=>{out+=x;if(!asked&&/Listening/.test(out)){asked=true;fetch('http://127.0.0.1:'+port,{method:'POST',headers:{'x-rose-worker-key':key}}).then(r=>r.status===202||no(Error('The function answered '+r.status)),no)}if(/BACKGROUND DONE/.test(out)){clearTimeout(late);done(out.split('\n').filter(l=>l.startsWith('{')))}};p.stdout.on('data',more);p.stderr.on('data',more);p.on('exit',()=>no(Error('The function ended early')))})}
+ finally{p?.kill('SIGKILL');fs.rmSync(dir,{recursive:true,force:true})}}
 (async()=>{let cloud;try{
  // The limit covers every live run for the account. A line that cannot be read counts as the whole limit.
  const book=process.env.ROSE_LEDGER,before=fs.readFileSync(book,'utf8').split('\n').filter(Boolean).reduce((n,l)=>{const v=Number(l.split(' ')[1]);return n+(v>=0?v:CAP)},0);assert(before+COST<=CAP,'The 1,000 neuron limit for live tests is used up');
@@ -27,7 +36,7 @@ const mug=()=>encode(800,800,(x,y)=>{const body=x>=220&&x<=540&&y>=200+18*Math.s
  else{Object.assign(env,{CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:process.env.CLOUDFLARE_API_TOKEN});for(const k of ['HTTPS_PROXY','https_proxy','NODE_EXTRA_CA_CERTS'])if(process.env[k])env[k]=process.env[k];if(process.env.HTTPS_PROXY||process.env.https_proxy)Object.assign(env,{NODE_USE_ENV_PROXY:'1',NO_PROXY:'127.0.0.1,localhost'})}
  // Written down in full before the call and never taken back, even if this run is stopped or fails.
  const f=fs.openSync(book,'a');fs.writeSync(f,started+' '+COST+(rehearse?' rehearsal':'')+'\n');fs.fsyncSync(f);fs.closeSync(f);
- const log=await new Promise(done=>{const p=spawn(process.execPath,[...pre,path.join(root,'workers/image-generation/worker.cjs'),'--once'],{env});let t='';p.stdout.on('data',x=>t+=x);p.stderr.on('data',x=>t+=x);p.on('close',()=>done(t.trim().split('\n').filter(Boolean)))});
+ const log=process.env.DENO?await edge(env,cloud):await new Promise(done=>{const p=spawn(process.execPath,[...pre,path.join(root,'workers/image-generation/worker.cjs'),'--once'],{env});let t='';p.stdout.on('data',x=>t+=x);p.stderr.on('data',x=>t+=x);p.on('close',()=>done(t.trim().split('\n').filter(Boolean)))});
  const spent=Number(db('select coalesce(sum(neurons),0) from rose_image_usage'));
  const job=JSON.parse(db(`select coalesce((select row_to_json(j) from rose_image_jobs j where campaign_id='${campaign}'),'{}')`)),asset=job.asset_id?JSON.parse(db(`select row_to_json(a) from rose_exec_assets a where id='${job.asset_id}'`)):null;
  // Give it everything else publishing needs, so that the missing human review is the only thing in the way.

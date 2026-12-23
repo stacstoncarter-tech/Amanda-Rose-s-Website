@@ -22,6 +22,8 @@ function client({url,key,email,password,timeout=30000,retryWait=1000}){
   const v=await r.json().catch(()=>undefined);if(!r.ok)throw new ApiError(r.status,v?.code==='55000');if(v===undefined)throw new ApiError(0);return v};
  const object=p=>'/storage/v1/object/'+p.split('/').map(encodeURIComponent).join('/');
  return {
+  // Ends the sign-in, so that finished runs do not pile up as open sessions.
+  close:async()=>{if(token)try{await (await send('/auth/v1/logout?scope=local',{method:'POST',headers:{apikey:key,authorization:'Bearer '+token}})).body?.cancel()}catch{}token=undefined},
   claim:body=>post('rose_image_claim',body),rpc:(name,body)=>steady(()=>post(name,body)),
   upload:(path,bytes)=>steady(async()=>{const r=await call(object('rose-executive-assets/'+path),{method:'POST',headers:{'content-type':'image/png','x-upsert':'false'},body:bytes});
    const v=await r.json().catch(()=>null);
@@ -81,7 +83,7 @@ async function main(env,args){
  do{let state;try{state=await runOnce({api,adapter,log,signal:stop.signal});wait=15000}catch(e){state='offline';wait=Math.min(wait*2,300000);log({event:'offline',code:e.status??'error'})}
   if(args.includes('--once')){if(state==='offline')process.exitCode=1;break}
   if(state==='idle'||state==='offline')await pause(wait,stop.signal)}while(!stop.signal.aborted);
- log({event:'stopped'});
+ await api.close();log({event:'stopped'});
 }
 if(require.main===module)main(process.env,process.argv.slice(2)).catch(e=>{console.error(e instanceof Error&&/^(Missing settings|Set |Only the official|COMFYUI_URL|ROSE_API_URL|The workflow)/.test(e.message)?e.message:'The image worker could not start');process.exitCode=1});
 module.exports={client,runOnce};

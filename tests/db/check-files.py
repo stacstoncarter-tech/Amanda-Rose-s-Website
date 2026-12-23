@@ -404,6 +404,7 @@ checks(n,item,result,detail) as (
  union all select 41,'Approvals cleared by the migration','NOTE',coalesce(v,'?')||' campaign(s); old values are in the activity log as review_gate_reset' from val where k='cleared'
 {RECROWS} union all select * from sec)
 """
-v=v.replace('@STAGE@',' after this release').replace('@EXP@',lines('exp-post'))
+v=v.replace('@STAGE@',' after this release').replace('@EXP@',lines('exp-post')+',\n -- The optional image queue: expected exactly while it is applied (its rollback drops this index).\n'+lines('exp-queue'))
+v=v.replace(lines('fn-ops'),lines('fn-ops')+',\n'+lines('fn-queue'))
 v+=TAIL%'The release is healthy only on PASS'
 open(OUT+'executive_publication_verify.sql','w',encoding='utf-8').write(v)

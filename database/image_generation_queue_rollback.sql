@@ -1,9 +1,16 @@
--- Reverses image_generation_queue.sql. Stop the worker first.
+-- Reverses image_generation_queue.sql and image_generation_schedule.sql. A picture being made at that moment is not
+-- saved; its file stays private and unused.
 -- Drafts already attached stay attached as type 'ai', but nothing then stops an administrator changing that type.
 -- The history is kept, readable by administrators and still protected; the tables are removed only if nothing was
 -- ever recorded. Sending likeness photos to the provider is switched off and stays off if the queue is applied again.
 begin;
 set local lock_timeout='3s';
+do $$ begin
+ if to_regclass('cron.job') is not null then
+  if exists(select 1 from cron.job where jobname='rose-image-worker') then perform cron.unschedule('rose-image-worker'); end if; end if;
+end $$;
+-- executive_publication_verify.sql expects the queue's rules and trigger exactly while this index exists.
+drop index if exists public.rose_image_jobs_ready_idx;
 drop policy if exists rose_image_worker_insert on storage.objects;
 drop policy if exists rose_image_worker_read on storage.objects;
 drop trigger if exists rose_image_asset_source on public.rose_exec_assets;

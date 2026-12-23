@@ -1,0 +1,211 @@
+# Image worker: production runbook
+
+**NOT APPLIED and NOT DEPLOYED. Nothing here is approved by being written down.** Every step marked **Owner** needs Stacston's own approval first. Use the files of one named commit throughout.
+
+The SQL blocks below are run word for word by `tests/db/image-production.sh` on a disposable database that already has the released gate and release files, with live data. That does not prove a hosted Supabase project behaves the same.
+
+## Who does what
+
+| Who | Does |
+|---|---|
+| Owner | Approves steps A, D, F and H, one at a time. Confirms the Cloudflare plan and terms. Looks at the first image |
+| Mac session | Everything on the live project: backup, SQL, worker account, secrets, function |
+| Cloud session | Prepares the commit, reads the results, never holds production keys |
+
+`<angle brackets>` mark what to fill in. Never put an ID, address, password, key or token into this repository, a pull request or a chat.
+
+## How it runs
+
+Every five minutes `pg_cron` asks the database whether an image is due. Only then does the database wake a Supabase Edge Function. The function signs in as the worker account, makes at most one picture through Cloudflare, stores it privately as an unreviewed AI draft, signs out and ends. No computer has to be on. Why this way: see "Where the worker runs" in `README.md`.
+
+## Before starting
+
+- The website release is finished and stable, and `executive_publication_verify.sql` says `PASS`.
+- **A likeness is already saved.** Publishing links every artwork to one, so without it the reason is `saved_likeness` and nothing is made. The photo itself is not sent: `likeness_transfer` stays off.
+- Read-only check. All four must be true:
+
+```sql step=extensions
+select to_regclass('cron.job') is not null as pg_cron,exists(select 1 from pg_proc where pronamespace=to_regnamespace('net') and proname='http_post') as pg_net,
+ to_regclass('vault.decrypted_secrets') is not null as vault,exists(select 1 from public.rose_exec_assets where kind='likeness') as saved_likeness;
+```
+
+If `pg_net` is false, turning it on is part of approval A.
+
+## A. Database — Owner approves
+
+1. Take a backup and restore it somewhere, as in `EXECUTIVE_PUBLICATION_RUNBOOK.md`.
+2. Run `database/executive_publication_verify.sql` with the confirmed codes. It must say `PASS`. Save the `RECORD` rows.
+3. Run `database/image_generation_queue.sql`, the whole file at once. It waits at most three seconds for a lock; if it says so, run it again.
+4. Run the verify file **from the same commit** again. It must still say `PASS`: that version knows the queue. The older version shows two `STOP` rows for the queue's trigger and file rules. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
+5. Run `database/image_generation_status.sql`. Expect `LOOK` for one reason only: no worker account yet. The engine is off.
+
+Nothing can be made yet.
+
+## B. Worker account
+
+1. In Supabase, Authentication, add a user with an e-mail address the owner controls and a random password of 40 characters or more. Confirm it there. It is used for nothing else.
+2. Register it. One row must come back:
+
+```sql step=worker
+insert into public.rose_image_workers(user_id,label) select u.id,'Image worker' from auth.users u
+ where u.email='<worker e-mail>' and not exists(select 1 from public.shop_admins a where a.user_id=u.id) returning label;
+```
+
+**Never** add this account to `shop_admins`.
+
+## C. Secrets and function
+
+1. Make a wake-up key: `openssl rand -base64 48 | tr '+/' '-_'`.
+2. In Supabase, Edge Functions, Secrets, save these six. `SUPABASE_URL` is already there.
+
+| Name | Value |
+|---|---|
+| `ROSE_API_KEY` | the project's publishable key |
+| `ROSE_WORKER_EMAIL`, `ROSE_WORKER_PASSWORD` | the account from B |
+| `ROSE_WORKER_KEY` | the wake-up key |
+| `CLOUDFLARE_ACCOUNT_ID` | 32 characters |
+| `CLOUDFLARE_API_TOKEN` | a **new** token with Workers AI permission only. Any token that was ever pasted into a chat must be deleted in Cloudflare, not reused |
+
+3. In Supabase, Vault, save `rose_image_worker_url` (`https://<project>.supabase.co/functions/v1/rose-image-worker`) and `rose_image_worker_key` (the same wake-up key). Use the Vault page, not SQL, so that they do not end up in a query history.
+4. Build and deploy from the named commit. Compare the printed SHA-256 with the one the cloud session reports for that commit:
+
+```
+node workers/image-generation/build.cjs /tmp/rose-function && cd /tmp/rose-function
+supabase functions deploy rose-image-worker --no-verify-jwt --use-api --project-ref <project>
+```
+
+`--no-verify-jwt` is needed because the database calls it with the wake-up key instead of a sign-in. Without that key it answers 401 and does nothing. Check: `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<project>.supabase.co/functions/v1/rose-image-worker` must print `401`.
+
+## D. Allow exactly one image — Owner approves
+
+The owner confirms in writing that the Cloudflare account is on **Workers Free** and that the terms in `README.md` were read. Then, with their words and the date:
+
+```sql step=engine
+update public.rose_image_limits set daily_neurons=110 where provider='cloudflare';
+update public.rose_image_engines set commercial_use=true,enabled=true,automatic=false,
+ free_plan_confirmation='<who confirmed the Free plan, how and when>',terms_confirmation='<who read the terms, and when>' where id='cloudflare-klein-4b' returning id,enabled,automatic;
+```
+
+110 neurons is one image. The database refuses a second one that day.
+
+## E. One made-up product
+
+1. Create it as a draft, so that the shop never shows it:
+
+```sql step=product
+insert into public.shopping_offers(name,category,url,image,description,status,catalog) values('TEST made-up teal mug','home','https://shop.example.com/made-up-mug','https://example.com/i.png',
+ 'Made-up test product: a plain cylindrical teal mug with one wide white band around the middle and one handle.','draft','{"brand":"Made-up Brand"}') returning id;
+```
+
+2. Wait for the Executive worker's next run (five minutes). It prepares the campaign by itself.
+3. Upload the drawn mug picture to `rose-executive-assets`, as `generation-references/<random UUID>.png`. It must be at most 5 megapixels and show no real product or person. Check it; `plain_md5` must be true. If it is false, the upload was made in parts: delete the file and upload it in one normal request.
+
+```sql step=upload
+select btrim(metadata->>'eTag','"') ~ '^[0-9a-f]{32}$' as plain_md5,metadata->>'mimetype' as type,metadata->>'size' as size from storage.objects
+ where bucket_id='rose-executive-assets' and name='generation-references/<picture>.png';
+```
+
+4. Give the permissions. There is no page for this yet, so it runs in the owner's name: only after the owner approved these exact words, and the notes must say so. The last line must show `"allowed": true` and `"subject": "no_person"`.
+
+```sql step=permissions
+begin;
+select set_config('request.jwt.claim.sub','<owner user ID>',true);
+select public.rose_image_authorize_reference('product',(select id from public.shopping_offers where name='TEST made-up teal mug'),'generation-references/<picture>.png',null,
+ '{"rights":true,"exact_product":true,"no_person":true,"provider_transfer":true}','Drawn picture of a made-up mug. Approved by the owner on <date>');
+select public.rose_image_set_brand_rule('brand','Made-up Brand',true,false,'Made-up test brand. Approved by the owner on <date>');
+select public.rose_image_set_brand_rule('retailer','shop.example.com',true,false,'Made-up test shop. Approved by the owner on <date>');
+select public.rose_image_outlook(c.id) from public.rose_exec_campaigns c join public.shopping_offers o on o.id=c.product_id where o.name='TEST made-up teal mug';
+commit;
+```
+
+## F. The first image — Owner approves
+
+```sql step=request
+begin;
+select set_config('request.jwt.claim.sub','<owner user ID>',true);
+select public.rose_image_request('first-image-<date>',c.id,1,'cloudflare-klein-4b') from public.rose_exec_campaigns c join public.shopping_offers o on o.id=c.product_id where o.name='TEST made-up teal mug';
+commit;
+select public.rose_image_wake();
+```
+
+The last answer must be `called`. After a minute:
+
+```sql step=result
+select j.status,j.error_code,j.attempts,j.neurons_reserved,a.image_type,j.attached,(select count(*) from public.rose_exec_reviews r where r.campaign_id=j.campaign_id) as reviews,
+ (select t.reason from public.rose_exec_tasks t where t.campaign_id=j.campaign_id and t.kind='image') as image_task
+ from public.rose_image_jobs j left join public.rose_exec_assets a on a.id=j.asset_id order by j.created_at desc limit 1;
+```
+
+Expect `succeeded`, no code, 1 attempt, `ai`, attached, 0 reviews.
+
+## G. Checks after the first image
+
+- [ ] The owner opens the picture in Creative Production. It is labelled AI and unreviewed
+- [ ] The product is still a draft, and nothing was published
+- [ ] `database/image_generation_status.sql`: `PASS` or `NOTE` in every row, 110 neurons
+- [ ] Cloudflare's dashboard, Workers AI: about 110 neurons today, plan Workers Free, no charge
+- [ ] `database/executive_publication_verify.sql`: `PASS`
+- [ ] Edge Function log: only events, numbers and codes. No address, prompt, key or name
+
+Then retire the test. The worker archives the campaign on its next run. History stays.
+
+```sql step=retire
+update public.rose_image_engines set enabled=false where id='cloudflare-klein-4b';
+update public.rose_image_references set withdrawn_at=clock_timestamp() where role='product' and withdrawn_at is null and product_name='TEST made-up teal mug';
+update public.shopping_offers set category='codes' where name='TEST made-up teal mug' and status='draft';
+```
+
+## H. Automatic operation — Owner approves
+
+1. For each real product: an exact picture with rights, a brand rule and a retailer rule, as in E. No rule means no image.
+2. Start with five images a day:
+
+```sql step=automatic
+update public.rose_image_limits set daily_neurons=550 where provider='cloudflare';
+update public.rose_image_engines set enabled=true,automatic=true where id='cloudflare-klein-4b' returning id;
+```
+
+3. Run `database/image_generation_schedule.sql`.
+
+## Watching it
+
+Run `database/image_generation_status.sql` daily for the first week, then weekly. `STOP` means: use the stop switch, then find out why. Also:
+
+- Schedule: `select status,return_message,start_time from cron.job_run_details where command like '%rose_image_wake%' order by start_time desc limit 5;`
+- Answers of the function: `select status_code,error_msg,created from net._http_response order by created desc limit 5;` 202 is right, 401 means that the two wake-up keys differ, 500 that a setting is missing.
+- Cloudflare's dashboard: neurons and plan, weekly.
+- Waiting requests with status `called` every five minutes but no progress: the function cannot sign in. Look at its log.
+
+## Stop switches
+
+| How fast | What | Effect |
+|---|---|---|
+| Next step of the worker | the block below | No new call. A call already made is counted, and its picture is not used |
+| Same, from the website | Pause in Executive Command Center | Also stops the Executive worker. A picture already paid for is still saved as a draft |
+| Without the database | Delete the Cloudflare token | Every call fails at once |
+
+```sql step=stop
+update public.rose_image_engines set enabled=false where kind='cloudflare';
+update public.rose_image_workers set active=false;
+```
+
+To stop waking it as well: `select cron.unschedule('rose-image-worker');`
+
+## Rollback
+
+1. Stop, as above.
+2. Run `database/image_generation_queue_rollback.sql`. It also removes the schedule. Without history the tables go too; with history they stay, readable by administrators only.
+3. Run `database/executive_publication_verify.sql`: `PASS`.
+4. Delete the function and its six secrets, the two Vault secrets, the worker account and the Cloudflare token.
+
+Drafts that are already attached stay, typed AI. Live campaigns are not touched. The queue can be applied again later.
+
+## Replacing a secret
+
+| Secret | How | Meanwhile |
+|---|---|---|
+| Cloudflare token | Make a new one, save it in the function's secrets, delete the old one | A refused token stops calls for an hour. To go on sooner: `update public.rose_image_limits set stopped_until=null,stop_reason=null;` |
+| Worker password | Set a new one in Authentication, then in the function's secrets | Requests wait; no attempt is used |
+| Wake-up key | Save the new one in the function's secrets, then in Vault | Answers 401 until both match |
+
+Replace all three at once if anyone who should not have seen one has, and at least yearly.

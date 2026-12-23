@@ -12,6 +12,7 @@ const files=new Map(),hooks={};
 const put=(name,data,type='image/png')=>`insert into storage.objects(bucket_id,name,metadata) values('rose-executive-assets',${lit(name)},${lit({eTag:'"'+crypto.createHash('md5').update(data).digest('hex')+'"',size:data.length,mimetype:type})})`;
 const gateway=http.createServer(async(q,r)=>{
  const data=await body(q),p=decodeURIComponent(new URL(q.url,'http://x').pathname),send=(s,v)=>{r.statusCode=s;r.setHeader('content-type','application/json');r.end(typeof v==='string'?v:JSON.stringify(v))},who=(q.headers.authorization||'').replace('Bearer ','')||null;
+ if(p==='/auth/v1/logout'){hooks.signedOut=(hooks.signedOut||0)+1;r.statusCode=204;return r.end()}
  if(p==='/auth/v1/token')return send(200,{access_token:users[JSON.parse(data).email]});
  if(p.startsWith('/storage/v1/object/')){let n=p.slice(19).replace('authenticated/','').replace('rose-executive-assets/','');
   if(q.method==='POST'){await hooks.upload?.(n);const x=await as(who,put(n,data));if(!x.ok)return send(400,{statusCode:x.state==='23505'?'409':'403'});files.set(n,data);if(hooks.dropUpload){hooks.dropUpload=false;return r.destroy()}return send(200,{})}
