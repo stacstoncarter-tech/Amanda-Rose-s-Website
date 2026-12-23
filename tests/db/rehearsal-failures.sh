@@ -31,7 +31,7 @@ print(len(out)-2)
 PY
 }
 old=${pre}_old; gated=${pre}_gated; new=${pre}_new; ungated=${pre}_ungated
-make "$old"; base "$old" $CORE $LEDGER; psql -X -q -U postgres -d "$old" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1; pause "$old"
+make "$old"; base "$old" $CORE $LEDGER; confirm "$old"; psql -X -q -U postgres -d "$old" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1; pause "$old"
 make "$gated" "$old"; own "$gated" -f $GATE; make "$new" "$gated"; own "$new" -f $REL; make "$ungated" "$new"; own "$ungated" -f $UNREL
 declare -A S; for x in "$old" "$gated" "$new" "$ungated"; do S[$x]=$(shape "$x"); done
 # Can a visitor or an ordinary account reach something that this release creates and later closes?

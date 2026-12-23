@@ -54,8 +54,14 @@ create or replace function rehearsal.diff(a text,b text) returns setof text lang
 snap(){ su_ "$1" -c "select rehearsal.take('$2')" >/dev/null; }
 diff_(){ su_ "$1" -c "select rehearsal.diff('$2','$3')"; }
 sum_(){ snap "$1" now; su_ "$1" -c "select md5(string_agg(tbl||n||sum,'' order by tbl)) from rehearsal.sums where step='now'"; }
+# The rules on products, administrators and Supabase's own tables are not defined in this repository, so the
+# check files ask a person to confirm them. confirm does that once for the stand-in rules of supabase-stub.sql.
+codes="('')"
+confirm(){ codes="$codes$(raw "$1" "$PRE" | sed -nE "s/^REVIEW \\| .* \\| code ([0-9a-f]{12})\\. .*/,('\\1')/p" | tr -d '\n')"; }
+file(){ sed "s/^with confirmed(code) as (values ('')/with confirmed(code) as (values $codes/" "$1"; }
+raw(){ PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" own "$1" -F ' | ' -f "$2" 2>&1; }
 # First line of a check file: OVERALL and its result. Always run read only.
-check(){ PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" own "$1" -F ' | ' -f "$2" 2>&1; }
+check(){ file "$2" | PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" own "$1" -F ' | ' -f - 2>&1; }
 overall(){ check "$1" "$2" | head -1 | cut -d'|' -f1-1 | tr -d ' '; }
 # Storage and API roles, a stand-in cron schema, then the repository files in their documented order.
 base(){ local d="$1" f; shift

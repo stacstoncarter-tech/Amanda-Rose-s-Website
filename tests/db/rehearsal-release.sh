@@ -5,7 +5,7 @@
 # PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres bash tests/db/rehearsal-release.sh
 set -uo pipefail
 source "$(dirname "$0")/rehearsal-lib.sh"
-d=${pre}_main; make "$d"; base "$d" $CORE $LEDGER
+d=${pre}_main; make "$d"; base "$d" $CORE $LEDGER; confirm "$d"
 psql -X -q -U postgres -d "$d" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1
 echo "Files run as $OWNER"
 counts(){ su_ "$d" -c "select string_agg(tbl||' '||n||' '||left(sum,8),', ' order by tbl) from rehearsal.sums where step='$1' and tbl !~ 'rose_ops'"; }

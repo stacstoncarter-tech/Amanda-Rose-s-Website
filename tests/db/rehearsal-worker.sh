@@ -6,7 +6,7 @@
 set -uo pipefail
 source "$(dirname "$0")/rehearsal-lib.sh"
 old=${pre}_old; x=${pre}_x
-make "$old"; base "$old" $CORE $LEDGER; psql -X -q -U postgres -d "$old" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1
+make "$old"; base "$old" $CORE $LEDGER; confirm "$old"; psql -X -q -U postgres -d "$old" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1
 before=$(shape "$old")
 make "$x" "$old"; editor "$x" $GATE >/dev/null; gated=$(shape "$x"); editor "$x" $REL >/dev/null; new=$(shape "$x"); drop "$x"
 # A worker run that stays open for $2 seconds after doing its work.
