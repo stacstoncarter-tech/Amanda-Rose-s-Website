@@ -17,7 +17,8 @@ const unescape=text=>text
  .replace(/&#x([0-9a-f]+);?/gi,(m,h)=>char(m,parseInt(h,16))).replace(/&#(\d+);?/g,(m,d)=>char(m,Number(d)))
  .replace(/&(sol|colon|period|num|quest|amp);/gi,(m,n)=>entities[n.toLowerCase()]);
 const plain=text=>text.normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]/g,'').replace(/[\u2024\u3002]/g,'.').replace(/[\u2044\u2215]/g,'/').replace(/\\/g,'/')
- .replace(/\s*[[({]\s*(?:\.|dot)\s*[\])}]\s*/gi,'.');
+ // One space per run: the next pattern would otherwise take seconds on a long run of spaces.
+ .replace(/\s+/g,' ').replace(/\s*[[({]\s*(?:\.|dot)\s*[\])}]\s*/gi,'.');
 function has(value){
  let text=String(value??'');
  // Links pasted from redirects can be encoded several times over.
