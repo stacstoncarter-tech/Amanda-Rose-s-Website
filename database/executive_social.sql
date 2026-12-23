@@ -13,7 +13,12 @@
 -- NEVER TWICE: rose_social_begin moves a post to "sending" once and nothing moves it back. A lost, late or unclear
 -- answer becomes needs_review, which no function sends again. One post per campaign and platform.
 --
--- LOCK ORDER: campaign, release (by trigger), then social post. Code holding a post never locks a campaign.
+-- LOCK ORDER: product, campaign, release (by trigger), then social post. Code holding a post never locks a campaign.
+--
+-- THE WEBSITE NEVER DEPENDS ON THIS: the one trigger on a released table gives up quickly and quietly, nothing here
+-- has a foreign key to a released table, and whatever locks a campaign waits at most three seconds for a lock.
+--
+-- A RESTORED COPY MUST NOT POST AGAIN: if the sender has not run for 30 minutes, sending switches itself off.
 begin;
 set local lock_timeout='3s';
 do $$ begin
@@ -26,14 +31,15 @@ create table if not exists public.rose_social_settings(
  instagram_enabled boolean not null default false, instagram_account text check(instagram_account ~ '^[0-9]{5,25}$'), instagram_name text,
  facebook_enabled boolean not null default false, facebook_account text check(facebook_account ~ '^[0-9]{5,25}$'), facebook_name text,
  time_zone text not null default 'America/New_York',
- sender_seen_at timestamptz
+ sender_seen_at timestamptz,
+ -- When sending was last known to be going: set by switching on and by every run of the sender.
+ alive_at timestamptz, off_reason text
 );
 insert into public.rose_social_settings(id) values(true) on conflict do nothing;
 
 create table if not exists public.rose_social_posts(
  id uuid primary key default gen_random_uuid(),
- campaign_id uuid not null references public.rose_exec_campaigns(id),
- release_id uuid not null references public.rose_exec_releases(id),
+ campaign_id uuid not null, release_id uuid not null, -- no foreign keys, see above
  platform text not null check(platform in ('instagram','facebook')),
  account text not null, account_name text not null,
  product_name text not null,
@@ -61,6 +67,7 @@ create table if not exists public.rose_social_events(
 create index if not exists rose_social_events_post_idx on public.rose_social_events(post_id,id);
 alter table public.rose_social_settings enable row level security; alter table public.rose_social_posts enable row level security; alter table public.rose_social_events enable row level security;
 revoke all on public.rose_social_settings,public.rose_social_posts,public.rose_social_events from public,anon,authenticated,service_role;
+revoke all on sequence public.rose_social_events_id_seq from public,anon,authenticated,service_role;
 
 -- History cannot be rewritten, whoever asks.
 create or replace function public.rose_social_guard() returns trigger language plpgsql set search_path=pg_catalog,pg_temp as $$
@@ -107,12 +114,16 @@ $$;
 create or replace function public.rose_social_limit(p_platform text) returns integer language sql immutable set search_path=pg_catalog,pg_temp as $$
  select case p_platform when 'instagram' then 2200 when 'facebook' then 5000 end;
 $$;
--- Null if the text may be approved, otherwise what to fix. The wording screen for personal use is a help, not proof:
--- it refuses some harmless sentences and cannot catch every claim, so the administrator must still read the text.
+-- Null if the text may be approved, otherwise what to fix. The wording rules are a help, not proof: they refuse some
+-- harmless sentences and cannot catch every claim, so the administrator must still read the text.
 create or replace function public.rose_social_text_problem(p_platform text,p_type text,p_url text,p_body text) returns text
 language plpgsql immutable set search_path=pg_catalog,pg_temp as $$
 declare opening text:=public.rose_social_opening(p_type); rest text; plain text; w text; links integer:=0; over integer;
- use text:='(us(e|es|ed|ing)|wear(s|ing)?|wore|worn|tr(y|ies|ied|ying)|test(s|ed|ing)?|lov(e|es|ed|ing)|ador(e|es|ed)|own(s|ed)?|bought|swears?|obsessed|recommends?|enjoy(s|ed)?|reach(es)? for|relies|rely)';
+ use text:='us(e|es|ed|ing)';
+ verb text:='wear(s|ing)?|wore|worn|tr(y|ies|ied|ying)|test(s|ed|ing)?|lov(e|es|ed|ing)|ador(e|es|ed)|own(s|ed)?|bought|swears?|obsessed|recommend(s|ed)?|enjoy(s|ed)?|reach(es)? for|relies|rely|approv(e|es|ed)|endors(e|es|ed)|vouch(es|ed)?';
+ chosen text:='pick(s|ed)?|cho(ose|oses|se|sen)|select(s|ed)?|curat(es|ed)|hand-?picked';
+ no_ text:='(not|no|never|non|without|zero|[a-z]+n''t|free (of|from))'; near text:='[^.!?\n]{0,25}';
+ pic text:='(photo(s|graph|graphs)?|pictures?|pics?|images?|shots?|snapshots?|selfies?)';
 begin
  if opening is null or public.rose_social_limit(p_platform) is null then return 'Unknown platform or image type'; end if;
  if p_body is null or left(p_body,length(opening)+1)<>opening||chr(10) then return 'The text must start with the affiliate disclosure and image label exactly as drafted'; end if;
@@ -120,18 +131,31 @@ begin
  if over>0 then return 'The text is '||over||' characters too long. Shorten it; it is never cut automatically'; end if;
  if p_body ~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0]' then return 'The text contains hidden characters. Retype the part you pasted'; end if;
  rest:=substr(p_body,length(opening)+1);
- plain:=regexp_replace(translate(normalize(regexp_replace(rest,'[\u200c\u200d\ufe0f]','','g'),NFKC),'‘’ʼ',''''''''),'[ \u00a0]+',' ','g');
+ plain:=regexp_replace(translate(normalize(regexp_replace(rest,'[\u200c\u200d\ufe0f]','','g'),NFKC),'‘’ʼ。‐‑','''''''.--'),'[ \u00a0]+',' ','g');
  for w in select btrim(x,'("''[)],.!?:;') from regexp_split_to_table(plain,'\s+') x loop
   if w=p_url then links:=links+1;
-  elsif w ~* '[a-z][a-z0-9+.-]*://|\ywww\.|\y[a-z0-9-]+\.(com|net|org|us|co|shop|store|io|ly|me|app|link|gl|be|tv|info|biz|ee|page|site|online)\y' then return 'Only the reviewed ShopMy link may appear in the text'; end if;
+  -- Any name.ending counts as a link, whatever the ending: a list of endings is never complete.
+  elsif w ~* '[a-z][a-z0-9+.-]*://|\ywww\.|[[:alnum:]_-]\.([[:alpha:]]{2,}|xn--[a-z0-9-]+)\y|\y\d{1,3}(\.\d{1,3}){3}\y' then return 'Only the reviewed ShopMy link may appear in the text. If "'||left(w,60)||'" is not a link, put a space after the full stop'; end if;
  end loop;
  if links<>1 then return 'The reviewed ShopMy link must appear exactly once, on its own or between spaces'; end if;
+ plain:=replace(plain,p_url,' ');
  if plain ~ '(^|[^[:alnum:]_])@[[:alnum:]_]' then return 'Account tags (@name) are not allowed: they notify that account and can suggest a partnership'; end if;
  if p_platform='instagram' and (select count(*) from regexp_matches(plain,'#[[:alnum:]_]','g'))>30 then return 'Instagram allows at most 30 hashtags'; end if;
- if plain ~* ('\y(i|i''ve|i''m|we|we''ve|we''re|she|she''s|amanda( rose)?(''s| has| is)?)\y[^.!?\n]{0,40}\y'||use||'\y')
-  or plain ~* '\y(my|our|her|amanda''s|amanda rose''s)\y[^.!?\n]{0,25}\y(favou?rites?|fave|go-to|must-have|routine|holy grail|closet|skin|hair|staple|pick|experience|review)\y'
-  or plain ~* '\y(worked|works|perfect) for (me|us|her|amanda)\y' or plain ~* ('\y('||use||'|approved) by amanda\y') or plain ~* '\yamanda[ -](tested|approved|loved)\y'
- then return 'The text suggests that Amanda used or recommends the product. Describe the product instead'; end if;
+ -- "We used recycled wool" is about making the product; "we used it" is about using it.
+ if plain ~* ('\y(i|i''ve|i''m|she|she''s|amanda( rose)?(''s| has| is)?)\y[^.!?\n]{0,40}\y('||use||'|'||verb||'|'||chosen||')\y')
+  or plain ~* ('\ywe(''ve|''re)?\y[^.!?\n]{0,40}\y('||verb||')\y') or plain ~* '\ywe(''ve|''re)?\y[^.!?\n]{0,20}\yus(e|ed|ing) (it|this|these|those|them|one|daily|every)\y'
+  or plain ~* '\y(my|our|her|amanda''s|amanda rose''s)\y[^.!?\n]{0,25}\y(favou?rites?|fave|go-to|must-have|routine|holy grail|closet|skin|hair|staple|pick|choice|experience|review|approval|recommendation|endorsement)\y'
+  or plain ~* '\y(worked|works|perfect) for (me|us|her|amanda)\y' or plain ~* ('\y(seen on (me|her|amanda)|('||use||'|'||verb||'|'||chosen||') by (me|amanda))\y') or plain ~* '\yamanda( rose)?[ -](tested|approved|loved|endorsed)\y'
+ then return 'The text suggests that Amanda used, approved or recommends the product. Describe the product instead'; end if;
+ if plain ~* ('\y'||no_||'\y'||near||'\y(ads?|adverts?|advertis(ement|ements|ing)|sponsor(s|ed|ship)?|affiliate[sd]?|affiliation|commissions?|paid|partnerships?|promotions?|promotional)\y')
+  or plain ~* '\y(ad|affiliate|sponsor|commission)-free\y|\y(unsponsored|unpaid)\y'
+ then return 'The text contradicts the affiliate disclosure. Remove any wording that says it is not an ad or not paid'; end if;
+ if (p_type='ai' and (plain ~* ('\y'||no_||'\y[^.!?\n]{0,25}(\y(ai|artificial|cgi|fake|illustrations?|illustrated)\y|\ya\.i\y|generated\y)') or plain ~* '\y(ai|filter)-free\y'
+   or plain ~* ('\y(real|actual|genuine|authentic|true|candid|unedited|unretouched|unfiltered|original|professional)\y[^.!?\n]{0,15}\y'||pic||'\y') or plain ~* ('\y'||pic||'\y[^.!?\n]{0,15}\y(real|genuine|authentic|unedited|unretouched|unfiltered)\y')
+   or plain ~* ('\y'||pic||' (of|by|from|with) (me|us|her|amanda)\y') or plain ~* '\y(photographed|selfie)\y|\yshot (on|by|in)\y'))
+  or (p_type='layout' and plain ~* '\y(unedited|unretouched|unfiltered|untouched)\y|\y(not|no|never|without|[a-z]+n''t)\y[^.!?\n]{0,15}\y(edit(s|ed|ing)?|retouch(ed|ing)?)\y')
+  or (p_type in ('photo','layout') and plain ~* '\y(ai|computer)[ -](generated|made|created|image|picture|art|illustration)\y' and plain !~* ('\y'||no_||'\y'||near||'\y(ai|computer)[ -]'))
+ then return 'The text contradicts the image label. Do not describe the image as something else than the label says'; end if;
  return null;
 end $$;
 
@@ -187,8 +211,12 @@ begin
  if not exists(select 1 from public.shop_admins a where a.user_id=p.approved_by) then return 'approver_not_administrator'; end if;
  return null;
 end $$;
+-- Pause in the Executive Command Center also holds back new posts. Removals and read-backs go on.
+create or replace function public.rose_social_paused() returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
+ select coalesce((select paused from public.rose_exec_settings where id),true);
+$$;
 create or replace function public.rose_social_on(p_platform text) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
- select enabled and case p_platform when 'instagram' then instagram_enabled when 'facebook' then facebook_enabled else false end from public.rose_social_settings;
+ select enabled and case p_platform when 'instagram' then instagram_enabled when 'facebook' then facebook_enabled else false end and not public.rose_social_paused() from public.rose_social_settings;
 $$;
 
 -- ---------- Administrators, signed in on the website ----------
@@ -211,7 +239,7 @@ begin
 end $$;
 -- p_shown is what the administrator saw: account, release_id, fingerprint, image_path and time_zone from the draft.
 create or replace function public.rose_social_approve(p_campaign uuid,p_platform text,p_shown jsonb,p_body text,p_local text,p_occurrence text default null,p_window_minutes integer default 120) returns jsonb
-language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $$
+language plpgsql volatile security definer set search_path=pg_catalog,pg_temp set lock_timeout='3s' as $$
 declare me uuid:=public.rose_exec_release_actor(); d jsonb; r public.rose_exec_releases; body text:=public.rose_social_clean(p_body); at timestamptz; x text; o public.rose_social_posts; n uuid;
 begin
  perform 1 from public.rose_exec_campaigns where id=p_campaign for update;
@@ -285,29 +313,40 @@ begin
  if p_on is null or p_which is null or p_which not in ('all','instagram','facebook') then raise exception 'Choose a switch and on or off'; end if;
  select * into s from public.rose_social_settings for update;
  if p_on and ((p_which='instagram' and s.instagram_account is null) or (p_which='facebook' and s.facebook_account is null)) then raise exception 'Enter the % account first',initcap(p_which); end if;
- update public.rose_social_settings set enabled=case p_which when 'all' then p_on else enabled end,instagram_enabled=case p_which when 'instagram' then p_on else instagram_enabled end,facebook_enabled=case p_which when 'facebook' then p_on else facebook_enabled end;
+ update public.rose_social_settings set enabled=case p_which when 'all' then p_on else enabled end,instagram_enabled=case p_which when 'instagram' then p_on else instagram_enabled end,facebook_enabled=case p_which when 'facebook' then p_on else facebook_enabled end,
+  alive_at=case when p_which='all' and p_on then clock_timestamp() else alive_at end,off_reason=case when p_which='all' then null else off_reason end;
  perform public.rose_social_log(null,p_which||case when p_on then '_on' else '_off' end,null,me);
 end $$;
 create or replace function public.rose_social_overview() returns jsonb
 language plpgsql stable security definer set search_path=pg_catalog,pg_temp as $$
 declare me uuid:=public.rose_exec_release_actor();
 begin
- return jsonb_build_object('settings',(select to_jsonb(s)-'id' from public.rose_social_settings s),'now',clock_timestamp(),
+ return jsonb_build_object('settings',(select to_jsonb(s)-'id' from public.rose_social_settings s),'now',clock_timestamp(),'paused',public.rose_social_paused(),
   'campaigns',(select coalesce(jsonb_agg(jsonb_build_object('id',c.id,'name',c.product->>'name') order by r.published_at desc),'[]') from public.rose_exec_releases r join public.rose_exec_campaigns c on c.id=r.campaign_id where r.state='live' and (public.rose_social_live(c.id)).id is not null),
   'posts',(select coalesce(jsonb_agg(to_jsonb(p)-array['claim','approved_by','container_id','fingerprint','image_md5']||jsonb_build_object('campaign_live',(public.rose_social_live(p.campaign_id)).id is not distinct from p.release_id,
     'events',(select coalesce(jsonb_agg(jsonb_build_object('at',e.at,'event',e.event,'reason',e.reason) order by e.id),'[]') from public.rose_social_events e where e.post_id=p.id)) order by p.approved_at desc),'[]')
    from (select * from public.rose_social_posts order by approved_at desc limit 60) p));
 end $$;
 -- Taking a campaign down ends its waiting posts at once. Posts already made need a person to press Remove.
+-- This runs inside Take down, Publish and the emergency stop, so it must never stop them: it waits at most 0.2 seconds
+-- for a lock (the setting ends with the function) and swallows every error. A skipped post stays "scheduled" and is
+-- not sent, because the sender compares it with the live campaign. The skip is recorded in the Executive activity.
 create or replace function public.rose_social_release_down() returns trigger
-language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $$
+language plpgsql volatile security definer set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$
 begin
- with v as (update public.rose_social_posts set state='void',reason='campaign_not_live' where release_id=new.id and state in ('scheduled','preparing') returning id)
-  insert into public.rose_social_events(post_id,event,reason) select id,'void','campaign_not_live' from v;
+ begin
+  with v as (update public.rose_social_posts set state='void',reason='campaign_not_live' where release_id=new.id and state in ('scheduled','preparing') returning id)
+   insert into public.rose_social_events(post_id,event,reason) select id,'void','campaign_not_live' from v;
+ exception when others then
+  begin
+   raise warning 'Social posts of campaign % were not cancelled (%); the sender will refuse them',new.campaign_id,sqlstate;
+   insert into public.rose_exec_events(campaign_id,event,detail) values(new.campaign_id,'social_cancellation_skipped','The website change went through, but waiting Instagram and Facebook posts could not be cancelled at once (code '||sqlstate||'). They are not sent, because the sender checks the live campaign first.');
+  exception when others then null; end;
+ end;
  return null;
 end $$;
 drop trigger if exists rose_social_release_down on public.rose_exec_releases;
-create trigger rose_social_release_down after update of state on public.rose_exec_releases for each row when (new.state='down' and old.state<>'down') execute function public.rose_social_release_down();
+create trigger rose_social_release_down after update of state on public.rose_exec_releases for each row when (new.state='down' and old.state='live') execute function public.rose_social_release_down();
 
 -- ---------- The sender (service_role only) ----------
 -- Housekeeping in its own transaction, run before asking for work, whether or not sending is on.
@@ -315,7 +354,10 @@ create or replace function public.rose_social_sweep() returns void
 language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $$
 declare p public.rose_social_posts; x text; n timestamptz:=clock_timestamp();
 begin
- update public.rose_social_settings set sender_seen_at=n;
+ -- After a gap this may be a restored copy whose posts have already gone out, so a person must look first.
+ update public.rose_social_settings set enabled=false,off_reason='sender_gap' where enabled and (alive_at is null or alive_at<n-interval '30 minutes');
+ if found then perform public.rose_social_log(null,'all_off','sender_gap'); end if;
+ update public.rose_social_settings set sender_seen_at=n,alive_at=n;
  for p in select * from public.rose_social_posts where (state in ('preparing','sending','removing') and claimed_at<n-interval '10 minutes') or (state='scheduled' and expires_at<=n) order by id for update skip locked loop
   x:=case p.state when 'scheduled' then 'missed' when 'sending' then 'needs_review' when 'removing' then 'remove_by_hand' else case when p.attempts>=3 then 'failed' else 'scheduled' end end;
   update public.rose_social_posts set state=x,reason=case p.state when 'scheduled' then 'not_sent_in_time' else 'sender_stopped' end,claim=case when x='needs_review' then claim end where id=p.id;
@@ -328,7 +370,7 @@ begin
 end $$;
 -- One piece of work, or null. "again" means a due post was not sendable; ask again.
 create or replace function public.rose_social_next() returns jsonb
-language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $$
+language plpgsql volatile security definer set search_path=pg_catalog,pg_temp set lock_timeout='3s' as $$
 declare p public.rose_social_posts; n timestamptz:=clock_timestamp(); x text; c uuid; k text; token uuid:=gen_random_uuid();
 begin
  if (select enabled from public.rose_social_settings) is not true then return null; end if;
@@ -356,17 +398,18 @@ begin
 end $$;
 -- The last check, immediately before the one request that can make a post public. True at most once per approval.
 create or replace function public.rose_social_begin(p_post uuid,p_claim uuid,p_container text default null) returns boolean
-language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $$
+language plpgsql volatile security definer set search_path=pg_catalog,pg_temp set lock_timeout='3s' as $$
 declare p public.rose_social_posts; c uuid; x text; s text:='void'; n timestamptz;
 begin
  select campaign_id into c from public.rose_social_posts where id=p_post;
- perform 1 from public.rose_exec_campaigns where id=c for update;
+ -- Product before campaign, as when a product is edited, so the two cannot block each other.
  perform 1 from public.shopping_offers where id=(select product_id from public.rose_exec_campaigns where id=c) for share;
+ perform 1 from public.rose_exec_campaigns where id=c for update;
  perform 1 from public.rose_social_settings for share;
  select * into p from public.rose_social_posts where id=p_post for update; n:=clock_timestamp();
  if not found or p.state<>'preparing' or p.claim is distinct from p_claim or p_claim is null then return false; end if;
  if n>=p.expires_at then x:='not_sent_in_time'; s:='missed'; else x:=public.rose_social_problem(p); end if;
- if x is null and public.rose_social_on(p.platform) is not true then x:='switched_off'; s:='scheduled'; end if;
+ if x is null and public.rose_social_on(p.platform) is not true then x:=case when public.rose_social_paused() then 'paused' else 'switched_off' end; s:='scheduled'; end if;
  if x is not null then update public.rose_social_posts set state=s,reason=x,claim=null where id=p.id; perform public.rose_social_log(p.id,s,x); return false; end if;
  update public.rose_social_posts set state='sending',reason=null,claimed_at=n,container_id=left(p_container,100) where id=p.id;
  perform public.rose_social_log(p.id,'sending'); return true;

@@ -40,6 +40,19 @@ echo "begin; update public.shopping_offers set name='race edited' where id=pg_te
 echo "select public.rose_social_begin('$p','$k');" | as=service_role s >"$out"; wait
 check 'a product edit committed first stops the send' "$(cat "$out")/$(state "$p")" f/void:campaign_not_live
 
+# Only the campaign lock stops these: each change is still being saved when the last check starts.
+while IFS='|' read -r name sql; do
+ c=$(live "$name"); p=$(due "$c"); k=$(claim)
+ echo "begin; ${sql//CAMPAIGN/$c} select pg_sleep(1); commit;" | s >/dev/null & held
+ echo "select public.rose_social_begin('$p','$k');" | as=service_role s >"$out"; wait
+ check "$name saved at the last moment stops the send" "$(cat "$out")/$(state "$p" | cut -d: -f1)" f/void
+done <<'SQL'
+a caption|update public.rose_exec_tasks set output=output||'{"caption":"Another caption"}' where campaign_id='CAMPAIGN' and kind='copy';
+a link|select public.rose_exec_attach_affiliate('CAMPAIGN','https://go.shopmy.us/p/OTHER-FIXTURE','Synthetic attribution; never a live link');
+an image type|select public.rose_exec_set_image_type((select id from public.rose_exec_assets where campaign_id='CAMPAIGN' and kind='campaign_image'),'layout');
+a rejection|select pg_temp.review('CAMPAIGN','rejected');
+SQL
+
 p=$(due "$(live cancel)"); k=$(claim)
 echo "begin; select public.rose_social_cancel('$p'); select pg_sleep(1); commit;" | as=authenticated s >/dev/null & held
 echo "select public.rose_social_begin('$p','$k');" | as=service_role s >"$out"; wait

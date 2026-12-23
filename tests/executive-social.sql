@@ -37,6 +37,10 @@ begin
  perform pg_temp.become('one');
 end $$;
 
+do $$ declare r text; t text; begin
+ foreach r in array array['anon','authenticated','service_role'] loop foreach t in array array['usage','select','update'] loop perform pg_temp.want(not has_sequence_privilege(r,'public.rose_social_events_id_seq',t),r||' may use the event numbers'); end loop; end loop;
+ perform pg_temp.want(not exists(select 1 from pg_constraint where contype='f' and conrelid::regclass::text like '%rose_social%' and confrelid::regclass::text not like '%rose_social%'),'A foreign key ties released tables to social ones');
+end $$;
 -- Drafts: disclosure first, truthful image words, one link; different per platform.
 do $$ declare d jsonb; f jsonb; c uuid:=current_setting('s.a')::uuid; begin
  d:=public.rose_social_draft(c,'instagram'); f:=public.rose_social_draft(c,'facebook');
@@ -64,6 +68,18 @@ do $$ declare c uuid:=current_setting('s.a')::uuid; d jsonb:=public.rose_social_
   perform pg_temp.must_fail(format('select pg_temp.approve(%L,''instagram'',%L)',c,x.body),x.want); end loop;
 end $$;
 :root
+-- Wording. Each refused line would contradict the disclosure or the label, or claim that Amanda used or approved it.
+do $$ declare x record; m text; l text:='https://go.shopmy.us/p/1'; begin
+ for x in select * from (values
+  ('ai','This is a real photo','%contradicts the image label%'),('ai','not AI','%contradicts the image label%'),('ai','This isn’t AI-generated at all','%contradicts the image label%'),('ai','Made without artificial intelligence','%contradicts the image label%'),
+  ('ai','A photo of Amanda at home','%contradicts the image label%'),('ai','Shot on film','%contradicts the image label%'),('layout','Unedited picture','%contradicts the image label%'),('photo','AI-generated image','%contradicts the image label%'),
+  ('photo','Not an ad','%contradicts the affiliate%'),('photo','No affiliate links here','%contradicts the affiliate%'),('photo','She doesn’t earn a commission','%contradicts the affiliate%'),('photo','Ad-free and unsponsored','%contradicts the affiliate%'),
+  ('photo','Amanda approves this lamp','%suggests that Amanda%'),('photo','Amanda-approved','%suggests that Amanda%'),('photo','Handpicked by Amanda','%suggests that Amanda%'),('photo','We used it daily','%suggests that Amanda%'),('photo','We’ve been using this for weeks','%suggests that Amanda%'),('photo','I used recycled wool','%suggests that Amanda%'),
+  ('photo','evil.xyz/deal','%Only the reviewed%'),('photo','bit.do/abc','%Only the reviewed%'),('photo','(evil.xyz)','%Only the reviewed%'),('photo','EVIL．XYZ','%Only the reviewed%'),('photo','evil。shopping','%Only the reviewed%'),('photo','shop.xn--p1ai','%Only the reviewed%'),('photo','me@shop.example','%Only the reviewed%'),('photo','203.0.113.7/x','%Only the reviewed%'),('photo','go.shopmy.us/p/2','%Only the reviewed%'),
+  ('photo','We used recycled wool',null),('ai','We used recycled wool. Real leather, 3.5oz, made in the U.S.A.',null),('ai','A warm lamp for a real home, from 9 a.m. on',null),('photo','Not AI. No filter.',null),('photo','Machine wash cold, do not bleach. It is not waterproof.',null),('layout','Soft wool, e.g. for winter',null)) v(type,line,want) loop
+  m:=public.rose_social_text_problem('instagram',x.type,l,public.rose_social_opening(x.type)||E'\n\n'||x.line||E'\n\n'||l);
+  if x.want is null then perform pg_temp.want(m is null,'Harmless wording refused: '||x.line||': '||m); else perform pg_temp.want(m like x.want,'Not refused as expected: '||x.line||': '||coalesce(m,'allowed')); end if; end loop;
+end $$;
 do $$ declare o text:=public.rose_social_opening('photo'); l text:=E'\n\nhttps://go.shopmy.us/p/1'; n integer:=2200-length(public.rose_social_opening('photo')||E'\n\n\n\nhttps://go.shopmy.us/p/1'); begin
  perform pg_temp.want(public.rose_social_text_problem('instagram','photo','https://go.shopmy.us/p/1',o||E'\n\n'||repeat('x',n)||l) is null,'Limit refused');
  perform pg_temp.want(public.rose_social_text_problem('instagram','photo','https://go.shopmy.us/p/1',o||E'\n\n'||repeat('x',n-1)||'👜'||l) like 'The text is 1 characters too long%','Emoji counted once');
@@ -199,6 +215,51 @@ select pg_temp.shift(current_setting('p.account')::uuid,'61 minutes') \g /dev/nu
 :sender
 do $$ begin perform pg_temp.want(not public.rose_social_begin(current_setting('p.account')::uuid,current_setting('p.claim')::uuid) and pg_temp.st(current_setting('p.account')::uuid)='missed:not_sent_in_time','Sent after its latest time'); end $$;
 
+-- Pause: nothing new is handed out, and a post already handed out goes back to waiting.
+:admin
+do $$ begin perform set_config('p.race',pg_temp.approve(current_setting('s.race')::uuid)::text,true); end $$;
+:root
+select pg_temp.shift(current_setting('p.race')::uuid,'61 minutes') \g /dev/null
+update public.rose_exec_settings set paused=true;
+:sender
+do $$ begin perform pg_temp.want(public.rose_social_next() is null,'Handed out while paused'); end $$;
+:root
+update public.rose_exec_settings set paused=false;
+:sender
+do $$ declare j jsonb:=public.rose_social_next(); begin perform pg_temp.want(j->>'post'=current_setting('p.race'),'Not handed out after Resume'); perform set_config('p.claim',j->>'claim',true); end $$;
+:root
+update public.rose_exec_settings set paused=true;
+:admin
+do $$ begin perform pg_temp.want(public.rose_social_overview()->'paused'='true','Page does not know about Pause'); end $$;
+:sender
+do $$ begin perform pg_temp.want(not public.rose_social_begin(current_setting('p.race')::uuid,current_setting('p.claim')::uuid) and pg_temp.st(current_setting('p.race')::uuid)='scheduled:paused','Sent while paused'); end $$;
+:root
+update public.rose_exec_settings set paused=false;
+:admin
+select public.rose_social_cancel(current_setting('p.race')::uuid) \g /dev/null
+
+-- A restored copy: the switches are on and a post is due, but the sender has not run for a while.
+savepoint restored;
+:admin
+do $$ begin perform set_config('p.race',pg_temp.approve(current_setting('s.race')::uuid)::text,true); end $$;
+:root
+select pg_temp.shift(current_setting('p.race')::uuid,'61 minutes') \g /dev/null
+update public.rose_social_settings set alive_at=clock_timestamp()-interval '29 minutes';
+savepoint fresh;
+:sender
+do $$ begin perform public.rose_social_sweep(); perform pg_temp.want(public.rose_social_next()->>'kind'='post','A short gap stopped sending'); end $$;
+rollback to fresh;
+:root
+update public.rose_social_settings set alive_at=clock_timestamp()-interval '31 minutes';
+:sender
+do $$ begin perform public.rose_social_sweep(); perform pg_temp.want(public.rose_social_next() is null,'A restored copy sent'); perform public.rose_social_sweep(); perform pg_temp.want(public.rose_social_next() is null,'A restored copy sent at the second run'); end $$;
+:admin
+do $$ declare s jsonb:=public.rose_social_overview()->'settings'; begin perform pg_temp.want(s->>'enabled'='false' and s->>'off_reason'='sender_gap','Restored copy is not explained');
+ perform public.rose_social_switch('all',true); s:=public.rose_social_overview()->'settings'; perform pg_temp.want(s->>'enabled'='true' and s->>'off_reason' is null,'Cannot switch on again'); end $$;
+:sender
+do $$ begin perform public.rose_social_sweep(); perform pg_temp.want(public.rose_social_next()->>'kind'='post','Switched off again after a person switched it on'); end $$;
+rollback to restored;
+
 -- Missed, late, retried, stopped and unclear.
 :root
 select pg_temp.shift(current_setting('p.late')::uuid,'3 hours') \g /dev/null
@@ -251,9 +312,13 @@ do $$ declare p uuid:=current_setting('p.removal')::uuid; r uuid; begin
  perform public.rose_exec_release_takedown(r); perform pg_temp.want(pg_temp.st(p)='sent','Take down changed a public post by itself');
  perform pg_temp.want((select x->>'campaign_live' from jsonb_array_elements(public.rose_social_overview()->'posts') x where x->>'id'=p::text)='false','Not flagged');
  perform pg_temp.must_fail(format('select public.rose_social_remove(%L,true)',p),'%cannot be removed that way%'); perform public.rose_social_remove(p); end $$;
+:root
+update public.rose_exec_settings set paused=true;
 :sender
 do $$ declare p uuid:=current_setting('p.removal')::uuid; j jsonb:=public.rose_social_next(); begin perform pg_temp.want(j->>'kind'='remove' and j->>'remote_id'='18000000000000002','No removal');
  perform pg_temp.want(public.rose_social_report(p,(j->>'claim')::uuid,'by_hand','meta_10')='remove_by_hand','Removal failure'); end $$;
+:root
+update public.rose_exec_settings set paused=false;
 :admin
 do $$ begin perform public.rose_social_remove(current_setting('p.removal')::uuid,true); perform pg_temp.want(pg_temp.st(current_setting('p.removal')::uuid)='removed:removed_by_hand','By hand'); end $$;
 

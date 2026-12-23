@@ -9,6 +9,7 @@ echo 'PASS installs and reapplies as a non-superuser owner'
 runtest tests/executive-social.sql
 runtest tests/executive-publication-release.sql
 bash tests/db/social-concurrency.sh "$db"
+bash tests/db/social-website.sh "$db"
 if owner -f database/executive_social_rollback.sql >/dev/null 2>&1; then echo 'FAIL rolled back during a send'; exit 1; fi
 q -c "update rose_social_posts set state='needs_review' where state='sending'"
 owner -f database/executive_social_rollback.sql
