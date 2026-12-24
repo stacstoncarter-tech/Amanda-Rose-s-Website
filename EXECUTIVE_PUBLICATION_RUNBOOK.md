@@ -31,7 +31,19 @@ Do not apply `database/private_image_intake.sql`. It is not part of this release
 8. **Image types.** Artwork imported before this release has no image type, so its campaign says "Evidence incomplete" and cannot be reviewed. Open each image in Creative Production, choose how it was made, and save. This lists them:
    `select a.id,c.product->>'name' as product from public.rose_exec_assets a join public.rose_exec_campaigns c on c.id=a.campaign_id where a.kind='campaign_image' and a.image_type is null;`
 
-If the gate file is ever applied again, apply the release file straight after it.
+If the gate file is ever applied again, apply the release file straight after it. If the artwork update below was applied, apply that one again too, last.
+
+## Artwork update: who is shown, and corrections
+
+`database/executive_artwork_people.sql` goes on top of the released gate and release files. It adds the product-only choice and the correction controls. Existing approvals and live campaigns stay as they are; the file stops itself without changing anything if one would change.
+
+The website and this file may go live in either order. Until the file is applied, Creative Production says that product-only artwork is not available yet, and everything else works as before.
+
+1. **Backup.** Complete the checklist below.
+2. **First check.** Run `database/executive_artwork_people_preflight.sql`. Continue only on `PASS`, and keep the `RECORD` rows.
+3. **Apply** the file as `postgres`. The worker does not have to be paused. If it reports a lock timeout, nothing was changed: run it again.
+4. **Verify** with `database/executive_artwork_people_verify.sql`. Expect `PASS`, and the same `RECORD` rows. From now on use this file in place of `executive_publication_verify.sql`.
+5. **Undo**, only if needed: `database/executive_artwork_people_rollback.sql`, before any other rollback file. It deletes nothing. Product-only campaigns leave the website and are blocked again, approvals of artwork with a recorded answer about people no longer count, and disabled references can be used again.
 
 ### Confirming a REVIEW row
 
@@ -159,4 +171,5 @@ Rehearse again after any change to these files, against a disposable local datab
 ```
 export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres
 for t in release checks worker failures; do bash tests/db/rehearsal-$t.sh || break; done
+bash tests/db/artwork-people.sh
 ```

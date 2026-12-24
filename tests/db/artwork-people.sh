@@ -8,7 +8,9 @@ source "$(dirname "$0")/rehearsal-lib.sh"
 fresh=${pre}_fresh; make "$fresh"; base "$fresh" $CORE $LEDGER
 psql -X -q -U postgres -d "$fresh" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1
 own "$fresh" -c "create function public.rose_advance_schedule_rules() returns integer language sql security definer set search_path to 'public' as 'select -1'; revoke all on function public.rose_advance_schedule_rules() from public"
-own "$fresh" -f database/recurring_schedule_keep_drafts.sql 2>/dev/null || true # present once claude/recurring-draft-fix is merged
+# Live in production, but in the repository only once claude/recurring-draft-fix is merged.
+recurring=database/recurring_schedule_keep_drafts.sql
+if [ -f $recurring ]; then own "$fresh" -f $recurring || exit 1; echo 'with the recurring schedule fix'; else echo 'without the recurring schedule fix'; fi
 confirm "$fresh"
 own "$fresh" -f $GATE; own "$fresh" -f $REL; worker "$fresh" >/dev/null; su_ "$fresh" -c "insert into cron.job_run_details(jobid,status,start_time) select jobid,'succeeded',now() from cron.job"
 d=$fresh
