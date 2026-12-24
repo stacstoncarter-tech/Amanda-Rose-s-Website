@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The real administrator pages in a browser on the real SQL, before and after executive_artwork_people.sql.
+# Disposable local databases, synthetic pictures. NODE_PATH=... PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres bash tests/db/artwork-pages.sh
+set -uo pipefail
+source "$(dirname "$0")/rehearsal-lib.sh"
+start=${pre}_start; make "$start"; base "$start" $CORE; own "$start" -f $GATE; own "$start" -f $REL
+code=0; for width in ${WIDTHS:-390 1440}; do d=${pre}_$width; make "$d" "$start"; node tests/db/artwork-pages.cjs "$d" "$width" || code=1; done; exit $code

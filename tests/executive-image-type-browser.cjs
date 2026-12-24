@@ -1,7 +1,7 @@
 // One image of each type from import to the public product page: Creative Production, the combined review in
 // Executive Command Center, Publish, then a visitor. The stateful stand-in follows the rules of the database
 // file, which tests/executive-image-type.sql tests for real. Synthetic images only.
-const {launch,isApi,fileList,assetRows}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,isApi,fileList,assetRows,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const PID='123e4567-e89b-12d3-a456-426614174000',CID='123e4567-e89b-12d3-a456-426614174001',REV='2026-12-20T12:00:00Z',LINK='https://go.shopmy.us/p/TEST-FIXTURE',NOTE='Synthetic note for the image type test',LIKE='references/likeness.png';
@@ -11,7 +11,7 @@ const types={photo:{is:/Real photo\. No part was made or changed with AI/,label:
  ai:{is:/AI-generated or AI-edited, in whole or in part/,label:'AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.',alt:'AI-generated illustration for QA Dress'}};
 let browser,base,png;
 async function world(width){
- const context=await browser.newContext({viewport:{width,height:900}}),b={assets:[{id:'like',kind:'likeness',object_path:LIKE,source_note:'Synthetic likeness',created_at:REV}],files:new Map([[LIKE,Buffer.from('another photo')]]),image:null,review:null,live:null,times:0,anonymous:[]};
+ const context=await browser.newContext({viewport:{width,height:900}}),b={assets:[{id:'like',kind:'likeness',object_path:LIKE,source_note:'Synthetic likeness authorization',created_at:REV}],files:new Map([[LIKE,Buffer.from('another photo')]]),image:null,review:null,live:null,times:0,anonymous:[]};
  const art=()=>b.assets.find(a=>a.id===b.image?.asset_id),fp=()=>art()?.image_type?require('node:crypto').createHash('sha256').update(JSON.stringify([b.image,art()])).digest('hex'):null;
  const ready=()=>!!fp()&&b.review?.fingerprint===fp(),isLive=()=>ready()&&b.live?.fingerprint===fp();
  const gate=()=>({campaign_id:CID,ready:ready(),approved:ready(),releasable:ready(),release_blockers:ready()?[]:['not_ready'],state:ready()?'ready':fp()?'review_required':'incomplete',fingerprint:fp(),missing:!b.image?['image']:fp()?[]:['image_type'],review:null,
@@ -24,13 +24,13 @@ async function world(width){
   if(name==='rose_public_catalog')return send([product]);if(name==='rose_public_campaign'){const v=isLive()?{artwork:b.live.path,shop_url:LINK,image_type:art().image_type}:null;b.anonymous.push(v);return send(v)}
   if(name==='rose_exec_settings')return send([{id:true,paused:false,additional_budget_cents:0}]);
   if(name==='rose_exec_campaigns')return send([{id:CID,product_id:PID,status:ready()?'ready':'blocked',product:{name:product.name,url:product.url,source_updated_at:REV},created_at:REV}]);
-  if(name==='rose_exec_tasks')return send([['creative','done'],['copy','done'],['affiliate','done'],['image',b.image?'done':'blocked',b.image],['quality',ready()?'done':'blocked'],['distribution',b.live?'done':'blocked']].map(([kind,status,output])=>({campaign_id:CID,kind,status,reason:'',output:output||{}})));
+  if(name==='rose_exec_tasks')return send([['creative','done'],['copy','done'],['affiliate','done',{evidence:NOTE}],['image',b.image?'done':'blocked',b.image],['quality',ready()?'done':'blocked'],['distribution',b.live?'done':'blocked']].map(([kind,status,output])=>({campaign_id:CID,kind,status,reason:'',output:output||{}})));
   if(name==='rose_exec_publication_queue')return send([gate()]);if(name==='rose_exec_release_problems')return send({files:[],next:null});
-  if(name==='rose_exec_assets')return send(assetRows(b.assets,u));
+  if(name==='rose_exec_assets'){const old=noPeople(new URL(req.url()));if(old)return send(old,400)}if(name==='rose_exec_assets')return send(assetRows(b.assets,u));
   if(p.includes('/object/list/'))return send(fileList(b.files));
   if(name==='rose_exec_register_asset'){const r=j();let a=b.assets.find(a=>a.object_path===r.p_path);if(!a)b.assets.push(a={id:'art'+b.assets.length,kind:r.p_kind,object_path:r.p_path,campaign_id:r.p_campaign,reference_id:r.p_reference,source_revision:REV,source_note:r.p_note,image_type:null,created_at:REV});return send(a.id)}
   if(name==='rose_exec_set_image_type'){const r=j(),a=b.assets.find(a=>a.id===r.p_asset);if(!Object.hasOwn(types,r.p_type))return send({message:'Choose how the image was made'},400);if(a.image_type&&a.image_type!==r.p_type&&b.image?.asset_id===a.id){b.image=null;b.review=null}a.image_type=r.p_type;return send(r.p_type)}
-  if(name==='rose_exec_attach_asset'){b.image={asset_id:j().p_asset,recorded:++b.times};return send(null)}
+  if(name==='rose_exec_attach_asset'){b.image={asset_id:j().p_asset,evidence:j().p_evidence,recorded:++b.times};return send(null)}
   if(name==='rose_exec_review_campaign'){const r=j();b.sent=r;if(r.p_fingerprint!==fp()||r.p_checks.image_type!==true)return send({message:'Approval requires every check: image_type'},400);b.review={fingerprint:fp()};return send(gate())}
   if(name==='rose_exec_release_prepare'){b.live={path:'d'.repeat(64)+'.png',fingerprint:'preparing'};return send({release_id:'r1',state:'preparing',source_path:art().object_path,public_path:b.live.path,size:png.length,mimetype:'image/png'})}
   if(name==='rose_exec_release_publish'){b.live.fingerprint=fp();return send({state:'live',replaced:[]})}
@@ -65,9 +65,9 @@ async function shown(b,type){
 }
 async function journey(width,type){
  const b=await world(width);let page=await b.go('executive-creative.html');await page.locator('#likeness option').nth(1).waitFor({state:'attached'});
- await page.selectOption('#likeness','like');await page.setInputFiles('#image-file',{name:'a.png',mimeType:'image/png',buffer:png});await page.fill('#image-note',NOTE);
+ await page.check('#people [value=amanda]');await page.selectOption('#likeness','like');await page.setInputFiles('#image-file',{name:'a.png',mimeType:'image/png',buffer:png});await page.fill('#image-note',NOTE);
  assert.equal(await page.locator('#image-type input:checked').count(),0,'a type is preselected');await page.check('#image-type [value='+type+']');await b.fits(page);await b.shot(page,'type-import-'+type);
- await page.click('#image-form button');await b.says(page,'Image stored privately. View it to review and attach.');assert.equal(b.assets.at(-1).image_type,type);assert.equal(await page.locator('#image-type input:checked').count(),0,'the last choice stays selected for the next image');
+ await page.click('#image-form button');await b.says(page,'Image stored privately.');assert.equal(b.assets.at(-1).image_type,type);assert.equal(await page.locator('#image-type input:checked').count(),0,'the last choice stays selected for the next image');
  await attach(b,page);await shown(b,null);await review(b,type);await shown(b,type);
  // Corrected while live: the campaign disappears at once and returns only after a new review and Publish.
  const other=type==='ai'?'photo':'ai';await page.bringToFront();await page.click('#refresh');await b.says(page,'Done.');await page.locator('#artwork button').first().click();await page.locator('#type-form').waitFor();assert.match(await page.locator('#type-form').innerText(),/cancels the approval and takes a published campaign off/);
@@ -76,7 +76,7 @@ async function journey(width,type){
  assert.deepEqual(b.errors,[]);await b.context.close();console.log('PASS '+width+'px '+type+': import, review, publish and label; corrected to '+other+' while live, hidden until reviewed and published again');
 }
 async function old(width){
- const b=await world(width);b.files.set('campaigns/'+CID+'/old.png',png);b.assets.push({id:'old',kind:'campaign_image',object_path:'campaigns/'+CID+'/old.png',campaign_id:CID,reference_id:'like',source_revision:REV,source_note:'Synthetic older artwork',created_at:REV});b.image={asset_id:'old',recorded:0};
+ const b=await world(width);b.files.set('campaigns/'+CID+'/old.png',png);b.assets.push({id:'old',kind:'campaign_image',object_path:'campaigns/'+CID+'/old.png',campaign_id:CID,reference_id:'like',source_revision:REV,source_note:'Synthetic older artwork',created_at:REV});b.image={asset_id:'old',evidence:NOTE,recorded:0};
  let page=await b.go('executive.html');await page.locator('.gate').waitFor();assert.match(await page.locator('.gate').innerText(),/Open it in Creative Production and record the image type/);assert.equal(await page.locator('form.review').count(),0);assert.equal(await page.getByRole('button',{name:'Publish to website'}).count(),0);await b.fits(page);await b.shot(page,'type-missing');await page.close();
  page=await b.go('executive-creative.html');await page.getByText('Image type not recorded. View the image to record it.').waitFor();assert.match(await page.locator('#next-step').innerText(),/record how it was made/);await page.locator('#artwork button').click();await page.check('#type-form [value=layout]');await page.click('#type-form button');await b.says(page,'Image type recorded');
  await review(b,'layout');await shown(b,'layout');assert.deepEqual(b.errors,[]);await b.context.close();console.log('PASS '+width+'px older artwork without a type cannot be reviewed; recording the type completes it');

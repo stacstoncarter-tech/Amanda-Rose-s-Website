@@ -562,3 +562,26 @@ Root cause: Save schedule, Remove scheduling and dragging in the publishing cale
 - DEPLOYED: no. VISUALLY VERIFIED: local desktop browser with synthetic items only.
 - NOT TESTED: Supabase, a phone, Safari, GitHub CI, and the Playwright browser suites (not run; none of them opens this page).
 - NOT COVERED: the database function `rose_advance_schedule_rules()` also publishes recurring drafts. Its fix is separate and has not been applied, so do not add repeat rules until it is.
+
+## First campaign fixes — 2026-12-23 (branch claude/first-campaign-fixes)
+
+Found by acceptance testing of the released version. This first part changes no database; the second part below does.
+
+- IMPLEMENTED: Shop Manager records today's date when a price or currency changes; before, the new price kept the old date and shoppers saw it. Creative Production no longer asks for an untrue statement when the image is a product photo without Amanda, and it asks about permission to use the image. Artwork with location, camera or other hidden data is refused at import; before, only publishing refused it, after the review.
+- TESTED locally, synthetic data: the Shop Manager form, and the Creative Production, single reference, links, session, publishing and image type browser suites at 390 and 1440 px, and all Node tests. Test pictures with bytes after the image were replaced by clean ones.
+- DEPLOYED: no. Independent QA pending.
+- FOUND, not changed: if the campaign photo is also the shop picture, shoppers see it twice. A ShopMy link to another product is accepted, so a person must open it. Saving an unchanged price keeps its earlier date.
+
+### Second part — 2026-12-24: artwork that stays "blocked", product-only pictures, corrections, sideways scrolling
+
+Cause of "blocked", reproduced with the released pages and SQL and the live recurring schedule fix:
+
+1. **Missing next step and unclear reason; the block itself was right.** Importing only stores a picture. It still has to be opened and attached, but the page kept saying "Requires likeness and artwork". After attaching, the worker marks the waiting review "blocked" although only the ShopMy link or the combined review, on another page, is outstanding.
+2. **Real defect.** Saving accepted a note of 20 characters including repeated spaces; the publication check counts readable text. Such a campaign said "Ready for the combined review" while the check said the evidence was missing, and the note could not be corrected.
+
+- IMPLEMENTED: both pages say per campaign what is missing and what to do next. The person importing chooses "No person is shown" or "Amanda is shown"; someone else is refused. The answer is stored, shown and confirmed in the review, and part of the approval. Only "no person" works without a likeness reference; artwork without an answer keeps the earlier rule. Administrators can correct the note, image type, people and reference of artwork, and disable a reference for new use. Nothing is deleted, the old value is logged, a live campaign is named before it would leave the website, and old views are refused. New files: `database/executive_artwork_people*.sql` (update, pre-flight, verify, rollback) and `rose-executive-next.js`. Long text wraps, and fields are 16 px, on Creative Production, Command Center and Shop Manager. "Ready for the combined review" is shown only when the database says a review is possible; an expired or withdrawn product and an unanswered check are named instead (found by independent QA).
+- TESTED locally, synthetic data, PostgreSQL 16 with the Supabase stub and Chromium: `tests/db/artwork-people.sh` (over live-like data, failure at every statement, rollback, races, broken rules noticed), `tests/db/artwork-pages.sh` (real pages on real SQL before and after the update, 390 and 1440 px), `tests/executive-layout-browser.cjs` (70 measurements at 320, 375, 390, 414, 768, 1024 and 1440 px; before the change, up to 2977 px wide on a phone), and the existing suites.
+- DEPLOYED: no. No migration has been applied to production. Order and steps: EXECUTIVE_PUBLICATION_RUNBOOK.md, "Artwork update".
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not on a preview or a phone.
+- NOT TESTED: Safari and a real iPhone (WebKit is not installed here), hosted Supabase. Whether the answer about people is true: a person must check that.
+- Independent QA pending.
