@@ -598,4 +598,15 @@ Cause: the check before publishing was right that the files carried more than th
 - VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not on a preview or a phone.
 - NOT TESTED: Safari, a real iPhone, real HEIC files (an AVIF file stands in), partial downloads from hosted Storage (without them whole files are loaded).
 - LIMITS: this runs in the browser; the database does not enforce it. A cropped or edited private photo is not found, so the reviewer remains the real safeguard. No AI mark proves nothing, so the question stays. Compressed content credentials are removed but not read. HDR brightness data is lost. A very large sideways photo may be saved smaller where the browser limits drawing. Reference photos are still stored exactly as chosen.
+
+### After the first QA round — 2026-12-24
+
+- IMPLEMENTED: once the comparison has failed, found something or been stopped, nothing else starts and no progress replaces the message. A private photo whose file has another size than listed, or cannot be opened, is refused, named by its note and date, with a remedy that works; disabling it does not help.
+- IMPLEMENTED: new artwork is also compared with saved AI artwork of every campaign, at import, when an image type is corrected, and at publishing. A match is recorded as AI. When only a person had said so, correcting the first record frees the second. Damaged AI artwork is named, noted in the record and skipped, because one lost draft must not stop all work.
+- IMPLEMENTED: only digital source types, generator settings and names in fields that programs fill in fix the answer to AI. A name elsewhere only selects it. Content credentials without a readable answer are mentioned and nothing is selected. More generators are known (Gemini, Grok, Ideogram, Leonardo, FLUX, "Edited with Google AI", "AI-generated").
+- IMPLEMENTED: a private photo is also found after its colour profile was lost. Pictures whose camera data announces another display size are prepared. Data behind the end of a colour profile is removed.
+- IMPLEMENTED: plainer words for the ShopMy link; corrections are folded below "Attach"; the review picture loads when the review is opened, and Approve stays off until it is shown.
+- TESTED locally as above, with a test for each item, at 390 and 1440 px.
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 px with synthetic pictures. Not on a preview or a phone.
+- LIMITS: the comparison with AI artwork finds the same picture, not a cropped or edited one. A real photo that differs from its AI-edited version only in tiny details is treated as the same picture and recorded as AI.
 - Independent QA pending.
