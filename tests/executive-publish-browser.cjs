@@ -153,7 +153,7 @@ async function administrator(width){
  const twin=Buffer.from(png);twin[twin.length-1]^=1;
  for(const [what,over,says] of [['the likeness',{refs:{'likeness.png':png}},'identical to a private reference photo'],['a second reference',{refs:{'likeness.png':twin,'pose.png':png}},'identical to a private reference photo'],
   ['a failed list',{fail:{'rose-executive-assets':['offline']}},'could not be compared'],['a refused list',{fail:{'rose-executive-assets':[{message:'no',status:403}]}},'could not be compared'],['an empty list',{refs:{}},'could not be compared'],['a malformed list',{list:{}},'could not be compared'],
-  ['a missing asset record',{fail:{rose_exec_assets:[{message:'no',status:500}]}},'could not be compared'],['an unreadable reference',{refs:{'likeness.png':twin},unreadable:true},'could not be compared']]){
+  ['a missing asset record',{fail:{rose_exec_assets:[null,{message:'no',status:500}]}},'could not be compared'],['an unreadable reference',{refs:{'likeness.png':twin},unreadable:true},'could not be compared']]){
   b=await admin(width,over);await b.press('Publish to website');await b.says(says);assert.deepEqual([b.count('rose_exec_release_prepare'),b.count('POST'),b.objects.size],[0,0,0],what);if(what==='the likeness')await shot(b.page,'admin-reference-'+width);await b.end()}
  // Nothing is downloaded unless a reference has exactly the same size; then the bytes decide.
  b=await admin(width);await b.page.locator('summary',{hasText:'Review exact'}).click();assert.match(await b.page.locator('form.review').innerText(),/must not be the private reference photo.*not one that was cropped, resized or exported again/);await shot(b.page,'admin-review-'+width);

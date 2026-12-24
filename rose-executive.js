@@ -53,10 +53,10 @@ async function removeAll(paths){
 const cached='Copies already loaded by browsers or the delivery network can last about five more minutes.';
 // Artwork may have been saved before Creative Production checked it, or another way, so it is compared again here.
 async function isReference(path,blob){
- const [art]=await request('rose_exec_assets?select=reference_id&kind=eq.campaign_image&object_path=eq.'+encodeURIComponent(path));
+ const [art]=await request('rose_exec_assets?select=*&kind=eq.campaign_image&object_path=eq.'+encodeURIComponent(path)),none=art.people==='none';
  // Without a person there is no likeness of its own, so every saved reference is known instead.
- const saved=await request('rose_exec_assets?select=object_path&kind='+(art.reference_id?'eq.likeness&id=eq.'+encodeURIComponent(art.reference_id):'in.(likeness,pose)&limit=1000'));
- return window.RoseReferenceCheck.matches(blob,art.reference_id?saved[0].object_path:saved.map(a=>a.object_path),{read:privateArtwork,
+ const saved=await request('rose_exec_assets?select=object_path&kind='+(none?'in.(likeness,pose)&limit=1000':'eq.likeness&id=eq.'+encodeURIComponent(art.reference_id)));
+ return window.RoseReferenceCheck.matches(blob,none?saved.map(a=>a.object_path):saved[0].object_path,{read:privateArtwork,
   list:body=>call('/storage/v1/object/list/rose-executive-assets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},r=>{if(!r.ok)throw Error('File list unavailable');return r.json()})});
 }
 // Reserve a name, upload the reviewed bytes, then let the database compare both files and publish. Every

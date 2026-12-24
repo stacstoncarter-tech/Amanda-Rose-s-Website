@@ -12,7 +12,7 @@ const stale=(a,c)=>Date.parse(a.source_revision)!==Date.parse(c.product?.source_
 function artworkProblem(a,assets,approved=false){
  const newer='people' in a,again=newer?'Open it and correct the note.':'Import the image again with a fuller note.';
  if(!readable(a.source_note))return 'The note saved with this artwork is too short to count as evidence. '+again;
- if(!a.image_type)return 'It is not recorded how this artwork was made. Open it and choose the image type.';
+ if(!a.image_type)return 'Open this artwork and record how it was made (the image type).';
  if(a.people==='none')return '';
  const r=assets.find(x=>x.id===a.reference_id);
  if(!a.reference_id)return 'This artwork has no likeness reference. Open it and choose the authorized reference, or record that no person is shown.';
@@ -24,7 +24,7 @@ function artworkProblem(a,assets,approved=false){
 function explain(kind,{campaign:c,tasks,assets,gate}){
  const task=k=>tasks.find(t=>t.campaign_id===c.id&&t.kind===k),t=task(kind),done=t?.status==='done',say=(state,text)=>({state,text});
  const ok=k=>{const e=explain(k,{campaign:c,tasks,assets,gate});return e.state==='done'};
- if(kind==='creative'||kind==='copy')return done?say('done',''):say('waiting','The scheduled worker prepares this by itself, usually within five minutes.');
+ if(kind==='creative'||kind==='copy')return done?say('done',''):say('waiting','Waiting for the scheduled worker to draft the '+(kind==='copy'?'caption':'creative brief')+', usually within five minutes.');
  if(kind==='affiliate'){
   if(!done)return say('todo','Record the verified ShopMy link under “ShopMy attribution” in Creative Production.');
   return readable(t.output?.evidence)?say('done',''):say('problem','The note saved with the ShopMy link is too short to count as evidence. Record the link again with a fuller note in Creative Production.');
@@ -35,7 +35,7 @@ function explain(kind,{campaign:c,tasks,assets,gate}){
    const a=assets.find(x=>x.id===t.output?.asset_id);
    const why=a?artworkProblem(a,assets,gate?.approved===true):assets.length<500?'The attached artwork was not found. Import it again.':'';if(why)return say('problem',why);
    if(!readable(t.output?.evidence))return say('problem','The review note saved when this artwork was attached is too short to count as evidence. Open the artwork and attach it again with a fuller note.');
-   return gate?.missing?.includes('evidence')&&ok('affiliate')?say('problem','A stored file or record behind this artwork no longer matches. Open the artwork and its likeness reference. Import whichever does not load again.'):say('done','');
+   return gate?.state!=='unknown'&&gate?.missing?.includes('evidence')&&ok('affiliate')?say('problem','A stored file or record behind this artwork no longer matches. Open the artwork and its likeness reference. Import whichever does not load again.'):say('done','');
   }
   const own=assets.filter(a=>a.campaign_id===c.id),current=own.filter(a=>!stale(a,c));
   if(!own.length)return say('todo','No artwork has been imported yet. Import the finished image in Creative Production.');

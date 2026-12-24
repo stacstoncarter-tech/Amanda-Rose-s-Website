@@ -1,6 +1,6 @@
 // One saved likeness through the real Creative Production page: two administrators, two campaigns, a product
 // edit, lost replies, a second save and the size limit. One shared synthetic backend; no real image or link.
-const {launch,fileList,variant}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList,variant,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64'),limit=10485760;
@@ -22,7 +22,7 @@ async function admin(browser,width,s,who){
   if(p.endsWith('/rose_exec_campaigns'))return ok([first,second].map((id,i)=>({id,product:{name:'QA product '+(i+1),url:'https://example.com/'+i,source_updated_at:s.revision[id]},status:'blocked'})));
   if(p.endsWith('/rose_exec_tasks'))return ok([first,second].flatMap(id=>['creative','image'].map(kind=>({campaign_id:id,kind,status:'blocked',reason:''}))));
   if(p.endsWith('/rose_exec_publication_queue'))return ok([]);
-  if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
+  if(p.endsWith('/rose_exec_assets')){const old=noPeople(new URL(req.url()));if(old)return ok(old,400)}if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
   if(p.includes('/object/list/'))return s.broken==='list'?route.abort('failed'):s.broken==='refused'?ok({message:'no'},403):ok(fileList(s.objects));
   const name=decodeURIComponent(p.split('/rose-executive-assets/')[1]||'');
   if(name&&method==='GET'){s.reads.push(name);if(s.broken==='read'&&name.startsWith('references/'))return ok({message:'boom'},500);return route.fulfill({status:200,contentType:'image/png',headers,body:s.objects.get(name)})}
@@ -39,7 +39,7 @@ async function admin(browser,width,s,who){
  const listed=()=>page.waitForFunction(n=>document.querySelectorAll('#likeness option').length===n,1+s.likeness().length,{timeout:8000});
  return {page,open,listed,
   async reference(f,text='Reference saved privately.',type='likeness'){await page.selectOption('#reference-type',type);await page.locator('#reference-file').setInputFiles(f);await page.locator('#reference-note').fill(note);await page.locator('#reference-confirm').check();await press('reference-form',text)},
-  async artwork(campaign,f,text='Image stored privately'){await page.selectOption('#campaign',campaign);await listed();await page.selectOption('#likeness',s.likeness()[0].id);await page.locator('#image-file').setInputFiles(f);await page.locator('#image-note').fill('Synthetic artwork made with the saved likeness');await page.check('#image-type [value=layout]');await press('image-form',text)},
+  async artwork(campaign,f,text='Image stored privately'){await page.selectOption('#campaign',campaign);await listed();await page.check('#people [value=amanda]');await page.selectOption('#likeness',s.likeness()[0].id);await page.locator('#image-file').setInputFiles(f);await page.locator('#image-note').fill('Synthetic artwork made with the saved likeness');await page.check('#image-type [value=layout]');await press('image-form',text)},
   async close(){assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);await ctx.close()}};
 }
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await launch();try{
@@ -56,7 +56,7 @@ async function admin(browser,width,s,who){
   await one.artwork(first,file('a.png','a'));await one.artwork(second,file('b.png','b'));
   const two=await admin(browser,width,s,'two');await two.artwork(second,file('c.png','c'));
   s.revision[first]='2026-12-21T12:00:00Z';await two.page.locator('#refresh').click();await two.page.selectOption('#campaign',first);await two.page.getByText('Stale product revision').waitFor();
-  await two.artwork(first,file('d.png','d'));const latest=two.page.locator('#artwork article').filter({hasText:'Awaiting review'});await latest.waitFor();await latest.getByRole('button').click();await two.page.locator('#image-evidence').fill('Synthetic review of the new artwork');await two.page.locator('#image-confirm').check();await two.page.locator('#attach-form button').click();
+  await two.artwork(first,file('d.png','d'));const latest=two.page.locator('#artwork article').filter({hasText:'not attached yet'});await latest.waitFor();await latest.getByRole('button').click();await two.page.locator('#image-evidence').fill('Synthetic review of the new artwork');await two.page.locator('#image-confirm').check();await two.page.locator('#attach-form button').click();
   await two.page.waitForFunction(()=>/Reviewed image attached/.test(document.querySelector('#status').textContent));assert.deepEqual(s.attached,[s.assets.at(-1).id]);
   assert.deepEqual(s.kept(),[kept]);assert(s.objects.get(kept).equals(png));assert.equal(s.assets.filter(a=>a.reference_id===s.likeness()[0].id).length,4);assert(!s.reads.includes(kept),'the likeness was downloaded although nobody opened it');
   console.log('PASS '+width+'px one likeness, lost replies, two campaigns, second administrator, product edit: one file, uploaded once');
