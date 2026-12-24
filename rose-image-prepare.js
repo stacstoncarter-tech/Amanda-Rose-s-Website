@@ -197,7 +197,13 @@ function size(bytes){
 const CELLS=64,PER=16;
 async function load(blob){
  const img=new Image(),url=URL.createObjectURL(blob);
- try{img.src=url;await img.decode();if(!img.naturalWidth)throw 0;return img}catch(e){throw Object.assign(damaged(),{cause:e})}finally{setTimeout(()=>URL.revokeObjectURL(url),0)}
+ try{
+  img.src=url;
+  // A browser that is short of room for a large picture turns decode() down now and then, although the file is fine.
+  // The second way decodes the whole file as well, and fails only when it is really damaged.
+  await img.decode().catch(async e=>{if(!img.complete||!img.naturalWidth)throw e;(await createImageBitmap(blob)).close()});
+  if(!img.naturalWidth)throw 0;return img;
+ }catch(e){throw Object.assign(damaged(),{cause:e})}finally{setTimeout(()=>URL.revokeObjectURL(url),0)}
 }
 function look(img){
  const side=CELLS*PER,c=document.createElement('canvas');c.width=c.height=side;const x=c.getContext('2d',{willReadFrequently:true});
