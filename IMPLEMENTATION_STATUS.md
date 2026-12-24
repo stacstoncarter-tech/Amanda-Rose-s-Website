@@ -585,3 +585,17 @@ Cause of "blocked", reproduced with the released pages and SQL and the live recu
 - VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not on a preview or a phone.
 - NOT TESTED: Safari and a real iPhone (WebKit is not installed here), hosted Supabase. Whether the answer about people is true: a person must check that.
 - Independent QA pending.
+
+## Clean copy of finished artwork — 2026-12-24 (branch claude/artwork-publication-derivative)
+
+Cause: the check before publishing was right that the files carried more than the picture, though its words are broader than what it can know (any editing block is called "IPTC or Photoshop"). Nothing on the site removed that data, so people had to export by hand, and an exporting program may write such data again. The check itself is unchanged and stays the last line. This is read from the source and reproduced with synthetic files; the files from the report were not inspected.
+
+- IMPLEMENTED: `rose-image-prepare.js` makes a clean, upright, full-size copy when finished artwork is chosen, and verifies it (nothing hidden, decodes, same size, looks the same). JPEG, PNG and WebP keep their picture data untouched unless they must be turned or are too large. Only the copy is saved; the person's file is not changed. The kinds of removed data, never values, follow the private source note. A file that says it was made or changed with AI can only be recorded as AI, also in later corrections, in a clean copy, and at publishing.
+- IMPLEMENTED: `rose-executive-reference.js` compares what pictures look like instead of their bytes, at import and at publishing, so a private photo is found without its hidden data, turned, resized or saved again. Any failure refuses.
+- IMPLEMENTED: "Make a clean copy" for artwork saved earlier, linked from the refusal in Command Center. The old record, file and answers stay; the copy must be looked at, attached and reviewed. Attaching other artwork to a live campaign names that campaign first. The free text when attaching is optional; the ticked statement is what is recorded. No SQL change.
+- TESTED locally, synthetic data, Chromium, PostgreSQL 16 with the Supabase stub: `tests/image-prepare.test.cjs`, `tests/image-prepare-browser.cjs`, `tests/db/artwork-clean.cjs` (real pages on real SQL, 390 and 1440 px, started by `tests/db/artwork-pages.sh`), and the existing suites with private photos that are now real, different pictures.
+- DEPLOYED: no.
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not on a preview or a phone.
+- NOT TESTED: Safari, a real iPhone, real HEIC files (an AVIF file stands in), partial downloads from hosted Storage (without them whole files are loaded).
+- LIMITS: this runs in the browser; the database does not enforce it. A cropped or edited private photo is not found, so the reviewer remains the real safeguard. No AI mark proves nothing, so the question stays. Compressed content credentials are removed but not read. HDR brightness data is lost. A very large sideways photo may be saved smaller where the browser limits drawing. Reference photos are still stored exactly as chosen.
+- Independent QA pending.
