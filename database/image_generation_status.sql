@@ -4,7 +4,7 @@
 --   An error instead of a table means STOP too: a part of the queue is missing or cannot be read.
 -- Rows 13 to 17 prove that the queue's own eight tables are as installed: rights, row security, triggers, columns and
 -- constraints. The queue's functions, and its trigger and file rules on the release's tables, are proven by
--- executive_publication_verify.sql. Run both.
+-- executive_artwork_people_verify.sql. Run both.
 -- To add a table: one line in "expected"; bash tests/db/image-status.sh --rebuild fills in its checksum.
 -- It cannot see Cloudflare's own plan or usage. Compare row 4 with Workers AI in Cloudflare's dashboard.
 with expected(tbl,parts) as (values
@@ -15,7 +15,7 @@ with expected(tbl,parts) as (values
   ('rose_image_usage','b8c2f77c6f7975526c4a9475248f5c6f'),
   ('rose_image_brand_rules','873924a690d180be24ef5e84e53ed8f5'),
   ('rose_image_references','1aa1aed5e7dd5837879a22b2032f8fdd'),
-  ('rose_image_jobs','3e6b5d1e1ce0e57bb34fb5bea35c11a5'),
+  ('rose_image_jobs','a4a75c77adc5e26e68a6eb72ca0eb626'),
   ('rose_image_audit','b10fb4151eaf235a053e1cba009f1343')
   -- checksums end
 ),
@@ -64,7 +64,7 @@ rows(n,item,result,detail) as (
   count(*) filter(where active)||' active, last seen '||coalesce(to_char(max(last_seen_at) at time zone 'UTC','YYYY-MM-DD HH24:MI "UTC"'),'never')||case when count(*) filter(where admin)>0 then '. ONE IS ALSO AN ADMINISTRATOR' else '' end from w
  union all select 9,'Requests',case when late>0 and exists(select 1 from e where enabled) and not (select paused from s) and not exists(select 1 from l where stopped_until>clock_timestamp()) then 'STOP' when failed_today>0 then 'LOOK' else 'PASS' end,
   format('%s waiting (%s for over 30 minutes), %s running, %s made, %s failed (%s in the last day), %s dropped. Codes this week: %s',waiting,late,running,made,failed,failed_today,dropped,coalesce(codes,'none')) from q
- union all select 10,'Drafts from the worker','NOTE',count(*)||' attached or saved, all private, typed AI and unreviewed until a person decides' from public.rose_image_jobs where asset_id is not null
+ union all select 10,'Drafts from the worker','NOTE',count(*)||' saved, all private, typed AI and not attached until a person has looked. '||count(*) filter(where a.people is null)||' still without an answer to who is shown' from public.rose_image_jobs j join public.rose_exec_assets a on a.id=j.asset_id
  union all select 11,'Every worker picture is typed AI',case when count(*)=0 then 'PASS' else 'STOP' end,count(*)||' with another type' from public.rose_image_jobs j join public.rose_exec_assets a on a.id=j.asset_id where a.image_type is distinct from 'ai'
  union all select 11.5,'No copy of a worker picture has another type',case when count(*)=0 then 'PASS' else 'STOP' end,count(*)||' saved by hand as a photo, a layout or a reference' from public.rose_exec_assets a join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=a.object_path
   where (a.kind<>'campaign_image' or a.image_type in ('photo','layout')) and exists(select 1 from public.rose_image_jobs j where j.result_md5=btrim(o.metadata->>'eTag','"') and j.result_size::text=o.metadata->>'size')

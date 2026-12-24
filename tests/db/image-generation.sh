@@ -10,14 +10,16 @@ owner(){ PGOPTIONS="$PGOPTIONS -c role=rose_test_owner -c request.jwt.claim.sub=
 shape(){ q -c "select md5(coalesce(string_agg(d,E'\n' order by d),'')) from (select pg_get_functiondef(oid)||coalesce(array_to_string(proacl,','),'') d from pg_proc where pronamespace='public'::regnamespace and proname like 'rose_%' and proname<>'rose_image_audit_guard' union all select tgname||tgrelid::regclass from pg_trigger where not tgisinternal and tgname<>'rose_image_audit_fixed' union all select polname||polrelid::regclass from pg_policy where polrelid='storage.objects'::regclass) x"; }
 createdb "$db"; q -f tests/db/supabase-stub.sql; q -f tests/db/release-roles.sql
 for f in admin_catalog scalable_catalog scalable_catalog_readonly; do owner -f "database/$f.sql"; done; owner -1 -f database/catalog_stored_search.sql
-for f in executive_agent executive_agent_assets executive_agent_mobile_capture executive_publication_gate executive_publication_release; do owner -f "database/$f.sql"; done
+for f in executive_agent executive_agent_assets executive_agent_mobile_capture executive_publication_gate executive_publication_release executive_artwork_people; do owner -f "database/$f.sql"; done
+# Statistics collected halfway through the hardening test make it take minutes instead of seconds (as in artwork-people.sh).
+owner -c "do \$\$ declare t text; begin foreach t in array array['campaigns','tasks','assets','reviews','events'] loop execute format('alter table public.rose_exec_%I set (autovacuum_enabled=false)',t); end loop; end \$\$; alter table public.shopping_offers set (autovacuum_enabled=false)"
 before=$(shape); owner -f database/image_generation_queue.sql; after=$(shape); owner -f database/image_generation_queue.sql
 [ "$(shape)" = "$after" ] || { echo 'FAIL repeated apply differs'; exit 1; }
 owner -f database/image_generation_queue_rollback.sql
 [ "$(shape)" = "$before" ] && [ "$(q -c "select count(*) from pg_class where relname like 'rose_image%'")" = 0 ] || { echo 'FAIL unused rollback left something'; exit 1; }
 owner -f database/image_generation_queue.sql; echo 'PASS installs without superuser rights, reapplies, and rolls back completely when unused'
 # The existing release tests must behave the same with the queue installed.
-for t in executive-publication-release executive-single-reference executive-publication-gate executive-publication-hardening; do out=$(q -f "tests/$t.sql" 2>&1) || { echo "$out"; exit 1; }; ! grep -q '^FAIL' <<<"$out" || { echo "$out"; exit 1; }; echo "PASS $t with the queue installed ($(grep -c '^PASS' <<<"$out") checks)"; done
+for t in executive-artwork-people executive-publication-release executive-single-reference executive-image-type executive-publication-gate executive-publication-hardening; do out=$(q -f "tests/$t.sql" 2>&1) || { echo "$out"; exit 1; }; ! grep -q '^FAIL' <<<"$out" || { echo "$out"; exit 1; }; echo "PASS $t with the queue installed ($(grep -c '^PASS' <<<"$out") checks)"; done
 # On Supabase every function belongs to postgres, which the release's task checks accept. Match that here.
 q -c 'alter function rose_image_complete(uuid,text,jsonb) owner to postgres'
 node tests/db/image-generation.cjs "$db"
@@ -33,7 +35,7 @@ echo 'PASS rollback after use restores the release, keeps the history protected,
 # Tables of an earlier version: stop and change nothing. Their unused rollback then clears the way.
 older(){ local out; if out=$(owner -f database/image_generation_queue.sql 2>&1); then echo "FAIL installed over older tables: $1"; exit 1; fi; grep -q 'earlier image queue version' <<<"$out" || { echo "$out"; exit 1; }; }
 q -c 'alter table rose_image_limits rename likeness_transfer to earlier'; was=$(shape); older 'limits'; [ "$(shape)" = "$was" ]; q -c 'alter table rose_image_limits rename earlier to likeness_transfer'
-q -c 'alter table rose_image_brand_rules rename kind to earlier'; older 'rules'; q -c 'drop table rose_image_brand_rules'; older 'no rules table'
+q -c 'alter table rose_image_brand_rules rename kind to earlier'; older 'rules'; q -c 'alter table rose_image_jobs add attached boolean'; older 'attached by itself'; q -c 'alter table rose_image_jobs drop attached'; q -c 'drop table rose_image_brand_rules'; older 'no rules table'
 q -c 'alter table rose_image_audit disable trigger user' -c 'delete from rose_image_audit' -c 'alter table rose_image_limits drop column likeness_transfer cascade'
 owner -f database/image_generation_queue_rollback.sql; owner -f database/image_generation_queue.sql; [ "$(shape)" = "$after" ] || { echo 'FAIL install after clearing older tables'; exit 1; }
 echo 'PASS older tables stop the install with a clear message; once cleared by the rollback it installs normally'

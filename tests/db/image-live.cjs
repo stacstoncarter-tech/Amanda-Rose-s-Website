@@ -39,18 +39,20 @@ async function edge(env,cloud){
  const log=process.env.DENO?await edge(env,cloud):await new Promise(done=>{const p=spawn(process.execPath,[...pre,path.join(root,'workers/image-generation/worker.cjs'),'--once'],{env});let t='';p.stdout.on('data',x=>t+=x);p.stderr.on('data',x=>t+=x);p.on('close',()=>done(t.trim().split('\n').filter(Boolean)))});
  const spent=Number(db('select coalesce(sum(neurons),0) from rose_image_usage'));
  const job=JSON.parse(db(`select coalesce((select row_to_json(j) from rose_image_jobs j where campaign_id='${campaign}'),'{}')`)),asset=job.asset_id?JSON.parse(db(`select row_to_json(a) from rose_exec_assets a where id='${job.asset_id}'`)):null;
- // Give it everything else publishing needs, so that the missing human review is the only thing in the way.
+ const untouched=JSON.parse(db(`select row_to_json(t) from rose_exec_tasks t where campaign_id='${campaign}' and kind='image'`)),after=state();
+ // Give it everything else publishing needs, as a person would, so that the missing human review is the only thing in the way.
  let status=null,publish={ok:false,message:'no draft'};
  if(asset){await admin(`select public.rose_exec_attach_affiliate('${campaign}','https://go.shopmy.us/p/TEST-FIXTURE','Synthetic attribution; never a live link')`);
+  await admin(`select public.rose_exec_correct_artwork(id,jsonb_build_object('note',source_note,'image_type',image_type,'people',people,'reference',reference_id),'{"people":"none"}') from public.rose_exec_assets where id='${asset.id}'`);await admin(`select public.rose_exec_attach_asset('${campaign}','${asset.id}','Rehearsed step of a person looking at the draft')`);
   status=JSON.parse(await admin(`select public.rose_exec_publication_status('${campaign}')`));publish=await as(ADMIN,`select public.rose_exec_release_prepare('${campaign}',${lit(status.fingerprint)})`)}
  const evidence={what:rehearse?'REHEARSAL with a stand-in. NOT a real image.':'Real image from Cloudflare Workers AI',started,finished:new Date().toISOString(),model:job.engine?.model,image_task_before:assigned,worker_log:log.map(l=>{try{return JSON.parse(l)}catch{return 'unreadable'}}),
   job:{status:job.status,origin:job.origin,attempts:job.attempts,error_code:job.error_code,subject:job.subject,seed:job.seed,prompt:job.prompt,neurons_reserved:job.neurons_reserved},result:job.result,neurons:{this_run:spent,written_down_for_all_runs:before+COST,limit:CAP},
-  draft:asset&&{image_type:asset.image_type,kind:asset.kind,note:asset.source_note},image_task_after:state(),image_task_output:JSON.parse(db(`select output from rose_exec_tasks where campaign_id='${campaign}' and kind='image'`)),reviews:Number(db('select count(*) from rose_exec_reviews')),
+  draft:asset&&{image_type:asset.image_type,kind:asset.kind,people:asset.people,note:asset.source_note},image_task_after:after,image_task_output:untouched.output,reviews:Number(db('select count(*) from rose_exec_reviews')),
   publication_status:status,publish_without_review:publish.ok?'ALLOWED - THIS IS A FAULT':'refused: '+publish.message,live_releases:Number(db("select count(*) from rose_exec_releases where state='live'")),audit:JSON.parse(db('select json_agg(a order by id) from (select id,at,event,attempt,detail from rose_image_audit) a'))};
  const text=JSON.stringify(evidence,null,1);assert(!account||!text.includes(account),'The evidence would show the account ID');
  const stamp=started.replace(/[:.]/g,'-');fs.writeFileSync(path.join(out,stamp+'-evidence.json'),text);fs.writeFileSync(path.join(out,stamp+'-reference.png'),reference);
  if(asset){const b=files.get(asset.object_path),x=inspect(b,{width:job.width,height:job.height});assert.equal(x.sha256,job.result.sha256);assert.equal(hash(b),job.result.sha256);fs.writeFileSync(path.join(out,stamp+'-result.png'),b)}
  console.log(text);assert(!publish.ok&&evidence.reviews===0&&evidence.live_releases===0);
- assert(asset&&asset.image_type==='ai'&&evidence.image_task_output.asset_id===job.asset_id&&evidence.image_task_output.reviewed_by_person===false,'No image was attached');
- console.log((rehearse?'PASS rehearsal only: no real image. ':'PASS real image attached as an unreviewed AI draft. ')+out);
+ assert(asset&&asset.image_type==='ai'&&asset.people===null&&asset.campaign_id===campaign&&untouched.status==='blocked'&&Object.keys(untouched.output).length===0,'No draft was saved, or it was attached without a person');
+ console.log((rehearse?'PASS rehearsal only: no real image. ':'PASS real image saved as an AI draft that waits for a person. ')+out);
 }catch(e){console.log('FAIL '+(account?String(e.message).replaceAll(account,'[account]'):e.message));process.exitCode=1}finally{if(rehearse)fs.rmSync(out,{recursive:true,force:true});gateway.close();gateway.closeAllConnections();cloud?.server.close();cloud?.server.closeAllConnections()}})();

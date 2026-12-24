@@ -13,6 +13,7 @@ const store=async(n,data=art())=>{files.set(n,data);await ok(put(n,data));return
 const campaign=async title=>{const p=db(`insert into shopping_offers(name,category,url,image,description,status,catalog) values(${lit(title)},'home','https://shop.example.com/${crypto.randomUUID()}','https://example.com/i.png','Synthetic mug','published','{"brand":"Fixture Brand"}') returning id`);await ok(`select public.rose_exec_enqueue('${p}')`);await ok('select public.rose_exec_tick()');
  const c=db(`select id from rose_exec_campaigns where product_id='${p}'`);await ok(`select public.rose_exec_attach_affiliate('${c}','https://go.shopmy.us/p/TEST-FIXTURE','Synthetic attribution; never a live link')`);return {p,c}};
 
+const correct=(id,change)=>`select public.rose_exec_correct_artwork(id,jsonb_build_object('note',source_note,'image_type',image_type,'people',people,'reference',reference_id),${lit(change)}) from public.rose_exec_assets where id='${id}'`;
 // What administrators do, step by step, in the database. Each statement must also be quick.
 async function people(s){
  assert(+await count(ADMIN)>=4,'private photos cannot be listed');assert.equal(await ok(`select count(*) from storage.objects where name=${lit(s.likenessPath)}`),'1');
@@ -36,6 +37,7 @@ async function closed(s,healthy,reads){
  await no(put(s.path,art()),/row-level security/,STRANGER);if(!reads)await no(put(s.path,art()),/row-level security/,W);
  // A finished worker image keeps its type, and an unfinished one cannot be brought in by hand.
  for(const type of ['photo','layout'])await no(`select public.rose_exec_set_image_type('${s.draft}','${type}')`,/made with AI/);assert.equal(await ok(`select public.rose_exec_set_image_type('${s.draft}','ai')`),'ai');
+ await no(correct(s.draft,{people:'amanda',reference:s.likeness}),/without any likeness of Amanda/);assert.equal(JSON.parse(await ok(correct(s.draft,{people:'none'}))).changed,true);
  assert.throws(()=>db(`update rose_exec_assets set image_type=null where id='${s.draft}'`),/made with AI/);
  await no(register(s.leftPath,'campaign_image',s.c,s.likeness),healthy?/unfinished image request/:/queue cannot be read now/);
  assert.throws(()=>db(`insert into rose_exec_assets(object_path,kind,source_note,created_by) values(${lit(s.leftPath)},'likeness','Synthetic image for this test only','${ADMIN}')`),/cannot be a reference photo/);
@@ -67,9 +69,15 @@ async function pages(browser,base,s,width){
   while(open||Date.now()-last<300)await page.waitForTimeout(50)},file=()=>({name:'fixture.png',mimeType:'image/png',buffer:art()});
  await page.goto(base+'rose-executive.css');await page.evaluate(id=>localStorage.setItem('rose_admin_session_v1',JSON.stringify({access_token:id,refresh_token:'r',expires_at:Date.now()+3600000,saved_at:Date.now(),email:'one@x.test'})),ADMIN);
  await page.goto(base+'executive-creative.html');await page.locator(`#campaign option[value="${s.c}"]`).waitFor({state:'attached'});await page.selectOption('#campaign',s.c);
+ const view=async()=>{await page.locator('#artwork button').first().click();await says('Private image loaded')};
+ if(s.waiting){
+  // The worker's draft: it cannot be attached before a person has recorded who is shown.
+  assert.match(await page.locator('#artwork').innerText(),/People: not recorded/);await view();assert.equal(await page.locator('#attach-form').isVisible(),false);await page.locator('#fix-people').scrollIntoViewIfNeeded().catch(()=>{});await page.evaluate(()=>{for(let n=document.querySelector('#fix-people');n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true});
+  await page.check('#fix-people [value=none]');await page.locator('#fix-save').click();await says('Correction saved');
+ }else{
  await page.locator('#reference-file').setInputFiles(file());await page.locator('#reference-note').fill('Synthetic image authorization for test only');await page.locator('#reference-confirm').check();await page.locator('#reference-form button').click();await says('Reference saved privately');
- await page.selectOption('#likeness',s.likeness);await page.locator('#image-file').setInputFiles(file());await page.locator('#image-note').fill('Synthetic image exported for test only');await page.check('#image-type [value=layout]');await page.locator('#image-form button').click();await says('Image stored privately');
- const view=async()=>{await page.locator('#artwork button').first().click();await says('Private image loaded')};await view();await page.check('#type-form [value=photo]');await page.locator('#type-form button').click();await says('Image type recorded');
+ await page.check('#people [value=amanda]');await page.selectOption('#likeness',s.likeness);await page.locator('#image-file').setInputFiles(file());await page.locator('#image-note').fill('Synthetic image exported for test only');await page.check('#image-type [value=layout]');await page.locator('#image-form button').click();await says('Image stored privately');
+ await view();await page.check('#type-form [value=photo]');await page.locator('#fix-save').click();await says('Correction saved')}
  await view();await page.locator('#image-evidence').fill('Synthetic visual inspection only');await page.locator('#image-confirm').check();await page.locator('#attach-form button').click();await says('Reviewed image attached');await ok('select public.rose_exec_tick()');
  await page.goto(base+'executive.html');const box=page.locator('#campaigns .item',{hasText:s.title}),press=n=>box.getByRole('button',{name:n,exact:true}).click();await box.locator('summary',{hasText:'Review exact'}).click();await press('Load private artwork');await box.locator('.review img').waitFor();
  for(const c of await box.locator('.review input[type=checkbox]').all())await c.check();await box.locator('textarea[name=evidence]').fill('Synthetic combined review evidence only');await press('Approve campaign');await says('Campaign approved');
@@ -82,10 +90,10 @@ async function pages(browser,base,s,width){
  const target=TEMPLATE;fresh();const s={};db(`insert into rose_image_workers(user_id,label) values('${W}','Image worker'); update rose_image_engines set commercial_use=true,enabled=true,free_plan_confirmation=${lit(NOTE)},terms_confirmation=${lit(NOTE)},width=256,height=320 where kind='cloudflare'`);
  s.likenessPath=await store(name('references'));s.likeness=await ok(register(s.likenessPath,'likeness'));for(const [k,v] of [['brand','Fixture Brand'],['retailer','shop.example.com']])await ok(`select public.rose_image_set_brand_rule('${k}','${v}',true,false,${lit(NOTE)},true)`);
  let seed=0;const request=async c=>{const n=await store(name('generation-references'));await ok(`select public.rose_image_authorize_reference('product','${c.p}',${lit(n)},null,'{"rights":true,"exact_product":true,"no_person":true,"provider_transfer":true}',${lit(NOTE)})`);await ok(`select public.rose_image_request('fault-request-${++seed}-000000','${c.c}',${seed},'cloudflare-klein-4b')`);return JSON.parse(await ok("select public.rose_image_claim(array['cloudflare-klein-4b'])",W))};
- const one=await campaign('Finished'),j=await request(one),data=encode(256,320,(x,y)=>[x%256,y%256,1]),sum=a=>crypto.createHash(a).update(data).digest('hex');assert.match(j.result_path,/^campaigns\/[0-9a-f-]{36}\/[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/);
+ const one=await campaign('Waiting draft'),j=await request(one),data=encode(256,320,(x,y)=>[x%256,y%256,1]),sum=a=>crypto.createHash(a).update(data).digest('hex');assert.match(j.result_path,/^campaigns\/[0-9a-f-]{36}\/[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/);
  await ok(`select public.rose_image_spend('${j.job_id}','${j.token}')`,W);files.set(j.result_path,data);await ok(put(j.result_path,data),W);
  s.draft=JSON.parse(await ok(`select public.rose_image_complete('${j.job_id}','${j.token}',${lit({engine:j.engine.id,model:j.engine.model,licence:j.engine.licence,workflow_sha256:j.engine.workflow_sha256,seed:j.seed,sha256:sum('sha256'),source_sha256:sum('sha256'),source_type:'image/png',md5:sum('md5'),size:data.length,width:256,height:320,product_fingerprint:j.product_fingerprint})})`,W)).asset_id;assert(s.draft);
- const two=await campaign('Left'),k=await request(two);await ok(put(k.result_path,art()),W);s.leftPath=k.result_path;await ok(`select public.rose_image_cancel('${k.job_id}')`);s.c=two.c;assert.equal(db("select count(*) from rose_image_jobs where status='running'"),'0');
+ s.done=one.c;const two=await campaign('Left'),k=await request(two);await ok(put(k.result_path,art()),W);s.leftPath=k.result_path;await ok(`select public.rose_image_cancel('${k.job_id}')`);s.c=two.c;assert.equal(db("select count(*) from rose_image_jobs where status='running'"),'0');
  const three=await campaign('Held');s.path=(await request(three)).result_path;s[390]=(await campaign('Narrow page')).c;s[1440]=(await campaign('Wide page')).c;s.copyOf=data;
  db("update rose_image_jobs set deadline_at=now()+interval '1 day',lease_expires_at=now()+interval '1 day' where status='running'");
  run('dropdb','--force',target);run('createdb','-T',DB,target);
@@ -97,6 +105,8 @@ async function pages(browser,base,s,width){
   const healthy=what==='healthy',began=Date.now();await closed(s,healthy,healthy||/one table|helpers/.test(what));await people(s);
   if(healthy){await ok(put(s.path,art()),W);const copy=await store(name('campaigns/'+s[1440]),s.copyOf),id=await ok(register(copy,'campaign_image',s[1440],s.likeness));await no(`select public.rose_exec_set_image_type('${id}','photo')`,/made with AI/)}
   passed++;console.log(`PASS: ${what}: administrators read, save, type, review, publish and take down; nobody else reads or saves more (${Date.now()-began} ms)`);
-  if(browser&&/healthy|all tables|no rights|locked/.test(what))for(const width of what==='locked'?[390,1440]:[1440]){await pages(browser,`http://127.0.0.1:${server.address().port}/`,{...s,c:s[width],title:width===390?'Narrow page':'Wide page'},width);passed++;console.log(`PASS: ${what}: the same on the real pages at ${width} px`)}
+  if(browser&&/healthy|all tables|no rights|locked/.test(what)){const site=`http://127.0.0.1:${server.address().port}/`;
+   for(const width of what==='locked'?[390,1440]:[1440]){await pages(browser,site,{...s,c:s[width],title:width===390?'Narrow page':'Wide page'},width);passed++;console.log(`PASS: ${what}: the same on the real pages at ${width} px`)}
+   if(what!=='no rights on the tables'){db(`update rose_exec_assets set people=null where id='${s.draft}'`);const width=healthy?390:1440;await pages(browser,site,{...s,c:s.done,title:'Waiting draft',waiting:true},width);passed++;console.log(`PASS: ${what}: a worker’s draft is looked at, answered, attached, approved, published and taken down on the pages at ${width} px`)}}
  }catch(e){failed++;console.log(`FAIL: ${what}: ${e.stack||e}`)}finally{if(lock){db("select pg_terminate_backend(pid) from pg_stat_activity where datname=current_database() and query like '%pg_sleep(300)%' and pid<>pg_backend_pid()");lock=null}}}
 }catch(e){failed++;console.log('FAIL: '+(e.stack||e))}finally{await browser?.close();server?.close();console.log(`${passed} passed, ${failed} failed`);process.exitCode=failed?1:0}})();

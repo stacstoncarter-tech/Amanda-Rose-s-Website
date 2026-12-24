@@ -7,10 +7,10 @@ An optional program that makes AI campaign drafts by itself, for a person to rev
 1. The Executive worker prepares a campaign and assigns its image task.
 2. The image worker asks for work over HTTPS. The database turns each open image task into one request, if the standing permissions allow it, using the campaign's product details and the authorized reference images.
 3. The worker reduces the references below 512 pixels, has the cost counted, and makes one call. The picture is decoded in full and stored as a private PNG. Damaged, flat, oversized or wrong-sized files, and files with content credentials, are refused.
-4. The picture is attached to its campaign as image type **AI**, marked as not reviewed by anyone. That type cannot be changed.
-5. A person reviews it. Only the existing combined review and publishing steps can approve or publish.
+4. The picture is added to its campaign as a **draft** of image type **AI**. That type cannot be changed. Who is shown stays empty, because no code here can see that, and the image task stays open.
+5. A person looks at it in Creative Production, records who is shown, attaches it and gives the combined review. Only then can it be published. If the request was made without a person, the picture cannot be recorded as showing Amanda; if somebody is shown, it cannot be used.
 
-A changed product, withdrawn permission or changed brand rule cancels the request. A failed or cancelled request is not repeated by itself; an administrator can ask again with `rose_image_request`. Artwork that is already attached is never replaced.
+A changed product, withdrawn permission or changed brand rule cancels the request. A failed or cancelled request is not repeated by itself; an administrator can ask again with `rose_image_request`. Artwork that a person attached is never touched, and a new draft never attaches itself.
 
 ## Standing permissions: an administrator gives each one once
 
@@ -34,7 +34,7 @@ A changed product, withdrawn permission or changed brand rule cancels the reques
 
 - **A private photo stored elsewhere.** The check covers the private bucket `rose-executive-assets` only: every file in its `references/` folder, and every file recorded as a likeness in `rose_exec_assets`, in whatever folder of that bucket. It does not look at unrecorded files in `campaigns/`, `generation-references/`, `generation-tests/` or other folders, at other buckets, or at photos that were never uploaded.
 - **A changed copy.** The database refuses an exact copy of a private photo as a product picture, and an exact copy of a worker image as a photo, layout or likeness. A copy that was cropped, resized, edited or saved again is a different file, and nothing here recognises it. That covers both a private photo offered as a product picture and an AI image relabelled as a photo.
-- **A person in the result.** The no-person rule is an instruction to the model, not a guarantee.
+- **A person in the result.** The no-person rule is an instruction to the model, not a guarantee. A shop text that mentions people is left out of the request, and one that names Amanda stops it; the lists of words are short and English only.
 - **A wrong brand on the product.** Rules use the brand saved with the product. If that is wrong, the wrong brand's rule applies. Check it before authorizing the product's picture.
 - **The product itself.** Compare every detail with the real one.
 
@@ -122,7 +122,7 @@ Computing measured here, on a different machine: about 0.6 seconds for a 4-megap
 
 ## The release check file
 
-`executive_publication_verify.sql` knows this queue: it says `PASS` with the queue applied, without it, and after its rollback, and `STOP` or `REVIEW` when a part is missing, changed or left behind. It is generated: after any change to `image_generation_queue.sql` run `bash tests/db/rehearsal-checks.sh --rebuild`. Proven by `tests/db/image-release-checks.sh`. The version released on 2026-12-23 does not know the queue yet and shows two `STOP` rows, for the trigger `rose_image_asset_source` and the file rules `rose_image_worker_*`.
+`executive_artwork_people_verify.sql` knows this queue: it says `PASS` with the queue applied, without it, and after its rollback, and `STOP` or `REVIEW` when a part is missing, changed or left behind. It is generated: after any change to `image_generation_queue.sql` run `bash tests/db/rehearsal-checks.sh --rebuild`. Proven by `tests/db/image-release-checks.sh`. The version on `main` does not know the queue yet and shows `STOP` rows for its trigger and file rules. `executive_publication_verify.sql` and `executive_artwork_people_preflight.sql` say `STOP` while the queue is applied; see `RUNBOOK.md`.
 
 ## When the queue itself is broken
 

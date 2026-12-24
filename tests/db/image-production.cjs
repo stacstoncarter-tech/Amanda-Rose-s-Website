@@ -12,7 +12,7 @@ const step=name=>{used.add(name);let sql=book.match(new RegExp('```sql step='+na
 const status=()=>Object.fromEntries(own(fs.readFileSync(path.join(root,'database/image_generation_status.sql'),'utf8')).split('\n').map(l=>{const [r,i,...d]=l.split('|');return [i,{r,d:d.join('|')}]}));
 (async()=>{let cloud,run,dir;try{
  const url=await listen(gateway);cloud=await fakeCloudflare();
- assert.equal(step('extensions'),'t|t|t|t');assert.equal(status().OVERALL.r,'LOOK');assert.equal(status()['Worker account'].r,'LOOK');assert.equal(own('select public.rose_image_wake()'),'engine_off');pass('step A: everything is off after installing');
+ assert.equal(step('extensions'),'t|t|t');assert.equal(status().OVERALL.r,'LOOK');assert.equal(status()['Worker account'].r,'LOOK');assert.equal(own('select public.rose_image_wake()'),'engine_off');pass('step A: everything is off after installing');
  db(`insert into auth.users values('${W}','${EMAIL}'),('${ADMIN}','admin@example.test')`);fill['<worker e-mail>']='admin@example.test';assert.equal(step('worker'),'');fill['<worker e-mail>']=EMAIL;assert.equal(step('worker'),'Image worker');pass('step B: the worker account is registered; an administrator is refused');
 
  db(`insert into vault.decrypted_secrets values('rose_image_worker_url','https://abcdefghijklmnopqrst.supabase.co/functions/v1/rose-image-worker'),('rose_image_worker_key','${KEY}')`);
@@ -48,7 +48,7 @@ const status=()=>Object.fromEntries(own(fs.readFileSync(path.join(root,'database
  assert.equal(own('select public.rose_image_wake()'),'idle');const outlook=JSON.parse(step('permissions').split('\n').pop());assert.equal(outlook.allowed,true,JSON.stringify(outlook));assert.equal(outlook.subject,'no_person');
  pass('steps D and E: the Executive worker prepares the campaign by itself; permissions are given with the runbook’s words');
 
- const request=step('request').split('\n');assert.equal(request.pop(),'called');assert.equal(await deliver(),'202 started');assert.match(step('result'),/^succeeded\|\|1\|110\|ai\|t\|0\|AI draft attached automatically; no person has reviewed it$/);
+ const request=step('request').split('\n');assert.equal(request.pop(),'called');assert.equal(await deliver(),'202 started');assert.match(step('result'),/^succeeded\|\|1\|110\|ai\|\|f\|0\|An AI draft is waiting\. Look at it, record who is shown/);
  assert.equal(cloud.state.calls.length,1);assert.equal(cloud.state.calls[0].images.length,1);assert.equal(hooks.signedOut,1);
  const kept=JSON.parse(db(`select row_to_json(x) from (select a.object_path,o.metadata->>'size' as size from rose_exec_assets a join storage.objects o on o.name=a.object_path where a.campaign_id='${campaign}') x`));assert.equal(files.get(kept.object_path).length,+kept.size);
  assert.equal(db(`select o.status||'/'||(select count(*) from rose_public_catalog where id=o.id)||'/'||(select count(*) from rose_exec_releases where campaign_id='${campaign}') from shopping_offers o where id='${offer}'`),'draft/0/0');

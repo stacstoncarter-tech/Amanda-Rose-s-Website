@@ -3,7 +3,7 @@
 # loosened, and PASS again afterwards. Local PostgreSQL with the STUB only.
 # After an intended change to the tables: bash tests/db/image-status.sh --rebuild writes the checksums again.
 source "$(dirname "${BASH_SOURCE[0]}")/rehearsal-lib.sh"; Q=database/image_generation_queue.sql; F=database/image_generation_status.sql; d=${pre}_is; make "$d"
-base "$d" $CORE; editor "$d" $GATE; editor "$d" $REL; editor "$d" $Q
+base "$d" $CORE; editor "$d" $GATE; editor "$d" $REL; editor "$d" $PEOPLE >/dev/null; editor "$d" $Q
 if [ "${1:-}" = --rebuild ]; then
  for t in $(sed -nE "s/^  \('(rose_image_[a-z_]+)','.*/\1/p" $F); do sum=$(own "$d" -c "$(sed '/^rows(n,item/,$d' $F | sed '$s/,$//') select now from found where tbl='$t'"); [ ${#sum} = 32 ] || { echo "no checksum for $t"; exit 1; }; sed -i -E "s/^(  \('$t',')[^']*/\1$sum/" $F; done
  git diff --stat $F; exit; fi

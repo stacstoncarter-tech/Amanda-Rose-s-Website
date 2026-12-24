@@ -2,7 +2,37 @@
 
 **NOT APPLIED and NOT DEPLOYED. Nothing here is approved by being written down.** Every step marked **Owner** needs Stacston's own approval first. Use the files of one named commit throughout.
 
-The SQL blocks below are run word for word by `tests/db/image-production.sh` on a disposable database that already has the released gate and release files, with live data. That does not prove a hosted Supabase project behaves the same.
+The SQL blocks below are run word for word by `tests/db/image-production.sh` on a disposable database that already has the released gate, release and artwork files, with live data. That does not prove a hosted Supabase project behaves the same.
+
+## What the hosted project must have
+
+Looked up in the providers' documentation on 2026-12-23. None of it was checked on the real project.
+
+| Needed | Where | Cost |
+|---|---|---|
+| `pg_cron` | Already used by the Executive worker | none |
+| `pg_net` | Supabase, Database, Extensions. The check below says whether it is on | none |
+| Vault | Part of Supabase. Holds the function's address and the wake-up key | none |
+| Edge Functions | Part of Supabase; one function, `rose-image-worker` | within the free 500,000 calls a month |
+| One Auth user for the worker | Step B | none |
+| Cloudflare account on **Workers Free**, one token | Step C. | none |
+
+### What keeps it always on
+
+| Choice | At $0? | Use it? |
+|---|---|---|
+| Supabase schedule and Edge Function | Yes, within the free limits | **Yes.** No computer has to be on |
+| `node worker.cjs` on the owner's Mac | Yes | Only as a reserve: the Mac must be on, awake and online, and holds the secrets |
+| `rose_image_request` by hand, then `rose_image_wake()` | Yes | Yes, if nothing should start by itself. `automatic` stays false and the schedule file is not run |
+| Vercel Hobby, GitHub Actions, Cloudflare Workers Free | Free, but not suitable | No. Reasons in `README.md` |
+
+From general knowledge, not looked up again: Supabase may pause a free project after about a week without use. Then nothing runs, this worker included.
+
+### Not proven
+
+- Anything on a hosted project: deploying the function, its limits, sign-in, Storage, `pg_cron`, `pg_net`, Vault.
+- Days of running without anyone watching, and the real free allowance being used up.
+- That a picture of a real product is accurate, or that a model follows "no person" every time. A person must look.
 
 ## Who does what
 
@@ -16,17 +46,18 @@ The SQL blocks below are run word for word by `tests/db/image-production.sh` on 
 
 ## How it runs
 
-Every five minutes `pg_cron` asks the database whether an image is due. Only then does the database wake a Supabase Edge Function. The function signs in as the worker account, makes at most one picture through Cloudflare, stores it privately as an unreviewed AI draft, signs out and ends. No computer has to be on. Why this way: see "Where the worker runs" in `README.md`.
+Every five minutes `pg_cron` asks the database whether an image is due. Only then does the database wake a Supabase Edge Function. The function signs in as the worker account, makes at most one picture through Cloudflare, stores it privately as an AI draft, signs out and ends. The draft then waits: a person must look at it, record who is shown, attach it and approve it. No computer has to be on. Why this way: see "Where the worker runs" in `README.md`.
 
 ## Before starting
 
-- The website release is finished and stable, and `executive_publication_verify.sql` says `PASS`.
-- **A likeness is already saved.** Publishing links every artwork to one, so without it the reason is `saved_likeness` and nothing is made. The photo itself is not sent: `likeness_transfer` stays off.
-- Read-only check. All four must be true:
+- The website release is finished and stable, and `executive_artwork_people_verify.sql` says `PASS`.
+- The files already applied, in this order: `executive_publication_gate.sql`, `executive_publication_release.sql`, `recurring_schedule_keep_drafts.sql` (it does not depend on the others), `executive_artwork_people.sql`. The queue comes last. Without the artwork file it stops and changes nothing.
+- No saved likeness is needed. `likeness_transfer` stays off, so no request may show a person.
+- Read-only check. All three must be true:
 
 ```sql step=extensions
 select to_regclass('cron.job') is not null as pg_cron,exists(select 1 from pg_proc where pronamespace=to_regnamespace('net') and proname='http_post') as pg_net,
- to_regclass('vault.decrypted_secrets') is not null as vault,exists(select 1 from public.rose_exec_assets where kind='likeness') as saved_likeness;
+ to_regclass('vault.decrypted_secrets') is not null as vault;
 ```
 
 If `pg_net` is false, turning it on is part of approval A.
@@ -34,17 +65,24 @@ If `pg_net` is false, turning it on is part of approval A.
 ## A. Database — Owner approves
 
 1. Take a backup and restore it somewhere, as in `EXECUTIVE_PUBLICATION_RUNBOOK.md`.
-2. Run `database/executive_publication_verify.sql` with the confirmed codes. It must say `PASS`. Save the `RECORD` rows.
+2. Run `database/executive_artwork_people_verify.sql` with the confirmed codes. It must say `PASS`. Save the `RECORD` rows.
 3. Run `database/image_generation_queue.sql`, the whole file at once. It waits at most three seconds for a lock; if it says so, run it again.
-4. Run the verify file **from the same commit** again. It must still say `PASS`: that version knows the queue. The older version shows two `STOP` rows for the queue's trigger and file rules. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
+4. Run the verify file **from the same commit** again. It must still say `PASS`: that version knows the queue. The version released with the artwork update does not know the queue and shows `STOP` rows for its trigger and file rules. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
 5. Run `database/image_generation_status.sql`. Expect `LOOK` for one reason only: no worker account yet. The engine is off.
 
 Two files check different things. Neither replaces the other, and an error message instead of a table counts as `STOP`:
 
 | File | Proves |
 |---|---|
-| `executive_publication_verify.sql` | The release is as published; the queue's functions, who may call them, and the queue's trigger and file rules on the release's own tables |
+| `executive_artwork_people_verify.sql` | The release and the artwork update are as published; the queue's functions, who may call them, and the queue's trigger and file rules on the release's own tables |
 | `image_generation_status.sql` | The queue's own eight tables: rights, row security, history protection, columns and limits, budget. Also likeness transfer, the worker account, the engine and recent results |
+
+Do not use these while the queue is applied; they answer for an earlier state:
+
+| File | Says |
+|---|---|
+| `executive_publication_verify.sql` | `STOP`, as it has since the artwork update |
+| `executive_artwork_people_preflight.sql` | `STOP`. Never apply or roll back the artwork file with the queue on top: roll the queue back first |
 
 Nothing can be made yet.
 
@@ -159,20 +197,24 @@ select public.rose_image_wake();
 The last answer must be `called`. After a minute:
 
 ```sql step=result
-select j.status,j.error_code,j.attempts,j.neurons_reserved,a.image_type,j.attached,(select count(*) from public.rose_exec_reviews r where r.campaign_id=j.campaign_id) as reviews,
+select j.status,j.error_code,j.attempts,j.neurons_reserved,a.image_type,a.people,(select coalesce(t.output->>'asset_id'=j.asset_id::text,false) from public.rose_exec_tasks t where t.campaign_id=j.campaign_id and t.kind='image') as attached,
+ (select count(*) from public.rose_exec_reviews r where r.campaign_id=j.campaign_id) as reviews,
  (select t.reason from public.rose_exec_tasks t where t.campaign_id=j.campaign_id and t.kind='image') as image_task
  from public.rose_image_jobs j left join public.rose_exec_assets a on a.id=j.asset_id order by j.created_at desc limit 1;
 ```
 
-Expect `succeeded`, no code, 1 attempt, `ai`, attached, 0 reviews.
+Expect `succeeded`, no code, 1 attempt, 110 neurons, `ai`, `people` empty, not attached, 0 reviews, and an image task that says an AI draft is waiting. `people` is empty on purpose: nothing here can see who is in a picture.
 
 ## G. Checks after the first image
 
-- [ ] The owner opens the picture in Creative Production. It is labelled AI and unreviewed
+- [ ] The owner opens the picture in Creative Production. It is labelled AI, and people are "not recorded"
+- [ ] It cannot be attached yet. **If anyone is shown, stop here:** leave it unattached and do not use it
+- [ ] If nobody is shown: under "People", choose "No person is shown" and save the correction. Then open it again, look closely and attach it. Compare every detail with the reference picture
+- [ ] It still needs the combined review. Do not approve this made-up product
 - [ ] The product is still a draft, and nothing was published
 - [ ] `database/image_generation_status.sql`: `PASS` or `NOTE` in every row, 110 neurons
 - [ ] Cloudflare's dashboard, Workers AI: about 110 neurons today, plan Workers Free, no charge
-- [ ] `database/executive_publication_verify.sql`: `PASS`
+- [ ] `database/executive_artwork_people_verify.sql`: `PASS`
 - [ ] Edge Function log: only events, numbers and codes. No address, prompt, key or name
 
 Then retire the test. The worker archives the campaign on its next run. History stays.
@@ -221,12 +263,14 @@ To stop waking it as well: `select cron.unschedule('rose-image-worker');`
 
 ## Rollback
 
+Order: this queue first, always. Only then, if needed at all, `executive_artwork_people_rollback.sql`, and after that the release's own rollback files.
+
 1. Stop, as above.
 2. Run `database/image_generation_queue_rollback.sql`. It also removes the schedule. Without history the tables go too; with history they stay, readable by administrators only.
-3. Run `database/executive_publication_verify.sql`: `PASS`.
+3. Run `database/executive_artwork_people_verify.sql`: `PASS`.
 4. Delete the function and its six secrets, the two Vault secrets, the worker account and the Cloudflare token.
 
-Drafts that are already attached stay, typed AI. Live campaigns are not touched. The queue can be applied again later.
+Drafts stay, attached or not, typed AI. Live campaigns are not touched. The queue can be applied again later.
 
 ## Replacing a secret
 

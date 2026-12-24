@@ -1,14 +1,15 @@
 -- Private, automatic queue for AI campaign images. OPTIONAL: nothing in the website or the release needs it.
--- Apply as "postgres" after executive_publication_release.sql (the version with image types). Reverse with
--- image_generation_queue_rollback.sql. executive_publication_verify.sql knows this file: it must still say PASS, with
--- the queue applied or rolled back. After any change here run: bash tests/db/rehearsal-checks.sh --rebuild
+-- Apply as "postgres" after executive_artwork_people.sql. Reverse with image_generation_queue_rollback.sql, and always
+-- before that file's rollback. executive_artwork_people_verify.sql knows this file: it must still say PASS, with the
+-- queue applied or rolled back. After any change here run: bash tests/db/rehearsal-checks.sh --rebuild
 -- Nothing runs by itself until image_generation_schedule.sql is applied. See workers/image-generation/RUNBOOK.md.
 --
 -- FLOW: the Executive worker prepares a campaign's brief and assigns its image task. When the image worker asks
 -- for work, each such campaign that the standing permissions allow becomes ONE request, built from the
 -- campaign's product details and authorized reference images. The worker generates, checks and stores a private
--- PNG. The result is recorded as image type 'ai' and attached as an UNREVIEWED draft, so the campaign waits for
--- the normal combined review. No function here can review, approve or publish.
+-- PNG. It is added to its campaign as image type 'ai', as a DRAFT: the image task stays open. Who is shown is left
+-- empty, because no code here can see that: an administrator looks, records it, attaches the picture, and then the
+-- normal combined review follows. No function here can attach, review, approve or publish.
 --
 -- STANDING PERMISSIONS, each given once by a signed-in administrator:
 --   product reference: an authorized picture of the exact product, for one product. Missing: nothing is made.
@@ -53,10 +54,11 @@
 begin;
 set local lock_timeout='3s';
 do $$ begin
- if to_regprocedure('public.rose_exec_release_prepare(uuid,text)') is null or to_regprocedure('public.rose_exec_set_image_type(uuid,text)') is null or to_regprocedure('public.rose_catalog_meta(uuid,jsonb)') is null then
-  raise exception 'Apply executive_publication_gate.sql and executive_publication_release.sql, with image types, and the catalog, first'; end if;
+ if to_regprocedure('public.rose_exec_release_prepare(uuid,text)') is null or to_regprocedure('public.rose_exec_correct_artwork(uuid,jsonb,jsonb,boolean)') is null or to_regprocedure('public.rose_catalog_meta(uuid,jsonb)') is null then
+  raise exception 'Apply executive_publication_gate.sql, executive_publication_release.sql, executive_artwork_people.sql and the catalog first'; end if;
  -- "create table if not exists" would keep tables of an earlier version, without the present protections.
- if (select count(*) from pg_class where relnamespace='public'::regnamespace and relkind='r' and relname like 'rose\_image\_%')>0 and (select count(*) from pg_attribute a
+ if exists(select 1 from pg_attribute where attrelid=to_regclass('public.rose_image_jobs') and attname='attached' and not attisdropped)
+  or (select count(*) from pg_class where relnamespace='public'::regnamespace and relkind='r' and relname like 'rose\_image\_%')>0 and (select count(*) from pg_attribute a
    where (a.attrelid,a.attname) in ((to_regclass('public.rose_image_brand_rules'),'kind'),(to_regclass('public.rose_image_limits'),'likeness_transfer')) and not a.attisdropped)<2 then
   raise exception 'Tables of an earlier image queue version are present. Nothing was changed' using hint='Run image_generation_queue_rollback.sql. It removes unused tables; if they stay, they hold history and a developer must decide what happens to it.'; end if;
 end $$;
@@ -122,7 +124,7 @@ create table if not exists public.rose_image_jobs(
  request_key text not null unique check(request_key ~ '^[A-Za-z0-9_-]{16,80}$'), request_hash text not null,
  campaign_id uuid not null references public.rose_exec_campaigns(id), task_id uuid not null,
  product jsonb not null, product_fingerprint text not null,
- reference_id uuid not null references public.rose_exec_assets(id), reference_ids uuid[] not null,
+ reference_id uuid references public.rose_exec_assets(id), reference_ids uuid[] not null,
  engine_id text not null references public.rose_image_engines(id), engine jsonb not null,
  subject text not null check(subject in ('no_person','authorized_likeness')),
  prompt text not null check(length(prompt)<=2000), width integer not null, height integer not null, seed bigint not null,
@@ -133,11 +135,11 @@ create table if not exists public.rose_image_jobs(
  attempts integer not null default 0 check(attempts>=0), max_attempts integer not null default 3 check(max_attempts between 1 and 5),
  next_attempt_at timestamptz not null default clock_timestamp(),
  lease_worker uuid, lease_token_hash text, lease_expires_at timestamptz, deadline_at timestamptz, result_path text, neurons_reserved numeric,
- result jsonb, result_md5 text, result_size bigint, asset_id uuid references public.rose_exec_assets(id), attached boolean,
+ result jsonb, result_md5 text, result_size bigint, asset_id uuid references public.rose_exec_assets(id),
  error_code text, finished_at timestamptz,
  check(attempts<=max_attempts), check((origin='administrator')=(requested_by is not null)),
  check(status<>'running' or (lease_worker is not null and lease_token_hash is not null and lease_expires_at is not null and deadline_at is not null and result_path is not null)),
- check(status<>'succeeded' or result is not null)
+ check(status<>'succeeded' or result is not null), check((subject='authorized_likeness')=(reference_id is not null))
 );
 create unique index if not exists rose_image_jobs_open_idx on public.rose_image_jobs(campaign_id) where status in ('queued','running');
 create index if not exists rose_image_jobs_ready_idx on public.rose_image_jobs(status,next_attempt_at,created_at);
@@ -267,7 +269,7 @@ declare me uuid:=public.rose_image_admin(); need text[]; k text; confirmed jsonb
   if p_asset is not null or coalesce(p_path,'') !~ '^generation-references/[0-9a-f-]{36}[.](png|jpeg)$' then raise exception 'Upload the product picture to generation-references first'; end if;
   select * into p from public.shopping_offers where id=p_product and category<>'codes'; if not found then raise exception 'Unknown product'; end if;
  elsif p_role='likeness' then need:=array['rights','likeness_consent','ai_use','provider_transfer'];
-  select object_path into path from public.rose_exec_assets where id=p_asset and kind='likeness'; if not found or p_product is not null or p_path is not null then raise exception 'Choose a saved likeness reference'; end if;
+  select object_path into path from public.rose_exec_assets where id=p_asset and kind='likeness' and disabled_at is null; if not found or p_product is not null or p_path is not null then raise exception 'Choose a saved likeness reference'; end if;
  else raise exception 'Choose a product or likeness reference'; end if;
  foreach k in array need loop
   if (p_confirmations->k) is distinct from 'true'::jsonb then raise exception 'Confirm before authorizing: %',k; end if;
@@ -292,12 +294,12 @@ declare me uuid:=public.rose_image_admin(); begin
 -- Still authorized, and still the same stored file for the same product?
 create or replace function public.rose_image_reference_ok(p_ref public.rose_image_references) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
  select coalesce(p_ref.id is not null and p_ref.withdrawn_at is null and exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=p_ref.object_path and btrim(o.metadata->>'eTag','"')=p_ref.etag and o.metadata->>'size'=p_ref.size::text)
-  and (p_ref.role='likeness' or exists(select 1 from public.shopping_offers p where p.id=p_ref.product_id and p.name=p_ref.product_name and p.url=p_ref.product_url) and not public.rose_image_private_copy(p_ref.object_path,p_ref.etag,p_ref.size::text)),false) $$;
+  and (p_ref.role='likeness' and exists(select 1 from public.rose_exec_assets a where a.id=p_ref.asset_id and a.disabled_at is null) or p_ref.role='product' and exists(select 1 from public.shopping_offers p where p.id=p_ref.product_id and p.name=p_ref.product_name and p.url=p_ref.product_url) and not public.rose_image_private_copy(p_ref.object_path,p_ref.etag,p_ref.size::text)),false) $$;
 
 -- What may be made for a campaign right now, or the reasons why nothing may.
 create or replace function public.rose_image_plan(p_campaign uuid,p_engine text default null) returns jsonb language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $$
 declare c public.rose_exec_campaigns; p public.shopping_offers; e public.rose_image_engines; product public.rose_image_references; person public.rose_image_references;
- why text[]:='{}'; maker text; host text; ai boolean; people boolean; brands integer; shops integer; gate uuid; txt text; begin
+ why text[]:='{}'; maker text; host text; ai boolean; people boolean; brands integer; shops integer; txt text; begin
  select * into c from public.rose_exec_campaigns where id=p_campaign; if not found or c.status='archived' then return jsonb_build_object('allowed',false,'reasons',jsonb_build_array('campaign')); end if;
  select * into p from public.shopping_offers where id=c.product_id;
  if not public.rose_exec_offer_available(to_jsonb(p)) or not coalesce(public.rose_exec_try_same_product(c.product,p),false) then why:=why||'product_changed'::text; end if;
@@ -318,13 +320,15 @@ declare c public.rose_exec_campaigns; p public.shopping_offers; e public.rose_im
  people:=people and brands>0 and shops>0 and public.rose_image_reference_ok(person)
   and (e.kind is distinct from 'cloudflare' or coalesce((select l.likeness_transfer from public.rose_image_limits l where l.provider='cloudflare'),false));
  if coalesce(e.max_references,0)<(case when people then 2 else 1 end) then why:=why||'engine_references'::text; end if;
- -- The publishing rules link every artwork to one saved likeness, even when it is not used.
- gate:=case when people then person.asset_id else (select a.id from public.rose_exec_assets a join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=a.object_path where a.kind='likeness' order by a.created_at desc,a.id limit 1) end;
- if gate is null then why:=why||'saved_likeness'::text; end if;
+ -- Words from the shop must not bring a person into the picture. A text that mentions Amanda stops the request; a
+ -- description that mentions any person, or wearing something, is left out.
+ txt:=public.rose_exec_plain_text(c.product->>'description');
+ if (coalesce(c.product->>'name','')||' '||coalesce(txt,'')) ~* '\yamanda' then why:=why||'text_names_amanda'::text; end if;
  if cardinality(why)>0 then return jsonb_build_object('allowed',false,'reasons',to_jsonb(why)); end if;
  -- Retailer text is data: shortened, without links, and placed before the rules so that the rules come last.
- txt:=left(regexp_replace(public.rose_exec_plain_text(c.product->>'description'),'(https?://|www[.])[^ ]*','','gi'),300);
- return jsonb_build_object('allowed',true,'subject',case when people then 'authorized_likeness' else 'no_person' end,'engine',e.id,'gate_reference',gate,
+ if txt ~* '\y(she|he|her|his|model(s|ed)?|person|people|wom[ae]n|m[ae]n|lad(y|ies)|girls?|boys?|bab(y|ies)|child(ren)?|kids?|wear(s|ing)?|worn|faces?|hands?|body|bodies|skin|selfie|celebrit(y|ies)|influencers?)\y' then txt:=''; end if;
+ txt:=left(regexp_replace(txt,'(https?://|www[.])[^ ]*','','gi'),300);
+ return jsonb_build_object('allowed',true,'subject',case when people then 'authorized_likeness' else 'no_person' end,'engine',e.id,'likeness',case when people then person.asset_id end,
   'references',case when people then jsonb_build_array(product.id,person.id) else jsonb_build_array(product.id) end,
   'confirmations',jsonb_build_object('product_reference',product.confirmations,'likeness_reference',case when people then person.confirmations end,'brand',maker,'retailer',host,'people_allowed',people),
   'prompt','Realistic commercial product photograph for an online shop. Product: '||left(public.rose_exec_plain_text(c.product->>'name'),120)||'. '||case when txt<>'' then 'Shop description: '||txt||' ' else '' end
@@ -379,7 +383,7 @@ declare c public.rose_exec_campaigns; w jsonb; e public.rose_image_engines; t uu
  select * into c from public.rose_exec_campaigns where id=p_campaign; w:=public.rose_image_plan(p_campaign,p_engine); if not (w->>'allowed')::boolean then return null; end if;
  select * into e from public.rose_image_engines where id=w->>'engine'; select id into t from public.rose_exec_tasks where campaign_id=c.id and kind='image';
  insert into public.rose_image_jobs(request_key,request_hash,campaign_id,task_id,product,product_fingerprint,reference_id,reference_ids,engine_id,engine,subject,prompt,width,height,seed,confirmations,origin,requested_by)
-  values(p_key,p_hash,c.id,t,c.product,encode(sha256(convert_to(c.product::text,'UTF8')),'hex'),(w->>'gate_reference')::uuid,array(select x::uuid from jsonb_array_elements_text(w->'references') with ordinality v(x,n) order by n),
+  values(p_key,p_hash,c.id,t,c.product,encode(sha256(convert_to(c.product::text,'UTF8')),'hex'),(w->>'likeness')::uuid,array(select x::uuid from jsonb_array_elements_text(w->'references') with ordinality v(x,n) order by n),
    e.id,to_jsonb(e)-'free_plan_confirmation'-'terms_confirmation',w->>'subject',w->>'prompt',e.width,e.height,p_seed,w->'confirmations',case when p_by is null then 'executive' else 'administrator' end,p_by) returning * into j;
  perform public.rose_image_log(j,'requested',jsonb_build_object('origin',j.origin,'task',t,'engine',j.engine_id,'subject',j.subject,'product',j.product_fingerprint,'references',j.reference_ids));
  return j.id; end $$;
@@ -511,7 +515,7 @@ declare j public.rose_image_jobs:=public.rose_image_held(p_job,p_token); till ti
  return public.rose_image_end_attempt(j,p_code,p_code=any(again)); end $$;
 
 create or replace function public.rose_image_complete(p_job uuid,p_token text,p_result jsonb) returns jsonb language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
-declare j public.rose_image_jobs; o storage.objects; asset uuid; cid uuid; clean jsonb:='{}'; k text; hang boolean:=false; begin
+declare j public.rose_image_jobs; o storage.objects; asset uuid; cid uuid; clean jsonb:='{}'; k text; begin
  perform public.rose_image_worker();
  -- Campaign, product, then job. Neither can change between these checks and the saved draft.
  select campaign_id into cid from public.rose_image_jobs where id=p_job; perform 1 from public.rose_exec_campaigns where id=cid for update;
@@ -519,9 +523,9 @@ declare j public.rose_image_jobs; o storage.objects; asset uuid; cid uuid; clean
  j:=public.rose_image_held(p_job,p_token);
  if j.status='succeeded' then
   if j.result->>'sha256' is distinct from p_result->>'sha256' then raise exception 'This request already has a different result'; end if;
-  return jsonb_build_object('status','succeeded','asset_id',j.asset_id,'attached',j.attached,'repeated',true);
+  return jsonb_build_object('status','succeeded','asset_id',j.asset_id,'repeated',true);
  end if;
- if not public.rose_image_current(j) then perform public.rose_image_mark_stale(j); return jsonb_build_object('status','stale','asset_id',null,'attached',false,'repeated',false); end if;
+ if not public.rose_image_current(j) then perform public.rose_image_mark_stale(j); return jsonb_build_object('status','stale','asset_id',null,'repeated',false); end if;
  if p_result->>'product_fingerprint' is distinct from j.product_fingerprint then raise exception 'The result is for a different product'; end if;
  if p_result->>'engine' is distinct from j.engine_id or p_result->>'model' is distinct from j.engine->>'model' or p_result->>'licence' is distinct from j.engine->>'licence'
   or p_result->>'workflow_sha256' is distinct from j.engine->>'workflow_sha256' or p_result->>'seed' is distinct from j.seed::text then raise exception 'The result does not match the approved engine settings'; end if;
@@ -538,23 +542,19 @@ declare j public.rose_image_jobs; o storage.objects; asset uuid; cid uuid; clean
  foreach k in array array['engine','model','licence','workflow_sha256','seed','sha256','md5','size','width','height','source_sha256','source_type','product_fingerprint'] loop clean:=clean||jsonb_build_object(k,p_result->>k); end loop;
  clean:=clean||jsonb_build_object('neurons',j.neurons_reserved);
  if j.engine->>'kind'<>'test' then
+  -- "people" stays empty: the request does not prove the result. Without that answer nothing can be approved.
   insert into public.rose_exec_assets(object_path,kind,campaign_id,source_revision,reference_id,source_note,created_by,image_type)
    values(j.result_path,'campaign_image',j.campaign_id,(j.product->>'source_updated_at')::timestamptz,j.reference_id,
-    'AI-generated image from the image worker. Not reviewed by a person. '||case j.subject when 'no_person' then 'Requested without any person; the linked likeness was not used.' else 'Requested with the authorized likeness.' end
+    'AI-generated image from the image worker. Not reviewed by a person. '||case j.subject when 'no_person' then 'Requested without any person. Whether one is shown was not checked.' else 'Requested with the authorized likeness. Who is shown was not checked.' end
     ||' Engine: '||j.engine_id||'. Model: '||(j.engine->>'model')||'. Licence: '||(j.engine->>'licence')||'. Seed: '||j.seed||'. SHA-256: '||(p_result->>'sha256')||'. Request: '||j.id||'.',j.lease_worker,'ai') returning id into asset;
-  -- Artwork a person attached in the meantime is never replaced.
-  update public.rose_exec_tasks set status='done',reason='AI draft attached automatically; no person has reviewed it',updated_at=clock_timestamp(),
-   output=jsonb_build_object('asset_id',asset,'evidence','Attached automatically by the image worker. No person has reviewed this AI-generated draft.','attached_by','image-worker','reviewed_by_person',false,'recorded_at',clock_timestamp())
-   where campaign_id=j.campaign_id and kind='image' and status<>'done'; hang:=found;
-  if hang then
-   update public.rose_exec_tasks set status='queued',reason='New AI draft; combined review by a person required',output='{}',updated_at=clock_timestamp() where campaign_id=j.campaign_id and kind='quality';
-   update public.rose_exec_campaigns set status='queued',updated_at=clock_timestamp() where id=j.campaign_id;
-  end if;
-  insert into public.rose_exec_events(campaign_id,event,detail) values(j.campaign_id,'ai_image_draft_saved','AI-generated draft saved privately'||case when hang then ' and attached for review' else '; other artwork is already attached' end||'. Not reviewed or published.');
+  -- Only the wording of an open task changes. Its status, artwork a person attached, and every approval stay as they are.
+  update public.rose_exec_tasks set reason='An AI draft is waiting. Look at it, record who is shown, then attach it or import other artwork',updated_at=clock_timestamp()
+   where campaign_id=j.campaign_id and kind='image' and status in ('queued','blocked');
+  insert into public.rose_exec_events(campaign_id,event,detail) values(j.campaign_id,'ai_image_draft_saved','AI-generated draft '||asset||' saved privately. Not looked at, attached, reviewed or published.');
  end if;
- update public.rose_image_jobs set status='succeeded',result=clean,result_md5=p_result->>'md5',result_size=(p_result->>'size')::bigint,asset_id=asset,attached=hang,error_code=null,finished_at=clock_timestamp() where id=j.id;
- perform public.rose_image_log(j,case when asset is null then 'test_completed' when hang then 'draft_attached' else 'draft_saved' end,clean||jsonb_build_object('path',j.result_path,'asset',asset));
- return jsonb_build_object('status','succeeded','asset_id',asset,'attached',hang,'repeated',false);
+ update public.rose_image_jobs set status='succeeded',result=clean,result_md5=p_result->>'md5',result_size=(p_result->>'size')::bigint,asset_id=asset,error_code=null,finished_at=clock_timestamp() where id=j.id;
+ perform public.rose_image_log(j,case when asset is null then 'test_completed' else 'draft_saved' end,clean||jsonb_build_object('path',j.result_path,'asset',asset));
+ return jsonb_build_object('status','succeeded','asset_id',asset,'repeated',false);
 end $$;
 
 -- Every five minutes, run by pg_cron as the owner (image_generation_schedule.sql). The database decides here whether
@@ -595,15 +595,16 @@ create policy rose_image_worker_read on storage.objects for select to authentica
  and case when exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())) then false else public.rose_image_object_allowed(name,false) end);
 
 -- What the queue knows about a file: its path was given to a worker; a worker made it (or it is an exact copy); it is
--- test output; and the caller holds its request now. Apart from the trigger below, so that its lock limit stays here.
-create or replace function public.rose_image_file_facts(p_path text,p_etag text,p_size text,out issued boolean,out made boolean,out test boolean,out held boolean) language plpgsql stable security invoker set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$ begin
+-- test output; the caller holds its request now; and it was made with the authorized likeness. Apart from the trigger below, so that its lock limit stays here.
+create or replace function public.rose_image_file_facts(p_path text,p_etag text,p_size text,out issued boolean,out made boolean,out test boolean,out held boolean,out person boolean) language plpgsql stable security invoker set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$ begin
  issued:=exists(select 1 from public.rose_image_audit a where a.event='claimed' and a.detail->>'path'=p_path);
  made:=coalesce(public.rose_image_worker_copy(p_etag,p_size),false);
  test:=exists(select 1 from public.rose_image_jobs j where j.engine->>'kind'='test' and j.result_md5=p_etag and j.result_size::text=p_size);
- held:=exists(select 1 from public.rose_image_jobs j where j.result_path=p_path and j.status='running' and j.lease_worker=(select auth.uid())); end $$;
+ held:=exists(select 1 from public.rose_image_jobs j where j.result_path=p_path and j.status='running' and j.lease_worker=(select auth.uid()));
+ person:=exists(select 1 from public.rose_image_jobs j where j.subject='authorized_likeness' and j.asset_id is not null and j.result_md5=p_etag and j.result_size::text=p_size); end $$;
 -- Refuses test output as artwork, including a copy imported by hand; refuses a file a worker was given a path for
 -- unless it arrives through rose_image_complete; keeps every worker image, or exact copy of one, typed 'ai'; and
--- refuses one as a likeness. A copy that was edited, resized or saved again is a different file: only the reviewer
+-- refuses one as a likeness, or as showing Amanda when it was made without her likeness. A copy that was edited, resized or saved again is a different file: only the reviewer
 -- can catch that.
 -- When the queue cannot be read, a person's own photos and artwork are saved as if there were no queue. A row that
 -- says it comes from the worker, by its path or its note, is still held to 'ai' and cannot be added. An exact copy
@@ -613,17 +614,18 @@ declare etag text; bytes text; f record; moved boolean:=true; unread boolean:=fa
  marked boolean:=new.object_path ~ '^campaigns/[^/]+/[0-9a-f]{8}-[0-9a-f]{4}-8'; claims boolean:=marked or new.source_note like 'AI-generated image from the image worker.%'; begin
  if tg_op='UPDATE' then
   moved:=new.object_path is distinct from old.object_path;
-  if not moved and new.kind is not distinct from old.kind and new.image_type is not distinct from old.image_type then return new; end if;
+  if not moved and new.kind is not distinct from old.kind and new.image_type is not distinct from old.image_type and new.people is not distinct from old.people then return new; end if;
  end if;
  select btrim(o.metadata->>'eTag','"'),o.metadata->>'size' into etag,bytes from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=new.object_path;
  begin select * into strict f from public.rose_image_file_facts(new.object_path,etag,bytes);
- exception when others then unread:=true; select claims as issued,claims as made,false as test,false as held into f; end;
+ exception when others then unread:=true; select claims as issued,claims as made,false as test,false as held,false as person into f; end;
  if new.object_path like 'generation-tests/%' or f.test then raise exception 'Test pattern images cannot be used as artwork'; end if;
  if new.kind<>'campaign_image' and (marked or f.issued or f.made) then raise exception 'This image was made with AI and cannot be a reference photo'; end if;
  if (marked or f.issued) and moved and not f.held then
   if unread then raise exception 'The image queue cannot be read now, so this worker image was not saved. Try again later'; end if;
   raise exception 'This file belongs to an unfinished image request'; end if;
  if new.kind='campaign_image' and (((marked or f.issued) and new.image_type is distinct from 'ai') or (f.made and new.image_type in ('photo','layout'))) then raise exception 'This image was made with AI; its type cannot be changed'; end if;
+ if new.people='amanda' and (marked or f.issued or f.made) and not f.person then raise exception 'This image was made with AI without any likeness of Amanda. If it shows a person, it cannot be used'; end if;
  return new; end $$;
 drop trigger if exists rose_image_asset_source on public.rose_exec_assets;
 create trigger rose_image_asset_source before insert or update on public.rose_exec_assets for each row execute function public.rose_image_asset_guard();
