@@ -43,6 +43,11 @@ jobs:
           PGHOST: 127.0.0.1
           PGPORT: '5432'
           PGUSER: postgres
+      - run: bash tests/db/artwork-people.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
       # Release rehearsal: order, failures at every statement, worker, pre-flight and verification files.
       - run: for t in release checks worker failures; do bash tests/db/rehearsal-$t.sh || exit 1; done
         env:
