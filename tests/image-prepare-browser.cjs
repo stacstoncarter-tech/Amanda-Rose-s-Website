@@ -46,7 +46,7 @@ const pass=t=>console.log('PASS '+t),SECRET=/SECRET|GPS|Exif|http:\/\/ns|8BIM|ju
  const big=await draw(5000,3800,'image/jpeg',.7);
  // A device that cannot draw so many pixels at once gives an empty picture. That is noticed, and a smaller copy is made.
  await page.evaluate(()=>{const real=HTMLCanvasElement.prototype.toBlob;window.restore=()=>{HTMLCanvasElement.prototype.toBlob=real};HTMLCanvasElement.prototype.toBlob=function(done,type,q){if(this.width*this.height>16777216){const c=document.createElement('canvas');c.width=this.width;c.height=this.height;return real.call(c,done,type,q)}real.call(this,done,type,q)}});
- {const r=await run(f.intoJpeg(big,f.exif(6)),'image/jpeg');assert.deepEqual(r.changes,['made smaller to fit','turned upright']);assert(r.width*r.height>15e6&&r.width*r.height<=16777216,r.width+' '+r.height)}await page.evaluate(()=>restore());
+ {const r=await run(f.intoJpeg(big,f.exif(6)),'image/jpeg');assert(!r.error,r.error);assert.deepEqual(r.changes,['made smaller to fit','turned upright']);assert(r.width*r.height>15e6&&r.width*r.height<=16777216,r.width+' '+r.height)}await page.evaluate(()=>restore());
  pass('data added by the browser itself, and a device that cannot draw the full size, are handled');
 
  // Over 10 MB. Uneven noise keeps the file large.

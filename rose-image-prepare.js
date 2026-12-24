@@ -124,16 +124,17 @@ function size(bytes){
 }
 
 // ---- What the picture looks like: 64 by 64 average colours, the way the browser shows it. ----
-const CELLS=64;
+// Averaged here from 1024 by 1024 points, because browsers shrink a large picture in different ways.
+const CELLS=64,PER=16;
 async function load(blob){
  const img=new Image(),url=URL.createObjectURL(blob);
  try{img.src=url;await img.decode();if(!img.naturalWidth)throw 0;return img}catch{throw damaged()}finally{setTimeout(()=>URL.revokeObjectURL(url),0)}
 }
 function look(img){
- const side=CELLS*4,c=document.createElement('canvas');c.width=c.height=side;const x=c.getContext('2d',{willReadFrequently:true});
+ const side=CELLS*PER,c=document.createElement('canvas');c.width=c.height=side;const x=c.getContext('2d',{willReadFrequently:true});
  x.imageSmoothingQuality='high';x.drawImage(img,0,0,side,side);
  const d=x.getImageData(0,0,side,side).data,cells=new Float32Array(CELLS*CELLS*3);let opaque=true;
- for(let i=0;i<side*side;i++){const a=d[i*4+3]/255,at=((i/side|0)>>2)*CELLS+((i%side)>>2);if(a<1)opaque=false;for(let k=0;k<3;k++)cells[at*3+k]+=(d[i*4+k]*a+255*(1-a))/16}
+ for(let i=0;i<side*side;i++){const a=d[i*4+3]/255,at=((i/side|0)>>4)*CELLS+((i%side)>>4);if(a<1)opaque=false;for(let k=0;k<3;k++)cells[at*3+k]+=(d[i*4+k]*a+255*(1-a))/(PER*PER)}
  return {width:img.naturalWidth,height:img.naturalHeight,cells,opaque};
 }
 const picture=async blob=>look(await load(blob));
