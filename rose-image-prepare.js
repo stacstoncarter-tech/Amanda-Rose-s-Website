@@ -16,10 +16,10 @@ function turned(b){
  for(let n=v.getUint16(at,le),i=at+2;n--&&i+12<=b.length;i+=12)if(v.getUint16(i,le)===0x112){const o=v.getUint16(i+8,le);return o>=1&&o<=8?o:1}
  return 1;
 }
-// Takes the file apart. keep: the picture. icc: its colour profile. hidden: everything else, only searched for AI marks.
+// Takes the file apart. keep: the picture. icc: its colour profile. hidden: everything else and where it was, only searched for AI marks.
 function jpeg(b){
  const v=view(b),keep=[b.subarray(0,2)],icc=[],hidden=[],kind=new Set(),credentials=[],xmp=[];let turn=0,width=0,height=0,parts=0,start=1,first=true;
- const drop=(k,data)=>{kind.add(k);hidden.push(data)};
+ const drop=(k,data,where='more')=>{kind.add(k);if(where)hidden.push({where,data})};
  for(let i=2;;){
   if(b[i]!==0xFF)throw damaged();while(b[i]===0xFF)i++;
   const m=b[i++];if(m===undefined)throw damaged();
@@ -38,48 +38,57 @@ function jpeg(b){
    if(m!==0xC4&&m!==0xCC&&m!==0xDB&&m!==0xDD){height=v.getUint16(from+5);width=v.getUint16(from+7);parts=b[from+9];if(!width||!height)throw damaged()}
    keep.push(segment());continue;
   }
-  if(m===0xE1&&id.startsWith('Exif')){turn=turn||turned(data);drop('exif',data)}
-  else if(m===0xE1){xmp.push(data.subarray(id.startsWith('http://ns.adobe.com/xmp/extension/')?75:0));drop(id.startsWith('http')?'edit':'other',data)}
+  if(m===0xE1&&id.startsWith('Exif')){turn=turn||turned(data);drop('exif',data,'exif')}
+  else if(m===0xE1){xmp.push(data.subarray(id.startsWith('http://ns.adobe.com/xmp/extension/')?75:0));drop(id.startsWith('http')?'edit':'other',data,'')}
   // Long credentials are split over several segments, each with its own header.
-  else if(m===0xEB){credentials.push(data.subarray(data.length>8&&view(data).getUint32(4)>1?16:8));drop(/jumb|c2pa/.test(ascii(data,0,Math.min(data.length,400)))?'c2pa':credentials.length>1&&kind.has('c2pa')?'c2pa':'other',data)}
-  else drop(m===0xED?'edit':m===0xFE?'text':m===0xE0?'thumb':m===0xE2?'more':'other',data);
+  else if(m===0xEB){credentials.push(data.subarray(data.length>8&&view(data).getUint32(4)>1?16:8));drop(/jumb|c2pa/.test(ascii(data,0,Math.min(data.length,400)))?'c2pa':credentials.length>1&&kind.has('c2pa')?'c2pa':'other',data,'')}
+  else drop(m===0xED?'edit':m===0xFE?'text':m===0xE0?'thumb':m===0xE2?'more':'other',data,m===0xED?'press':m===0xFE?'text':'more');
  }
  if(!width)throw damaged();
- hidden.push(join(credentials),join(xmp));
- const profile=icc.length?join(icc.map(s=>s.subarray(18))):null;
+ if(credentials.length)hidden.push({where:'c2pa',data:join(credentials)});if(xmp.length)hidden.push({where:'xmp',data:join(xmp)});
+ let profile=icc.length?join(icc.map(s=>s.subarray(18))):null;const cut=profile&&icc.every((s,k)=>s[16]===k+1&&s[17]===icc.length)&&profileEnd(profile);
+ if(cut){
+  drop('other',profile.subarray(cut));profile=profile.subarray(0,cut);const n=Math.ceil(cut/65519);icc.length=0;
+  for(let k=0;k<n;k++){const part=profile.subarray(k*65519,(k+1)*65519),head=Uint8Array.from('\xFF\xE2\0\0ICC_PROFILE\0',c=>c.charCodeAt(0));view(head).setUint16(2,part.length+16);icc.push(join([head,Uint8Array.of(k+1,n),part]))}
+ }
  return {type:'image/jpeg',keep,icc,start,hidden,kind,turn:turn||1,width,height,rgb:parts===3&&(!profile||ascii(profile,16,4)==='RGB '),tagged:!!icc.length};
 }
 function png(b){
- const v=view(b),keep=[b.subarray(0,8)],icc=[],hidden=[],packed=[],kind=new Set();let turn=1,start=2,done=false;
+ const v=view(b),keep=[b.subarray(0,8)],icc=[],hidden=[],kind=new Set();let turn=1,start=2,done=false;
  const picture=new Set(['IHDR','PLTE','IDAT','IEND','tRNS','sBIT','pHYs','bKGD','hIST']),colour=new Set(['gAMA','cHRM','sRGB','iCCP','cICP','mDCV','cLLI']);
  for(let i=8;!done;){
   if(i+12>b.length)throw damaged();
   const size=v.getUint32(i),type=ascii(b,i+4,4),chunk=b.subarray(i,i+12+size),data=chunk.subarray(8,8+size);i+=12+size;if(i>b.length)throw damaged();
   if(picture.has(type))keep.push(chunk);else if(colour.has(type))icc.push(chunk);
   else{
-   if(type==='eXIf')turn=turned(data);hidden.push(data);
-   const nul=data.indexOf(0);if(type==='zTXt')packed.push(data.subarray(nul+2));
-   if(type==='iTXt'&&data[nul+1]===1){let k=nul+3;for(let n=0;n<2;n++)k=data.indexOf(0,k)+1;packed.push(data.subarray(k))}
+   if(type==='eXIf')turn=turned(data);
+   const nul=data.indexOf(0),key=/^(?:tEXt|zTXt|iTXt)$/.test(type)&&nul>0?ascii(data,0,Math.min(nul,79)):'',where=key==='XML:com.adobe.xmp'?'xmp':'png';
+   if(key&&type==='iTXt'){let k=nul+3;for(let n=0;n<2;n++)k=data.indexOf(0,k)+1;hidden.push({where,key,packed:data[nul+1]===1,data:data.subarray(k)})}
+   else if(key)hidden.push({where,key,packed:type==='zTXt',data:data.subarray(nul+(type==='zTXt'?2:1))});
+   else hidden.push({where:type==='eXIf'?'exif':type==='caBX'?'c2pa':'more',data});
    kind.add({eXIf:'exif',tEXt:'text',zTXt:'text',iTXt:'text',tIME:'edit',caBX:'c2pa',acTL:'move',fcTL:'move',fdAT:'move'}[type]||'other');
   }
-  if(type==='IEND'){done=true;if(i<b.length){kind.add('more');hidden.push(b.subarray(i))}}
+  if(type==='IEND'){done=true;if(i<b.length){kind.add('more');hidden.push({where:'more',data:b.subarray(i)})}}
  }
  if(ascii(keep[1]||b,4,4)!=='IHDR')throw damaged();
- const colours=keep[1][17];return {type:'image/png',keep,icc,start,hidden,packed,kind,turn,width:v.getUint32(16),height:v.getUint32(20),rgb:colours===2||colours===3||colours===6,tagged:!!icc.length};
+ const colours=keep[1][17];return {type:'image/png',keep,icc,start,hidden,kind,turn,width:v.getUint32(16),height:v.getUint32(20),rgb:colours===2||colours===3||colours===6,tagged:!!icc.length};
 }
 function webp(b){
  const v=view(b),end=v.getUint32(4,true)+8,keep=[],icc=[],hidden=[],kind=new Set();let turn=1,frames=false,width=0,height=0;
- if(end>b.length)throw damaged();if(end<b.length){kind.add('more');hidden.push(b.subarray(end))}
+ if(end>b.length)throw damaged();if(end<b.length){kind.add('more');hidden.push({where:'more',data:b.subarray(end)})}
  for(let i=12;i<end;){
   if(i+8>end)throw damaged();
   const type=ascii(b,i,4),size=v.getUint32(i+4,true),chunk=b.subarray(i,i+8+size+(size&1)),data=chunk.subarray(8,8+size);i+=8+size+(size&1);if(i>end)throw damaged();
   if(type==='VP8X'&&size>=10){const head=join([chunk.subarray(0,4),Uint8Array.of(10,0,0,0),data.subarray(0,10)]);head[8]&=0x30;keep.push(head)}
-  else if(type==='ICCP'){icc.push(chunk);keep.push(chunk)}
+  else if(type==='ICCP'){
+   const cut=profileEnd(data);let part=chunk;
+   if(cut){part=new Uint8Array(8+cut+(cut&1));part.set(chunk.subarray(0,8+cut));view(part).setUint32(4,cut,true);kind.add('other');hidden.push({where:'more',data:data.subarray(cut)})}
+   icc.push(part);keep.push(part)}
   else if(type==='VP8 '||type==='VP8L'||type==='ALPH'){
    keep.push(chunk);
    if(type==='VP8 '&&size>9){width=data[6]|(data[7]&63)<<8;height=data[8]|(data[9]&63)<<8}
    if(type==='VP8L'&&size>4){width=1+(data[1]|(data[2]&63)<<8);height=1+(data[2]>>6|data[3]<<2|(data[4]&15)<<10)}
-  }else{if(type==='EXIF')turn=turned(data);if(type==='ANMF')frames=true;hidden.push(data);kind.add({EXIF:'exif','XMP ':'edit',C2PA:'c2pa',ANIM:'move',ANMF:'move'}[type]||'other')}
+  }else{if(type==='EXIF')turn=turned(data);if(type==='ANMF')frames=true;hidden.push({where:{EXIF:'exif','XMP ':'xmp',C2PA:'c2pa'}[type]||'more',data});kind.add({EXIF:'exif','XMP ':'edit',C2PA:'c2pa',ANIM:'move',ANMF:'move'}[type]||'other')}
  }
  if(!width)throw frames?Error('it is a moving picture. Choose a still picture.'):damaged();
  const head=Uint8Array.from('RIFF\0\0\0\0WEBP',c=>c.charCodeAt(0));view(head).setUint32(4,4+keep.reduce((n,x)=>n+x.length,0),true);
@@ -90,22 +99,82 @@ const box=b=>b.length>=12&&ascii(b,4,4)==='ftyp';
 function parts(b){return b.length>=8&&ascii(b,0,8)==='\x89PNG\r\n\x1a\n'?png(b):b.length>=12&&ascii(b,0,4)==='RIFF'&&ascii(b,8,4)==='WEBP'?webp(b):b[0]===0xFF&&b[1]===0xD8?jpeg(b):null}
 // The picture data with the given colour profile chunks. WebP keeps its profile in place.
 const assemble=(p,icc=p.icc)=>p.type==='image/webp'?join(p.keep):join([...p.keep.slice(0,p.start),...icc,...p.keep.slice(p.start)]);
-// Marks that say "made or changed with AI": the IPTC source types used in content credentials and XMP, and the names and
-// settings image generators write. Finding none proves nothing, so the person is always asked as well.
-const marks=/trainedAlgorithmicMedia|compositeSynthetic|made with google ai|google generative ai|midjourney|stable ?diffusion|\bdall.{0,2}e\b|openai|chatgpt|adobe firefly|generative (?:fill|expand)|image playground|comfyui|"class_type"|invokeai|sd-metadata|novelai|negative prompt:|steps: \d+, sampler:/i;
+// ---- What the file says about AI. Finding nothing proves nothing, so the person is always asked as well. ----
+// Firm: the source types of IPTC and content credentials, settings only a generator writes, or its name in a field that
+// programs fill in themselves. A name anywhere else, such as in a caption, is only a mention: the person decides.
+const source=/digitalsourcetype\/(?:trainedAlgorithmicMedia|compositeWithTrainedAlgorithmicMedia|compositeSynthetic)/i;
+const settings=/"class_type"\s*:|steps: \d+, sampler:|negative prompt:[^]{0,4000}?steps: \d+|--(?:ar|v|niji|stylize) [^]{0,300}?job id: [0-9a-f-]{36}/i;
+const names=/midjourney|stable ?diffusion|openai|chatgpt|adobe firefly|google generative ai|image playground|comfyui|invokeai|novelai|automatic1111|\bdall(?:[-.\xB7]|\xC2\xB7|\xE2\u20AC\xA2)e\b|\bdalle-?[23]\b/i;
+// Also ordinary words or names of people, so outside a program's own field they are only a mention.
+const shared=/(?:^|[^a-z])(?:gemini|grok|ideogram|leonardo|flux)(?![a-z])/i;
+const phrase=/\bai[- ]generated\b|\b(?:made|created|edited|generated) (?:by|with|using) (?:google )?ai\b|generative (?:fill|expand)|negative prompt:/i;
+const program=t=>names.test(t)||shared.test(t)||phrase.test(t)||/\bdall.{0,3}e\b/i.test(t);
+const credit=t=>!/\b(?:not|no|without)\b/i.test(t)&&(names.test(t)||phrase.test(t));
 // Without the empty bytes, two-byte text reads like normal text.
-const says=b=>marks.test(new TextDecoder('latin1').decode(b).replace(/\0/g,''));
+const plain=b=>new TextDecoder('latin1').decode(b).replace(/\0/g,'');
+// The text fields of camera data, by number.
+function fields(b){
+ if(ascii(b,0,4)==='Exif')b=b.subarray(6);
+ const le=ascii(b,0,2)==='II',v=view(b),out=[];if(b.length<14||!le&&ascii(b,0,2)!=='MM')return out;
+ const todo=[v.getUint32(4,le)];
+ for(let k=0;k<todo.length&&k<4;k++){
+  const at=todo[k];if(at+2>b.length)continue;
+  for(let n=v.getUint16(at,le),i=at+2;n--&&i+12<=b.length;i+=12){
+   const tag=v.getUint16(i,le),type=v.getUint16(i+2,le),size=v.getUint32(i+4,le);
+   if(tag===0x8769)todo.push(v.getUint32(i+8,le));
+   else if(type===1||type===2||type===7){const from=size>4?v.getUint32(i+8,le):i+8;out.push([tag,plain(b.subarray(from,from+size))])}
+  }
+ }
+ return out;
+}
+const xmpField=(t,name)=>[...t.matchAll(new RegExp('\\s(?:[\\w.-]+:)?'+name+'\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')|<(?:[\\w.-]+:)?'+name+'(?:\\s[^>]*[^/>])?>([^]{0,2000}?)</','gi'))].map(m=>m[1]??m[2]??m[3]);
+const inXmp=t=>['CreatorTool','softwareAgent','Software'].some(n=>xmpField(t,n).some(program))||xmpField(t,'Credit').some(credit)
+ ||xmpField(t,'DigitalSourceType').some(x=>/trainedAlgorithmicMedia|compositeSynthetic/i.test(x))||['AISystemUsed','AISystemVersionUsed','AIPromptInformation'].some(n=>xmpField(t,n).some(x=>/[a-z0-9]/i.test(x.replace(/<[^>]*>/g,''))));
+const inCamera=b=>fields(b).some(([tag,t])=>(tag===0x131||tag===0x13C)&&program(t));
+const inPress=b=>{for(let i=0;i+5<=b.length;i++)if(b[i]===0x1C&&b[i+1]===2&&(b[i+2]===65||b[i+2]===110)){const t=plain(b.subarray(i+5,i+5+(b[i+3]<<8|b[i+4])));if(b[i+2]===65?program(t):credit(t))return true}return false};
+const inCredentials=t=>[...t.matchAll(/(?:claim_generator|softwareAgent)[^]{0,80}/g)].some(m=>program(m[0]));
+const generators=/^(?:invokeai_metadata|invokeai_graph|sd-metadata|sd_metadata)$/i;
 async function inflate(b){
  // Damaged text at the end must not hide what was readable before it. Bounded, so a small file cannot fill the memory.
  const reader=new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate')).getReader(),out=[];let n=0;
  try{for(;;){const {done,value}=await reader.read();if(done)break;out.push(value);if((n+=value.length)>8e6){reader.cancel().catch(()=>{});break}}}catch{}
  return join(out);
 }
-async function declaresAI(b){
- const p=parts(b);if(!p)return box(b)&&says(b);
- if(p.hidden.some(says))return true;
- for(const x of p.packed||[])if(says(await inflate(x)))return true;
- return false;
+// {ai: firm, word: only a mention, credentials: content credentials are there, but no answer could be read in them}
+async function marks(b,p=parts(b)){
+ let ai=false,word=false,credentials=false,readable=false;
+ const list=p?p.hidden:box(b)?[{where:'all',data:b}]:[];
+ for(const {where,data,key='',packed} of list){
+  const raw=packed?await inflate(data):data,t=plain(raw);
+  if(source.test(t)||settings.test(t))ai=true;
+  if(/digitalsourcetype\//i.test(t))readable=true;
+  if(where==='xmp'||where==='all')ai=ai||inXmp(t);
+  if(where==='exif')ai=ai||inCamera(raw);
+  if(where==='press')ai=ai||inPress(raw);
+  if(where==='c2pa'||where==='all')ai=ai||inCredentials(t);
+  if(where==='png')ai=ai||key==='Software'&&program(t)||key==='Source'&&names.test(t)||generators.test(key);
+  if(where==='all'){const i=t.indexOf('ExifMM'),k=i<0?t.indexOf('ExifII'):i;if(k>=0)for(let n=0;n+16<raw.length;n++)if(raw[n]===0x45&&ascii(raw,n,4)==='Exif'){ai=ai||inCamera(raw.subarray(n));break}if(/jumb|c2pa/.test(t))credentials=true}
+  // Pictures stored as text would give chance hits, and so would the short names in other binary data.
+  const said=t.replace(/[A-Za-z0-9+/=]{200,}/g,' ');
+  if(names.test(said)||!['more','all'].includes(where)&&(shared.test(said)||phrase.test(said)))word=true;
+ }
+ if(p?.kind.has('c2pa'))credentials=true;
+ return {ai,word:word&&!ai,credentials:credentials&&!ai&&!readable};
+}
+const declaresAI=async b=>(await marks(b)).ai;
+// Data after the declared end of a colour profile is not colour. PNG keeps the profile compressed.
+const profileEnd=b=>{const n=b.length>=132?view(b).getUint32(0):0;return n>=128&&n<b.length?n:0};
+function crc(b){let c=~0;for(const x of b){c^=x;for(let i=0;i<8;i++)c=c>>>1^(c&1?0xEDB88320:0)}return ~c>>>0}
+async function tidy(p){
+ if(p?.type!=='image/png')return p;
+ for(const [n,chunk] of p.icc.entries()){
+  if(ascii(chunk,4,4)!=='iCCP')continue;
+  const data=chunk.subarray(8,chunk.length-4),at=data.indexOf(0)+2,whole=await inflate(data.subarray(at)),end=profileEnd(whole);if(!end)continue;
+  const small=new Uint8Array(await new Response(new Blob([whole.subarray(0,end)]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  const body=join([chunk.subarray(4,8),data.subarray(0,at),small]),size=new Uint8Array(4),sum=new Uint8Array(4);view(size).setUint32(0,body.length-4);view(sum).setUint32(0,crc(body));
+  p.icc[n]=join([size,body,sum]);p.kind.add('other');p.hidden.push({where:'more',data:whole.subarray(end)});
+ }
+ return p;
 }
 // {type,bytes,removed,turn,width,height}: the file without hidden data, not yet turned. Throws when it is damaged.
 function strip(buffer){
@@ -138,6 +207,15 @@ function look(img){
  return {width:img.naturalWidth,height:img.naturalHeight,cells,opaque};
 }
 const picture=async blob=>look(await load(blob));
+// Also as it looks without its colour profile or display size, because a copy may have lost them.
+async function views(blob){
+ const shown=await picture(blob);
+ try{
+  const p=parts(new Uint8Array(await blob.arrayBuffer())),real=p&&(p.width===shown.width&&p.height===shown.height||p.turn>4&&p.width===shown.height&&p.height===shown.width);
+  if(p&&p.type!=='image/webp'&&(p.tagged||!real))return [shown,await picture(new Blob([assemble(p,[])],{type:p.type}))];
+ }catch{}
+ return [shown];
+}
 const shape=(w,h)=>Math.log(w/h),sameShape=(a,b)=>Math.abs(a-b)<.015;
 const turns=[(x,y)=>[x,y],(x,y)=>[63-x,y],(x,y)=>[63-x,63-y],(x,y)=>[x,63-y],(x,y)=>[y,x],(x,y)=>[y,63-x],(x,y)=>[63-y,63-x],(x,y)=>[63-y,x]];
 // The same picture, whatever its size, compression or hidden data. anyTurn: also when one was turned or mirrored.
@@ -174,11 +252,13 @@ async function redraw(source,p,o,scale,type,quality,space){
 async function prepare(file){
  if(!file.size)throw Error('the file is empty. Choose another copy of it.');
  if(file.size>HUGE)throw Error('it is '+Math.round(file.size/1048576)+' MB, which is too large to open here. Choose a version under 100 MB.');
- const b=new Uint8Array(await file.arrayBuffer()),p=parts(b),foreign=!p&&box(b);
+ const b=new Uint8Array(await file.arrayBuffer()),p=await tidy(parts(b)),foreign=!p&&box(b);
  if(!p&&!foreign)throw Error('it is not a JPEG, PNG or WebP picture. Choose the finished picture itself.');
  const source=new Blob([b],{type:p?.type||file.type});let original;
  try{original=await picture(source)}catch{throw foreign?Error('this browser cannot open iPhone HEIC pictures. Open this page on your iPhone or in Safari and choose the same picture there.'):damaged()}
- const ai=await declaresAI(b),changes=[],width=original.width,height=original.height;
+ const {ai,word,credentials}=await marks(b,p),changes=[];
+ // The file's own size, upright. Camera data can make the browser announce another one.
+ const real=o=>!p?[original.width,original.height]:o>4?[p.height,p.width]:[p.width,p.height],[width,height]=real(1);
  const good=async(bytes,type,size)=>{
   if(!bytes||bytes.length>LIMIT)return null;
   const {type:is,found}=scope.RoseImageMetadata.inspect(bytes.slice().buffer);if(is!==type||found.length)return null;
@@ -193,7 +273,7 @@ async function prepare(file){
   for(const space of ['display-p3','']){
    const r=await attempt(()=>redraw(p?new Blob([assemble(p)],{type:p.type}):source,p,o,scale,as,quality,space));
    if(r?.bytes.length>LIMIT)return null;
-   const ok=r&&(Math.abs(r.size[0]-width*scale)<=1&&Math.abs(r.size[1]-height*scale)<=1)&&await attempt(()=>good(r.bytes,as,r.size));if(ok)return ok;
+   const ok=r&&(Math.abs(r.size[0]-real(o)[0]*scale)<=1&&Math.abs(r.size[1]-real(o)[1]*scale)<=1)&&await attempt(()=>good(r.bytes,as,r.size));if(ok)return ok;
    if(p&&(p.type===as&&p.rgb||!p.tagged))return null;
   }
   return null;
@@ -212,19 +292,22 @@ async function prepare(file){
  }
  if(!made)throw Error('a clean copy could not be made and checked. Take a screenshot of the picture and choose that instead.');
  if(!p)changes.push('converted to JPEG');
- return {file:new File([made],file.name||'picture',{type:made.type}),removed:p?[...p.kind].map(k=>kinds[k]):['camera or location details'],changes,ai};
+ return {file:new File([made],file.name||'picture',{type:made.type}),removed:p?[...p.kind].map(k=>kinds[k]):['camera or location details'],changes,ai,word,credentials};
 }
 
 // ---- The line added to the private note of a clean copy. It keeps what was removed and what the file said about AI. ----
 const line=/\s*\[Clean copy[^\]]*\]\s*$/,AI='The file says it was made or changed with AI.';
+// The same picture was found among saved AI artwork. Firm when that file said so itself; otherwise a person said so.
+const TWIN_SAID='The same picture was saved before, and its file said it was made or changed with AI.',TWIN='The same picture was already saved as AI.';
+const answers={photo:'real photo',layout:'layout',ai:'AI'};
 const upper=t=>t[0].toUpperCase()+t.slice(1);
-function note(text,{removed=[],changes=[],ai=false,of=''}={}){
- if(!removed.length&&!changes.length&&!ai&&!of)return text;
- const extra=' [Clean copy'+(of?' of '+of.slice(0,8):'')+'.'+(removed.length?' Removed: '+removed.join(', ')+'.':'')+(changes.length?' '+upper(changes.join(', '))+'.':'')+(ai?' '+AI:'')+']';
+function note(text,{removed=[],changes=[],ai=false,of='',word=false,credentials=false,twin='',type='',skipped=0}={}){
+ if(!removed.length&&!changes.length&&!ai&&!of&&!word&&!credentials&&!twin&&!skipped)return text;
+ const extra=' [Clean copy'+(of?' of '+of.slice(0,8):'')+'.'+(removed.length?' Removed: '+removed.join(', ')+'.':'')+(changes.length?' '+upper(changes.join(', '))+'.':'')+(ai?' '+AI:'')+(word?' The file mentions an AI tool. Answer given: '+(answers[type]||'none')+'.':'')+(credentials?' It carried content credentials that could not be read.':'')+(twin==='said'?' '+TWIN_SAID:twin?' '+TWIN:'')+(skipped?' Not compared with '+skipped+' saved AI picture'+(skipped===1?'':'s')+' that could not be opened.':'')+']';
  return (text.length+extra.length>1500?text.slice(0,1499-extra.length).trimEnd()+'…':text)+extra;
 }
 const own=text=>String(text||'').replace(line,''),added=text=>line.exec(String(text||''))?.[0]||'';
-const saysAI=text=>added(text).includes(AI),copyOf=(text,id)=>added(text).includes('[Clean copy of '+id.slice(0,8)+'.');
-const api=Object.freeze({strip,size,declaresAI,prepare,picture,alike,couldBe,note,own,added,saysAI,copyOf});
+const saysAI=text=>[AI,TWIN_SAID].some(t=>added(text).includes(t)),twinOnly=text=>added(text).includes(TWIN),copyOf=(text,id)=>added(text).includes('[Clean copy of '+id.slice(0,8)+'.');
+const api=Object.freeze({strip,size,declaresAI,marks,prepare,picture,views,alike,couldBe,note,own,added,saysAI,twinOnly,copyOf});
 scope.RoseImagePrepare=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

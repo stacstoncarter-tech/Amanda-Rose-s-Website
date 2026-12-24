@@ -95,7 +95,7 @@ async function creative(browser,width){
 }
 async function command(browser,width){
  const t=await open(browser,'executive.html',width),{page}=t;await page.locator('summary',{hasText:'Register specialist'}).click();
- const form=page.locator('form.review'),review=async()=>{if(!await form.isVisible())await page.locator('summary',{hasText:'Review exact'}).click()},fill=async text=>{await review();if(!await form.locator('img').isVisible()){await form.getByRole('button',{name:'Load private artwork'}).click();await form.locator('img').waitFor()}for(const c of await form.locator('input[type=checkbox]').all())await c.check();await form.locator('textarea').fill(text)};
+ const form=page.locator('form.review'),review=async()=>{if(!await form.isVisible())await page.locator('summary',{hasText:'Review exact'}).click()},fill=async text=>{await review();if(!await form.locator('img').isVisible()){const load=form.getByRole('button',{name:'Load the picture'});if(await load.isVisible())await load.click();await form.locator('img').waitFor()}for(const c of await form.locator('input[type=checkbox]').all())await c.check();await form.locator('textarea').fill(text)};
  for(const [kind,link] of Object.entries(links)){
   const text='Synthetic note with '+link+' in it';
   for(const [field,title,mission] of [['specialist title',link.slice(0,100),'Synthetic mission'],['specialist mission','Synthetic title',text]]){await page.locator('#agent-id').fill('qa-agent');await page.locator('#agent-title').fill(title);await page.locator('#agent-mission').fill(mission);await t.refused(field,kind,()=>page.locator('#register button').click())}

@@ -45,8 +45,8 @@ for(const width of [390,1440]){
  await again.click();await page.waitForFunction(()=>/Assigned again\. Now add the artwork/.test(document.querySelector('#status').textContent));await again.waitFor({state:'detached'});assert.equal(enqueued,1);
  gate='on_hold';backend.campaigns[0].status='ready';await reload();assert.equal(await badge.innerText(),'unverified');assert.match(await panel.innerText(),/held by an administrator/);backend.campaigns[0].status='blocked';
  gate='review_required';await reload();await panel.locator('summary').click();const approve=panel.getByRole('button',{name:'Approve campaign'}),note='Synthetic combined review for test only';
- assert(await approve.isDisabled());await panel.getByRole('button',{name:'Load private artwork'}).click();await page.waitForFunction(()=>/could not be loaded/.test(document.querySelector('#status').textContent));assert(await approve.isDisabled());
- await panel.getByRole('button',{name:'Load private artwork'}).click();await panel.locator('img').waitFor();
+ assert(await approve.isDisabled());await page.waitForFunction(()=>/could not be loaded/.test(document.querySelector('#status').textContent));assert(await approve.isDisabled());
+ await panel.getByRole('button',{name:'Load the picture'}).click();await panel.locator('img').waitFor();
  await panel.locator('textarea').fill(note);await approve.click();await page.waitForFunction(()=>/Confirm every check/.test(document.querySelector('#status').textContent));assert.equal(reviews.length,0);
  for(const c of await panel.locator('input[type=checkbox]').all())await c.check();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
@@ -59,7 +59,7 @@ for(const width of [390,1440]){
  assert.deepEqual(reviews[0],{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,image_type:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note});
  gate='review_outdated';await reload();assert.equal(await badge.innerText(),'unverified');assert.match(await panel.innerText(),/review again/);
  await panel.locator('summary').click();await panel.locator('textarea').fill(note);await panel.getByRole('button',{name:'Reject',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Campaign rejected.');await badgeIs('in progress');
- await campaign.locator('summary',{hasText:'Campaign tasks'}).click();assert.match(await page.locator('#campaigns').innerText(),/Record the verified ShopMy link/);assert.match(await page.locator('#campaigns').innerText(),/Full look/);
+ await campaign.locator('summary',{hasText:'Campaign tasks'}).click();assert.match(await page.locator('#campaigns').innerText(),/Save the ShopMy link/);assert.match(await page.locator('#campaigns').innerText(),/Full look/);
  await page.locator('#pause').click();await page.waitForFunction(()=>document.querySelector('#mode').textContent==='Paused');assert.equal(await page.locator('#run').isDisabled(),true);
  await page.locator('#pause').click();await page.waitForFunction(()=>document.querySelector('#mode').textContent==='Autopilot active');
  await page.locator('#register').evaluate(form=>form.parentElement.open=true);await page.locator('#agent-id').fill('qa-specialist');await page.locator('#agent-title').fill('QA Specialist');await page.locator('#agent-mission').fill('Evaluate approved drafts.');await page.locator('#register button').click();await page.getByText('QA Specialist',{exact:true}).waitFor();

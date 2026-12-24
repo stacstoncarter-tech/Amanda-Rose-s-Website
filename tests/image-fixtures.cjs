@@ -8,6 +8,17 @@ const chunk=(type,...data)=>{const d=Buffer.concat(data.map(x=>Buffer.from(x))),
 const part=(type,data)=>Buffer.concat([ascii(type),l32(data.length),Buffer.from(data),Buffer.alloc(data.length&1)]);
 // Camera data with an orientation and a synthetic location text.
 const tiff=(turn=1,text='GPS SECRETPLACE')=>Buffer.concat([ascii('MM\0*'),u32(8),u16(1),u16(0x112),u16(3),u32(1),u16(turn),u16(0),u32(0),ascii(text)]);
+// Camera data with these fields: {number: text or whole number, or [numerator, denominator]}. inner goes into the second list.
+const camera=(outer,inner={})=>{
+ const list=(fields,at,extra=[])=>{const all=[...Object.entries(fields).map(([k,v])=>[+k,v]),...extra].sort((a,b)=>a[0]-b[0]),rows=[],data=[];let end=at+2+all.length*12+4;
+  for(const [tag,v] of all){const own=typeof v==='string'?ascii(v+'\0'):Array.isArray(v)?Buffer.concat(v.map(u32)):null,type=typeof v==='string'?2:Array.isArray(v)?5:tag===0x112||tag===0x128?3:4;
+   if(!own)rows.push(u16(tag),u16(type),u32(1),type===3?Buffer.concat([u16(v),u16(0)]):u32(v));else if(own.length<=4)rows.push(u16(tag),u16(type),u32(own.length),Buffer.concat([own,Buffer.alloc(4)]).subarray(0,4));else{rows.push(u16(tag),u16(type),u32(type===5?1:own.length),u32(end));data.push(own);end+=own.length}}
+  return {bytes:Buffer.concat([u16(all.length),...rows,u32(0),...data]),end}};
+ const first=list(outer,8,[[0x8769,0]]),second=list(inner,first.end);return Buffer.concat([ascii('MM\0*'),u32(8),list(outer,8,[[0x8769,first.end]]).bytes,second.bytes]);
+};
+const cameraSeg=(...a)=>seg(0xE1,ascii('Exif\0\0'),camera(...a));
+// A press field (IPTC), such as 110 for the credit and 120 for the caption.
+const press=(number,text)=>iptc('8BIM\x04\x04\0\0\0\0'+'\0'+String.fromCharCode(text.length+5)+'\x1c\x02'+String.fromCharCode(number)+'\0'+String.fromCharCode(text.length)+text);
 const exif=(turn,text)=>seg(0xE1,ascii('Exif\0\0'),tiff(turn,text));
 const xmp=text=>seg(0xE1,ascii('http://ns.adobe.com/xap/1.0/\0'),ascii(text));
 const iptc=(text='8BIM\x04\x04SECRETAUTHOR')=>seg(0xED,ascii('Photoshop 3.0\0'),ascii(text));
@@ -30,4 +41,4 @@ const profile=()=>{
  return Buffer.concat([head,u32(tags.length),...table,...data]);
 };
 const icc=()=>seg(0xE2,ascii('ICC_PROFILE\0\x01\x01'),profile());
-module.exports={ascii,seg,chunk,part,tiff,exif,xmp,iptc,c2pa,icc,profile,makePng,intoJpeg,intoPng,intoWebp,AI,EDITED,zlib,crc};
+module.exports={camera,cameraSeg,press,ascii,seg,chunk,part,tiff,exif,xmp,iptc,c2pa,icc,profile,makePng,intoJpeg,intoPng,intoWebp,AI,EDITED,zlib,crc};

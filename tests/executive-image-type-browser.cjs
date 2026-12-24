@@ -51,7 +51,7 @@ async function attach(b,page){
 async function review(b,type){
  const page=await b.go('executive.html');await page.locator('summary',{hasText:'Review exact'}).click();const form=page.locator('form.review'),gate=page.locator('.gate'),box=form.locator('input[name=image_type]');
  assert.match(await gate.innerText(),types[type].is);assert((await gate.innerText()).includes('Label visitors will see: '+types[type].label));assert.match(await form.innerText(),RegExp('The image type is correct: '+types[type].is.source));assert.equal(await box.isChecked(),false);
- await form.getByRole('button',{name:'Load private artwork'}).click();await form.locator('img').waitFor();await form.locator('textarea').fill(NOTE);
+ await form.locator('img').waitFor();await form.locator('textarea').fill(NOTE);
  for(const c of await form.locator('input[type=checkbox]').all())await c.check();
  await box.uncheck();await form.getByRole('button',{name:'Approve campaign'}).click();await b.says(page,'Confirm every check before approving');assert.equal(b.sent,undefined);
  await box.check();await b.fits(page);await b.shot(page,'type-review-'+type);await form.getByRole('button',{name:'Approve campaign'}).click();await b.says(page,'Campaign approved. Nothing was published.');
@@ -71,7 +71,7 @@ async function journey(width,type){
  await page.click('#image-form button');await b.says(page,'Image stored privately.');assert.equal(b.assets.at(-1).image_type,type);assert.equal(await page.locator('#image-type input:checked').count(),0,'the last choice stays selected for the next image');
  await attach(b,page);await shown(b,null);await review(b,type);await shown(b,type);
  // Corrected while live: the campaign disappears at once and returns only after a new review and Publish.
- const other=type==='ai'?'photo':'ai';await page.bringToFront();await page.click('#refresh');await b.says(page,'Done.');await page.locator('#artwork button').first().click();await page.locator('#type-form').waitFor();assert.match(await page.locator('#type-form').innerText(),/cancels the approval and takes a published campaign off/);
+ const other=type==='ai'?'photo':'ai';await page.bringToFront();await page.click('#refresh');await b.says(page,'Done.');await page.locator('#artwork button').first().click();await page.locator('#fix summary').click();await page.locator('#type-form').waitFor();assert.match(await page.locator('#type-form').innerText(),/cancels the approval and takes a published campaign off/);
  await page.check('#type-form [value='+other+']');await b.shot(page,'type-correct-'+type);await page.click('#type-form button');await b.says(page,'Image type recorded');await shown(b,null);
  assert.equal(b.review,null);await attach(b,page);await shown(b,null);b.sent=undefined;await review(b,other);await shown(b,other);
  assert.deepEqual(b.errors,[]);await b.context.close();console.log('PASS '+width+'px '+type+': import, review, publish and label; corrected to '+other+' while live, hidden until reviewed and published again');

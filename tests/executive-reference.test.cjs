@@ -2,11 +2,11 @@
 // here ("3x4:face|hidden data" looks like "3x4:face"); tests/image-prepare-browser.cjs compares real ones.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const shape=text=>{const m=/^(\d+)x(\d+):/.exec(text);return m?[+m[1],+m[2]]:null},turned=(a,b)=>(a[0]===b[0]&&a[1]===b[1])||(a[0]===b[1]&&a[1]===b[0]);
-const stand={size:b=>shape(new TextDecoder().decode(b)),couldBe:(p,wh)=>turned(shape(p),wh),alike:(a,b)=>a===b,picture:async b=>{const t=(await b.text()).split('|')[0];if(!shape(t))throw Error('No picture');return t}};
+const stand={size:b=>shape(new TextDecoder().decode(b)),couldBe:(p,wh)=>turned(shape(p),wh),alike:(a,b)=>a===b,views:async b=>{const t=(await b.text()).split('|')[0];if(!shape(t))throw Error('No picture');return [t]},saysAI:n=>/SAID/.test(n),twinOnly:n=>/TWIN/.test(n)};
 const load=()=>{const window={RoseImagePrepare:stand};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'..','rose-executive-reference.js'),'utf8'),{window,crypto,Blob,Uint8Array});return window.RoseReferenceCheck};
 const own='references/a.png',blob=t=>new Blob([t]);
 const store=(files,over={})=>{const reads=[],heads=[],lists=[],rows=Object.entries(files).map(([name,text])=>({name,id:name,metadata:{size:text.length}}));
- return {reads,heads,lists,list:async b=>{lists.push(b.offset);return rows.slice(b.offset,b.offset+b.limit)},read:async p=>{reads.push(p);return blob(files[p.slice(11)])},head:async p=>{heads.push(p);return blob(files[p.slice(11)].slice(0,8))},...over}};
+ return {reads,heads,lists,list:async b=>{lists.push(b.offset);return rows.slice(b.offset,b.offset+b.limit)},read:async p=>{reads.push(p);return blob(files[p.slice(11)])},head:async p=>{heads.push(p);return blob(files[p.slice(11)].slice(0,8))},part:8,...over}};
 const plain=o=>({...o,head:undefined});
 test('finds the same picture although its hidden data differs, among every reference',async()=>{
  const files={'a.png':'3x4:face|camera','b.png':'3x4:pose|camera and place','c.png':'9x4:wide|x'};
@@ -37,4 +37,34 @@ test('anything that prevents the comparison is an error, never "no match"',async
  const fail=async()=>{throw Error('offline')},art=blob('3x4:shoe'),files={'a.png':'3x4:face'};
  for(const [o,s] of [[own,store(files,{list:fail})],[own,plain(store(files,{read:fail}))],[own,store(files,{list:async()=>null})],[own,store({})],[undefined,store(files)],['references/gone.png',store(files)],[own,plain(store(files,{read:async()=>({message:'x'})}))],[own,plain(store(files,{read:async()=>blob('')}))],[own,store({'a.png':'unreadable'})]])await assert.rejects(load().matches(art,o,s));
  await assert.rejects(load().matches(blob('unreadable'),own,store(files)));
+});
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+test('after a failure or a match the others start nothing and stay silent',async()=>{
+ const files=Object.fromEntries('abcdefgh'.split('').map(n=>[n+'.png','3x4:n'+n]));
+ for(const [bad,answer] of [['b',async()=>{throw Error('offline')}],['b',async()=>blob('3x4:shoe')]]){
+  const told=[],s=plain(store(files)),read=s.read;s.read=async p=>{const n=p.slice(11,12);if(n===bad){await wait(5);return answer()}await wait(20);return read(p)};s.progress=(...x)=>told.push(x);
+  const result=await load().matches(blob('3x4:shoe'),own,{...s,list:async()=>Object.keys(files).map(name=>({name,id:name,metadata:null}))}).catch(e=>e.message),before=[told.length,s.reads.length];await wait(80);
+  assert([true,'offline'].includes(result));assert.deepEqual([told.length,s.reads.length],before.map((n,i)=>i?2:0),'progress and new work after the end');
+ }
+ // A sign-out in the middle ends it the same way.
+ const told=[],s=plain(store(files)),read=s.read,check=load();s.read=async p=>{await wait(15);return read(p)};s.progress=(...x)=>told.push(x);const job=check.matches(blob('3x4:shoe'),own,s);await wait(5);check.forget();await assert.rejects(job,/Stopped/);await wait(60);assert.deepEqual([told.length,s.reads.length],[0,3]);
+});
+test('a private photo of another size than listed is refused, and the damaged one is named',async()=>{
+ const files={'a.png':'3x4:face','b.png':'3x4:pose|camera'};
+ for(const [text,name] of [['3x4:pose|cam','shorter'],['3x4:pose|camera and more','longer'],['','empty'],['3x4:shoe','cut to another picture']])for(const part of [true,false]){const s=store(files,{read:async p=>blob(p===own?files['a.png']:text),...(part?{head:async p=>blob((p===own?files['a.png']:text).slice(0,8))}:{head:undefined})});await assert.rejects(load().matches(blob('3x4:shoe'),own,s),e=>e.unreadable===true&&e.path==='references/b.png',name)}
+ await assert.rejects(load().matches(blob('3x4:shoe'),own,store({...files,'b.png':'unreadable'})),e=>e.unreadable&&e.path==='references/b.png');
+ await assert.rejects(load().matches(blob('3x4:shoe'),own,plain(store(files,{read:async p=>{if(p===own)return blob(files['a.png']);throw Object.assign(Error('Object not found'),{status:404})}}))),e=>e.unreadable&&e.path==='references/b.png');
+ await assert.rejects(load().matches(blob('3x4:shoe'),own,plain(store(files,{read:async()=>{throw Object.assign(Error('x'),{status:500})}}))),e=>!e.unreadable,'a passing failure is not called damage');
+ await assert.rejects(load().matches(blob('3x4:shoe'),'references/gone.png',store(files)),e=>e.missing===true);await assert.rejects(load().matches(blob('3x4:shoe'),own,store({})),e=>!e.missing);
+});
+test('the same picture is found among saved AI artwork; one lost draft is reported and stops nothing',async()=>{
+ const art=(id,note,type,text)=>({id,kind:'campaign_image',object_path:'references/'+id,source_note:note,image_type:type,text}),run=(rows,b,over={})=>{const s=store(Object.fromEntries(rows.map(r=>[r.id,r.text])));return load().savedAI(blob(b),{rows:async n=>rows.slice(n,n+1000),...s,...over})};
+ let r=await run([art('p','mine','photo','3x4:lamp'),art('q','mine','ai','3x4:bag')],'3x4:lamp');assert.deepEqual([r.asset,r.skipped.length],[null,0],'photos are not compared');
+ r=await run([art('q','mine','ai','3x4:lamp')],'4x3:lamp');assert.equal(r.asset,null);r=await run([art('q','mine','ai','3x4:lamp|x')],'3x4:lamp');assert.deepEqual([r.asset.id,r.said],['q',false]);
+ r=await run([art('q','mine','ai','3x4:lamp'),art('r','SAID','ai','3x4:lamp')],'3x4:lamp');assert.deepEqual([r.asset.id,r.said],['r',true],'the file that said so comes first');
+ r=await run([art('t','TWIN','ai','3x4:lamp')],'3x4:lamp');assert.equal(r.asset,null,'a record that only repeats another one is no evidence');r=await run([art('r','SAID','photo','3x4:lamp')],'3x4:lamp');assert.equal(r.said,true);
+ assert.equal((await run([art('r','SAID','ai','3x4:lamp')],'3x4:lamp',{except:'r'})).asset,null);
+ r=await run([art('d','mine','ai','broken'),art('q','mine','ai','3x4:lamp')],'3x4:lamp');assert.equal(r.asset.id,'q');r=await run([art('d','mine','ai','broken'),art('q','mine','ai','3x4:bag')],'3x4:lamp');assert.deepEqual([r.asset,r.skipped.map(a=>a.id).join()],[null,'d']);
+ await assert.rejects(run([art('q','mine','ai','3x4:lamp')],'3x4:lamp',{read:async()=>{throw Error('offline')},head:undefined}),/offline/);await assert.rejects(run([],'3x4:lamp',{rows:async()=>null}));
+ const many=Array.from({length:1200},(_,i)=>art('m'+i,'mine','ai','3x4:m'+i));assert.equal((await run(many,'3x4:m1150')).asset.id,'m1150');
 });

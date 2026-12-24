@@ -131,7 +131,7 @@ async function administrator(width){
   b=await admin(width,{file:Buffer.concat([png.subarray(0,33),extra,png.subarray(33)])});await b.press('Publish to website');await b.says('Not published. This picture carries hidden details');
   assert.equal(await b.page.locator('#status a',{hasText:'Make a clean copy'}).getAttribute('href'),'executive-creative.html#artwork='+CID);
   assert.deepEqual([b.count('rose_exec_release_prepare'),b.count('POST')],[0,0],what);
-  await b.page.locator('summary',{hasText:'Review exact'}).click();await b.press('Load private artwork');await b.page.locator('.review .note',{hasText:'cannot be made public'}).waitFor();assert.equal(await b.page.locator('.review .note a').getAttribute('href'),'executive-creative.html#artwork='+CID);assert(await b.page.getByRole('button',{name:'Approve campaign'}).isDisabled(),'a review that cannot lead to publishing');await b.end();
+  await b.page.locator('summary',{hasText:'Review exact'}).click();await b.page.locator('.review .note',{hasText:'cannot be made public'}).waitFor();assert.equal(await b.page.locator('.review .note a').getAttribute('href'),'executive-creative.html#artwork='+CID);assert(await b.page.getByRole('button',{name:'Approve campaign'}).isDisabled(),'a review that cannot lead to publishing');await b.end();
  }
  b=await admin(width,{file:png.subarray(0,png.length-5)});await b.press('Publish to website');await b.says('damaged or incomplete');assert.equal(b.count('rose_exec_release_prepare'),0);await b.end();
  pass(width+'px admin: files with metadata or damage are refused before anything is reserved, and flagged during review');
@@ -162,7 +162,7 @@ async function administrator(width){
  // A private photo with camera data, and the clean copy of it as artwork.
  {const photo=intoPng(png,chunk('eXIf','GPS'));for(const refs of [{'likeness.png':photo},{'likeness.png':twin,'pose.png':Buffer.concat([png,Buffer.from('trailing')])}]){b=await admin(width,{refs});await b.press('Publish to website');await b.says('same picture as a private reference photo');assert.equal(b.count('rose_exec_release_prepare'),0);await b.end()}}
  // Each reference is loaded once.
- b=await admin(width);await b.page.locator('summary',{hasText:'Review exact'}).click();assert.match(await b.page.locator('form.review').innerText(),/must not be the private reference photo.*not one that was cropped or edited/);await shot(b.page,'admin-review-'+width);
+ b=await admin(width);await b.page.locator('summary',{hasText:'Review exact'}).click();assert.match(await b.page.locator('form.review').innerText(),/must not be the private reference photo.*does not recognize a cropped, edited or recolored copy/);await shot(b.page,'admin-review-'+width);
  await b.press('Publish to website');await b.says('Published to the website');assert.equal(b.count('compared'),1);assert.equal(b.count('rose-executive-assets'),1);assert.equal(b.listed.prefix,'references');await b.end();
  b=await admin(width,{refs:{'likeness.png':twin,'pose.png':twin}});await b.press('Publish to website');await b.says('Published to the website');assert.equal(b.count('compared'),2);await b.end();
  pass(width+'px admin: the same picture as any private reference, also without its hidden data, or artwork that cannot be compared, is refused before anything is reserved');

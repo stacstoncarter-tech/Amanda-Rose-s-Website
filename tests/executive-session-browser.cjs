@@ -172,8 +172,9 @@ const executive=async(b,artworkLoaded=true)=>{
  b.gates={[C1]:gate(C1,{publication:{channel:'website',state:'none',available:true}}),[C2]:gate(C2,{missing:['product'],publication:{channel:'website',state:'live',release_id:'r2',public_path:'PRIVATE.png'}})};b.problems=[{path:'PRIVATE-old.png',release_id:'r0',product:'QA Dress',reason:'ended'}];for(const c of b.campaigns)c.product_id='p1';b.asset('campaign_image',C1,NOTE,'campaigns/art.png');
  const page=await b.page('executive.html');await open(page);await settled(page);
  await page.evaluate(()=>{window.revoked=[];const old=URL.revokeObjectURL;URL.revokeObjectURL=u=>{window.revoked.push(u);old.call(URL,u)}});
+ if(!artworkLoaded)return page;
  await page.locator(card+'summary',{hasText:'Review exact'}).click();
- if(artworkLoaded){await page.locator(card).getByRole('button',{name:'Load private artwork'}).click();await page.waitForFunction(s=>!document.querySelector(s+'.review img').hidden,card)}
+ await page.waitForFunction(s=>!document.querySelector(s+'.review img').hidden,card);
  for(const box of await page.locator(card+'.exec-check input').all())await box.check();await page.fill(card+'textarea',TYPED);return page;
 };
 const execClean=page=>page.evaluate(()=>{const text=document.querySelector('#workspace').textContent+[...document.querySelectorAll('#workspace input,#workspace textarea')].map(n=>n.value).join(' ');return {open:!document.querySelector('#workspace').hidden,left:['PRIVATE','QA Dress','typed'].filter(x=>text.includes(x)),images:document.querySelectorAll('#workspace img').length,status:document.querySelector('#status').textContent}});
@@ -248,7 +249,7 @@ for(const width of [390,1440]){
   await page.click('#logout');await shut(page);await signIn(page,'two@x.test');await open(page);await says(page,'Signed in.');free();await sleep(200);assert.deepEqual(writes(b),[]);assert.equal(b.count('rose_exec_register_asset'),0);assert.equal(b.assets.length,1);
  });
  check('Executive '+width+'px: artwork still loading at sign-out is never shown',at,async b=>{
-  const page=await executive(b,false),free=hold(b,'get');await page.locator(card).getByRole('button',{name:'Load private artwork'}).click();await free.reached;
+  const page=await executive(b,false),free=hold(b,'get');await page.locator(card+'summary',{hasText:'Review exact'}).click();await free.reached;
   await signOutElsewhere(b);await shut(page);free();await signIn(page);await open(page);await says(page,'Signed in.');assert.equal(await page.locator('#campaigns img[src]').count(),0);
  });
  // Stored results against the live database answer (D3)
