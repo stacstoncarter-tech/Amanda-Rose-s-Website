@@ -217,12 +217,9 @@ function look(img){
 const picture=async blob=>look(await load(blob));
 // Also as it looks without its colour profile or display size, because a copy may have lost them.
 async function views(blob){
- const shown=await picture(blob);
- try{
-  const p=parts(new Uint8Array(await blob.arrayBuffer())),real=p&&(p.width===shown.width&&p.height===shown.height||p.turn>4&&p.width===shown.height&&p.height===shown.width);
-  if(p&&p.type!=='image/webp'&&(p.tagged||!real))return [shown,await picture(new Blob([assemble(p,[])],{type:p.type}))];
- }catch{}
- return [shown];
+ // A failure of the second look is an error like any other: it must never pass for "another picture".
+ const shown=await picture(blob),p=parts(new Uint8Array(await blob.arrayBuffer())),real=p&&(p.width===shown.width&&p.height===shown.height||p.turn>4&&p.width===shown.height&&p.height===shown.width);
+ return p&&p.type!=='image/webp'&&(p.tagged||!real)?[shown,await picture(new Blob([assemble(p,[])],{type:p.type}))]:[shown];
 }
 const shape=(w,h)=>Math.log(w/h),sameShape=(a,b)=>Math.abs(a-b)<.015;
 const turns=[(x,y)=>[x,y],(x,y)=>[63-x,y],(x,y)=>[63-x,63-y],(x,y)=>[x,63-y],(x,y)=>[y,x],(x,y)=>[y,63-x],(x,y)=>[63-y,63-x],(x,y)=>[63-y,x]];
@@ -308,18 +305,28 @@ async function prepare(file){
 }
 
 // ---- The line added to the private note of a clean copy. It keeps what was removed and what the file said about AI. ----
-const line=/\s*\[Clean copy[^\]]*\]\s*$/,AI='The file says it was made or changed with AI.';
+const line=/\s*\[(?:Clean copy|Compared\. A person)[^\]]*\]\s*$/,AI='The file says it was made or changed with AI.';
 // The same picture was found among saved AI artwork. Firm when that file said so itself; otherwise a person said so.
 const TWIN_SAID='The same picture was saved before, and its file said it was made or changed with AI.',TWIN='The same picture was already saved as AI.';
+// A person looked at both pictures and said that they are different. Such a pair is not asked again.
+const PAIRS=/ A person compared it with saved AI pictures? ([0-9a-f, ]+): different pictures\./,short=id=>id.slice(0,8);
+const differs=text=>PAIRS.exec(added(text))?.[1].split(', ')||[],pairs=ids=>ids.length?' A person compared it with saved AI picture'+(ids.length===1?' ':'s ')+ids.join(', ')+': different pictures.':'';
 const answers={photo:'real photo',layout:'layout',ai:'AI'};
 const upper=t=>t[0].toUpperCase()+t.slice(1);
-function note(text,{removed=[],changes=[],ai=false,of='',word=false,credentials=false,twin='',type='',skipped=0}={}){
- if(!removed.length&&!changes.length&&!ai&&!of&&!word&&!credentials&&!twin&&!skipped)return text;
- const extra=' [Clean copy'+(of?' of '+of.slice(0,8):'')+'.'+(removed.length?' Removed: '+removed.join(', ')+'.':'')+(changes.length?' '+upper(changes.join(', '))+'.':'')+(ai?' '+AI:'')+(word?' The file mentions an AI tool. Answer given: '+(answers[type]||'none')+'.':'')+(credentials?' It carried content credentials that could not be read.':'')+(twin==='said'?' '+TWIN_SAID:twin?' '+TWIN:'')+(skipped?' Not compared with '+skipped+' saved AI picture'+(skipped===1?'':'s')+' that could not be opened.':'')+']';
+function note(text,{removed=[],changes=[],ai=false,of='',word=false,credentials=false,twin='',type='',skipped=0,different=[]}={}){
+ if(!removed.length&&!changes.length&&!ai&&!of&&!word&&!credentials&&!twin&&!skipped&&!different.length)return text;
+ const extra=' [Clean copy'+(of?' of '+of.slice(0,8):'')+'.'+(removed.length?' Removed: '+removed.join(', ')+'.':'')+(changes.length?' '+upper(changes.join(', '))+'.':'')+(ai?' '+AI:'')+(word?' The file mentions an AI tool. Answer given: '+(answers[type]||'none')+'.':'')+(credentials?' It carried content credentials that could not be read.':'')+(twin==='said'?' '+TWIN_SAID:twin?' '+TWIN:'')+(skipped?' Not compared with '+skipped+' saved AI picture'+(skipped===1?'':'s')+' that could not be opened.':'')+pairs([...new Set(different.map(short))])+']';
  return (text.length+extra.length>1500?text.slice(0,1499-extra.length).trimEnd()+'…':text)+extra;
 }
 const own=text=>String(text||'').replace(line,''),added=text=>line.exec(String(text||''))?.[0]||'';
-const saysAI=text=>[AI,TWIN_SAID].some(t=>added(text).includes(t)),itself=text=>added(text).includes(AI),twinOnly=text=>added(text).includes(TWIN),copyOf=(text,id)=>added(text).includes('[Clean copy of '+id.slice(0,8)+'.');
-const api=Object.freeze({strip,size,declaresAI,marks,prepare,picture,views,alike,couldBe,note,own,added,saysAI,itself,twinOnly,copyOf});
+// The note after a comparison: the pairs are added, and what an earlier comparison said about AI is taken back (drop).
+function amend(text,{words=own(text),different=[],drop=false}={}){
+ const ids=[...new Set([...differs(text),...different.map(short)])];let end=added(text).trimEnd().replace(PAIRS,'');
+ if(drop)for(const t of [TWIN_SAID,TWIN])end=end.replace(' '+t,'');
+ if(ids.length)end=end?end.slice(0,-1)+pairs(ids)+']':' [Compared.'+pairs(ids)+']';
+ return words+end;
+}
+const saysAI=text=>[AI,TWIN_SAID].some(t=>added(text).includes(t)),itself=text=>added(text).includes(AI),copyOf=(text,id)=>added(text).includes('[Clean copy of '+id.slice(0,8)+'.');
+const api=Object.freeze({strip,size,declaresAI,marks,prepare,picture,views,alike,couldBe,note,own,added,saysAI,itself,differs,amend,copyOf});
 scope.RoseImagePrepare=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

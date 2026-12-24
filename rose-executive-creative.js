@@ -235,17 +235,75 @@ function unreadable(path){
  return 'it cannot be compared with one private photo, because the stored file of that photo is damaged: '+(a?nameOf(a)+' (record '+a.id.slice(0,8)+')':'an unfinished upload that is not in the list')+'. Try once more. If this stays, save a good copy of that photo in the private reference library, and ask the person who runs the Supabase project to delete the damaged file. Disabling the photo does not help.';
 }
 const skippedText=list=>list.length?' '+(list.length===1?'One saved AI picture':list.length+' saved AI pictures')+' could not be opened, so this picture was not compared with '+(list.length===1?'it':'them')+': '+list.slice(0,3).map(nameOf).join('; ')+(list.length>3?'; …':'')+'.':'';
-async function sameAI(file,except,bad=Error){
+const listFiles=body=>request('/storage/v1/object/list/'+bucket,'POST',JSON.stringify(body),'application/json');
+// The saved AI artwork that shows this picture. note: the private note of its own record, which names the pairs a person
+// has already compared.
+async function sameAI(file,{except,note:text='',bad=Error}={}){
  const mine=epoch;
- try{return await window.RoseReferenceCheck.savedAI(file,{except,rows:offset=>rest('rose_exec_assets?select=*&kind=eq.campaign_image&order=created_at.desc,id&limit=1000&offset='+offset),read:privateFile,head:path=>privateFile(path,'bytes=0-262143'),progress:(n,all)=>{if(mine===epoch&&all>3)say('Comparing with saved AI pictures: '+n+' of '+all+'…')}})}
+ try{return await window.RoseReferenceCheck.savedAI(file,{except,note:text,rows:offset=>rest('rose_exec_assets?select=*&kind=eq.campaign_image&order=created_at.desc,id&limit=1000&offset='+offset),list:listFiles,read:privateFile,head:path=>privateFile(path,'bytes=0-262143'),progress:(n,all)=>{if(mine===epoch&&all>3)say('Comparing with saved AI pictures: '+n+' of '+all+'…')}})}
  catch(e){alive(mine);throw bad(tokenRefused(e)?'the sign-in was no longer accepted. Your entries are kept; try again.':'it could not be compared with the saved AI pictures, so nothing was saved. Your entries are kept; try again.')}
 }
-// A correction must not turn a picture that is also saved as AI into a photo.
+// A person looks at both pictures and decides. Without an answer nothing is saved.
+async function decide(found,file,name,until,bad=Error){
+ const mine=epoch;if(found.some(m=>!m.known))say('Compare the two pictures.');
+ try{return await window.RoseReferenceCheck.decide(found,file,{name,hide:links.hide,until})}
+ catch(e){alive(mine);throw bad(e.unanswered?'the question about the two pictures was not answered. Nothing was changed, and your entries are kept.':e.message)}
+ finally{if(mine===epoch)say('Working…')}
+}
+const NEEDS_UPDATE='Not saved. This answer can only be recorded after the artwork database update. Import the picture again as new artwork and answer there; that works now.';
+const saidAI=m=>m.said||clean.saysAI(m.asset.source_note);
+// Before a picture is recorded as made without AI. different: records a person told apart from it. group: records of the
+// same picture that are AI only because a person said so; they are corrected together, so none can block another.
 async function mayBe(type,a,blob){
- if(type==='ai')return '';
- const twin=await sameAI(blob,a.id,reason=>Error('Not saved: '+reason));
- if(twin.asset)throw Error('Not saved. The same picture is already saved as AI: '+nameOf(twin.asset)+'.'+(twin.said?' Its file said so, so this one can only be recorded as AI.':' If that is wrong, correct that one first.'));
- return skippedText(twin.skipped);
+ const mine=epoch,found=await sameAI(blob,{except:a.id,note:a.source_note,bad:reason=>Error('Not saved: '+reason)});alive(mine);
+ const {same,different}=await decide(found.matches,blob,nameOf(a),m=>m.said,reason=>Error('Not saved: '+reason));alive(mine);
+ const firm=same.find(m=>m.said);
+ if(firm)throw Error('Not saved. It is the same picture as '+nameOf(firm.asset)+', and that file said it was made or changed with AI. So this one can only be recorded as AI.');
+ const group=same.map(m=>m.asset),repeats=x=>clean.saysAI(x.source_note)&&!clean.itself(x.source_note);
+ // A record that repeats what another file said is freed only by telling it apart from such a picture.
+ if([a,...group].some(repeats)&&!different.some(saidAI)&&!found.matches.some(m=>m.known&&saidAI(m))){
+  const first=group.find(repeats);
+  throw Error(first?'Not saved. The same picture '+nameOf(first)+' was recorded as AI because of a file that said so. Correct that one first; this one is then corrected with it.':'Not saved. It was recorded as AI because the file of another picture said so, and that picture can no longer be compared. If it is wrong, import this picture again as new artwork.');
+ }
+ if(!people&&(different.length||[a,...group].some(repeats)))throw Error(NEEDS_UPDATE);
+ return {different:[...new Set([...clean.differs(a.source_note),...different.map(m=>m.asset.id)])],group,extra:skippedText(found.skipped)};
+}
+// Sends one correction. named: the live campaigns the person has already agreed to take off the website.
+async function sendCorrection(a,change,named=[]){
+ const body={p_asset:a.id,p_seen:{note:a.source_note,image_type:a.image_type,people:a.people,reference:a.reference_id},p_change:change};
+ let r=await rpc('correct_artwork',body).catch(unsure);
+ if(r?.confirm?.length){
+  if(!r.confirm.every(n=>named.includes(n))&&!window.confirm('This takes '+r.confirm.length+' published campaign'+(r.confirm.length===1?'':'s')+' off the website: '+links.hide(r.confirm.join(', '))+'.\n\nIt can be published again after a new review. Continue?'))throw Error('Nothing was changed.');
+  r=await rpc('correct_artwork',{...body,p_confirm_live:true}).catch(unsure);
+ }
+ return r;
+}
+// One question for all records of the same picture. Answers the names of the live campaigns it takes off the website.
+async function agree(a,group,type){
+ const mine=epoch,all=[a,...group],ids=[...new Set(all.map(x=>x.campaign_id))];let live,titles,now;
+ try{
+  const [rows,queue,fresh]=await Promise.all([rest('rose_exec_campaigns?select=*&id=in.('+ids.join(',')+')'),rpc('publication_queue',{p_campaigns:ids}),rest('rose_exec_assets?select=*&id=eq.'+a.id)]);
+  titles=new Map(rows.map(c=>[c.id,c.product?.name||c.id]));now=fresh[0];
+  live=[...new Set(queue.filter(g=>['live','lapsed'].includes(g.publication?.state)&&(!g.preview||all.some(x=>x.id===g.preview.artwork_asset))).map(g=>titles.get(g.campaign_id)))];
+ }catch(e){alive(mine);throw Error('Not saved: it could not be checked which campaigns use these records. Nothing was changed; try again.')}
+ if(!now||['source_note','image_type','people','reference_id'].some(k=>now[k]!==a[k]))throw Object.assign(Error('This record was changed after you opened it. Refresh, check it and try again'),{refresh:true});
+ const text='No file of this picture said AI; only people did. It is saved '+all.length+' times:\n'+all.slice(0,8).map(x=>'• '+nameOf(x)+' ('+links.hide(titles.get(x.campaign_id)||'')+')').join('\n')+(all.length>8?'\n• …':'')+'\n\nRecord all '+all.length+' as “'+typeWords(type)+'”? Their approvals end, and each needs a new look and review.'+(live.length?'\n\nThis takes off the website: '+links.hide(live.join(', '))+'.':'');
+ if(!window.confirm(text))throw Error('Nothing was changed.');
+ return live;
+}
+// The other records first: if one fails, those already corrected block nothing, and saving again finishes the rest.
+async function correctGroup(a,group,type,different,named){
+ let done=0;
+ for(const x of group){
+  try{
+   if(!people)await rpc('set_image_type',{p_asset:x.id,p_type:type}).catch(unsure);
+   else{
+    const text=clean.amend(x.source_note,{different,drop:true});if(text.length>1500)throw Error('Its note is too long. Shorten it there first.');
+    await sendCorrection(x,{image_type:type,...(text===x.source_note?{}:{note:text})},named);
+   }
+   done++;
+  }catch(e){if(e.stopped)throw e;throw Object.assign(Error('Not finished. '+done+' of '+(group.length+1)+' records were corrected, then '+nameOf(x)+' was not: '+e.message+(/[.!?]$/.test(e.message)?'':'.')+' Open this picture and save again to finish the rest.'),{refresh:true})}
+ }
 }
 async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,from){
  if(!file)throw Error('Choose an image first');
@@ -254,9 +312,9 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
  if(kind==='campaign_image'){
   // Only a clean copy is ever stored as artwork. The chosen file stays as it is.
   const said=await prepared(file).catch(e=>{alive(mine);throw bad(e.message)});alive(mine);
-  const ai=said.ai||clean.saysAI(from?.source_note);
+  const firm=said.ai||clean.itself(from?.source_note),ai=firm||clean.saysAI(from?.source_note);
   if(ai&&type!=='ai'){if(!from){if($('image-file').files[0]===file)onlyAI('image-type',true);throw bad(AI_ONLY+' That is now selected. Press “Save artwork” again if it is right.')}type='ai';done+=' It is recorded as AI, because the file says so.'}
-  const removed=[...said.removed],changes=[...said.changes];file=said.file;line={removed,changes,ai,of:from?.id,word:said.word,credentials:said.credentials};
+  const removed=[...said.removed],changes=[...said.changes];file=said.file;line={removed,changes,ai:firm,twin:ai&&!firm?'said':'',of:from?.id,word:said.word,credentials:said.credentials,different:clean.differs(from?.source_note)};
  }
  if(!allowed[file.type])throw bad('only JPEG, PNG or WebP is accepted here.');
  if(file.size===0)throw bad('the file is empty.');
@@ -268,14 +326,16 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
  // The private reference photo itself must never become artwork. If that cannot be ruled out, nothing is saved.
  if(kind==='campaign_image'){
   try{same=await window.RoseReferenceCheck.matches(file,shown==='none'?assets.filter(a=>a.kind!=='campaign_image').map(a=>a.object_path):assets.find(a=>a.id===reference)?.object_path,{
-   list:body=>request('/storage/v1/object/list/'+bucket,'POST',JSON.stringify(body),'application/json'),read:privateFile,head:path=>privateFile(path,'bytes=0-262143'),progress:(n,all)=>{if(mine===epoch&&all>3)say('Comparing with your private photos: '+n+' of '+all+'…')}})}
+   list:listFiles,read:privateFile,head:path=>privateFile(path,'bytes=0-262143'),progress:(n,all)=>{if(mine===epoch&&all>3)say('Comparing with your private photos: '+n+' of '+all+'…')}})}
   catch(e){alive(mine);throw bad(tokenRefused(e)?'the sign-in was no longer accepted. Your entries are kept; try again.':e.missing?'the likeness photo chosen for it is no longer stored. Choose another saved likeness photo.':e.unreadable?unreadable(e.path)+' Nothing was uploaded, and your entries are kept.':'it could not be compared with the private reference photos, so nothing was uploaded. Your entries are kept; try again.')}
   alive(mine);if(same)throw bad('it is the same picture as a private reference photo. Choose the finished artwork instead.');
   // A picture that was saved as AI stays AI, also when its clean copy is downloaded and chosen again.
   if(type!=='ai'){
-   const twin=await sameAI(file,null,bad);
-   if(twin.asset){type='ai';done+=' It is recorded as AI, because the same picture is already saved as AI: '+nameOf(twin.asset)+'.'+(twin.said?'':' If that is wrong, correct that one first, then this one.')}
-   done+=skippedText(twin.skipped);line.twin=twin.asset?(twin.said?'said':'person'):'';line.skipped=twin.skipped.length;
+   const found=await sameAI(file,{note:from?.source_note,bad});alive(mine);
+   const {same:[twin],different}=await decide(found.matches,file,'“'+links.hide(clean.own(sourceNote)).slice(0,60)+'”, not saved yet',()=>true,bad);alive(mine);
+   if(twin){type='ai';line.twin=saidAI(twin)?'said':'person';done+=' It is recorded as AI, because it is the same picture as '+nameOf(twin.asset)+', which is saved as AI.'+(line.twin==='said'?'':' If that is wrong, correct one of them; the other is then corrected with it.')}
+   else if(different.length)done+=' Your answer is recorded: different from '+different.map(m=>nameOf(m.asset)).join('; ')+'.';
+   line.different=[...new Set([...line.different,...different.map(m=>m.asset.id)])];done+=skippedText(found.skipped);line.skipped=found.skipped.length;
   }
   sourceNote=clean.note(clean.own(sourceNote),{...line,type});
  }
@@ -337,7 +397,7 @@ async function recordEvidence(name,body,kind,confirmed){
 const privateFile=(path,range)=>request('/storage/v1/object/authenticated/'+bucket+'/'+pathFor(path),'GET',undefined,undefined,range);
 // What would stop this picture from being published, in plain words, and whether its file says it was made with AI.
 async function condition(a,blob){
- const ai=clean.saysAI(a.source_note)||await clean.declaresAI(new Uint8Array(await blob.arrayBuffer())).catch(()=>false);
+ const ai=clean.itself(a.source_note)||await clean.declaresAI(new Uint8Array(await blob.arrayBuffer())).catch(()=>false);
  try{return {ai,problem:window.RoseImageMetadata.inspect(await blob.arrayBuffer()).found.length?'This picture carries hidden details, so it cannot be published. Make a clean copy: your answers are kept, and this picture stays saved.'+(ai&&a.image_type!=='ai'?' The file says it was made or changed with AI, so the copy is recorded as AI.':''):''}}
  catch{return {ai,damaged:true,problem:'The stored picture is damaged, so it cannot be published. Import it again.'}}
 }
@@ -381,36 +441,40 @@ $('attach-form').onsubmit=e=>{e.preventDefault();const asset=view?.asset,campaig
  await recordEvidence('attach_asset',{p_campaign:campaign,p_asset:asset.id,p_evidence:evidence},'image',o=>o.asset_id===asset.id);draftReview=null;if(view?.asset.id===asset.id)clearView();spot($('artwork-title'));say('Reviewed image attached. Next: the ShopMy link if it is missing, then the combined review in Executive Command Center.')},e.currentTarget.querySelector('button'))};
 // For answers from the database: without one, the change may or may not have been saved.
 const unsure=e=>{if(e.stopped)throw e;throw uncertain(e)?Error('This was not confirmed as saved. Press Refresh to see what is recorded, then try again.'):Object.assign(Error(e.message),{refresh:true})};
+const together=group=>group.length?', also for '+(group.length===1?'the other record':'the '+group.length+' other records')+' of this picture':'';
 // Sends only what differs from the record as it was opened. The database refuses it if someone changed the record since.
 async function correct(a,blob){
- let extra='';const change={},text=$('fix-note').value.trim();
+ let extra='',group=[],different=[];const change={},text=$('fix-note').value.trim();
  // The line about the clean copy is not shown in the form and always stays.
- if(text!==clean.own(a.source_note).trim())change.note=clean.note(documented(text,'the source and authorized use'),{})+clean.added(a.source_note);
- if(change.note?.length>1500)throw Error('The note is too long. Shorten it a little.');
+ if(text!==clean.own(a.source_note).trim())change.note=clean.own(documented(text,'the source and authorized use'))+clean.added(a.source_note);
  if(a.kind==='campaign_image'){
   const type=picked('type-fix'),shown=picked('people-fix'),reference=shown==='none'?null:$('likeness-fix').value||null;
   if(view?.ai&&type!=='ai')throw Error(AI_ONLY);
-  if(type&&type!==a.image_type){extra=await mayBe(type,a,blob);change.image_type=type}
   if(shown&&shown!==a.people)change.people=shown;
   if(reference!==(a.reference_id||null)&&shown!=='none')change.reference=reference;
   if(change.people==='amanda'&&!reference)throw Error('Amanda is shown, so choose the authorized likeness reference');
+  if(type&&type!==a.image_type){
+   change.image_type=type;
+   if(type!=='ai'){
+    ({extra,group,different}=await mayBe(type,a,blob));
+    const note=clean.amend(a.source_note,{words:change.note===undefined?undefined:clean.own(change.note),different,drop:true});if(note!==a.source_note)change.note=note;
+   }
+  }
  }
  if(!Object.keys(change).length)throw Error('Nothing was changed, so nothing was saved.');
- const body={p_asset:a.id,p_seen:{note:a.source_note,image_type:a.image_type,people:a.people,reference:a.reference_id},p_change:change};
- let r=await rpc('correct_artwork',body).catch(unsure);
- if(r?.confirm?.length){
-  if(!window.confirm('This takes '+r.confirm.length+' published campaign'+(r.confirm.length===1?'':'s')+' off the website: '+links.hide(r.confirm.join(', '))+'.\n\nIt can be published again after a new review. Continue?'))throw Error('Nothing was changed.');
-  r=await rpc('correct_artwork',{...body,p_confirm_live:true}).catch(unsure);
- }
- return r?.changed!==true?'It was already recorded this way. Nothing was changed.':'Correction saved.'+(r.attach_again?' Next: open the artwork, look at it and attach it again. Then it needs a new combined review.':r.review_again?' Next: a new combined review in Executive Command Center.':'')+extra;
+ if(change.note?.length>1500)throw Error('The note is too long. Shorten it a little.');
+ const named=group.length?await agree(a,group,change.image_type):[];await correctGroup(a,group,change.image_type,different,named);
+ const r=await sendCorrection(a,change,named);
+ return r?.changed!==true?'It was already recorded this way. Nothing was changed.':'Correction saved'+together(group)+'.'+(r.attach_again?' Next: open the artwork, look at it and attach it again. Then it needs a new combined review.':r.review_again?' Next: a new combined review in Executive Command Center.':'')+extra;
 }
 $('type-form').onsubmit=e=>{e.preventDefault();const wanted=view,type=picked('type-fix');perform(async()=>{if(!wanted||view!==wanted)throw Error('Open the image again first');
  if(people){const message=await correct(wanted.asset,wanted.blob);clearView();spot($('artwork-title'));say(message);return}
  if(!type)throw Error('Choose how the image was made');
  if(wanted.ai&&type!=='ai')throw Error(AI_ONLY);
- const extra=await mayBe(type,wanted.asset,wanted.blob);
+ const {extra,group}=type==='ai'?{extra:'',group:[]}:await mayBe(type,wanted.asset,wanted.blob);
+ if(group.length){await agree(wanted.asset,group,type);await correctGroup(wanted.asset,group,type)}
  try{await rpc('set_image_type',{p_asset:wanted.asset.id,p_type:type})}catch(e){if(e.stopped)throw e;throw Error(uncertain(e)?'This was not confirmed as saved. Try again.':e.message)}
- clearView();spot($('artwork-title'));say('Image type recorded. View the image again to attach it.'+extra)},$('fix-save'))};
+ clearView();spot($('artwork-title'));say('Image type recorded'+together(group)+'. View the image again to attach it.'+extra)},$('fix-save'))};
 // The earlier record and file stay. The copy is new artwork with the same answers, so it needs its own look and review.
 $('clean-make').onclick=()=>{const wanted=view,campaign=chosen()?.id;perform(async()=>{
  if(!wanted||view!==wanted||wanted.asset.campaign_id!==campaign)throw Error('Open the image again first');
