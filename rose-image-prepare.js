@@ -296,7 +296,7 @@ async function prepare(file){
  }
  if(!made)throw Error('a clean copy could not be made and checked. Take a screenshot of the picture and choose that instead.',{cause:tried.join('; ')});
  if(!p)changes.push('converted to JPEG');
- return {file:new File([made],file.name||'picture',{type:made.type}),removed:p?[...p.kind].map(k=>kinds[k]):['camera or location details'],changes,ai,word,credentials};
+ return {file:new File([made],file.name||'picture',{type:made.type}),removed:p?[...p.kind].map(k=>kinds[k]):['camera or location details'],changes,ai,word,credentials,tried};
 }
 
 // ---- The line added to the private note of a clean copy. It keeps what was removed and what the file said about AI. ----
