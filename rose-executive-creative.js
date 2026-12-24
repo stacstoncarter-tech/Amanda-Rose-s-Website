@@ -123,12 +123,15 @@ const copyFor=a=>assets.find(x=>x.campaign_id===a.campaign_id&&x.source_revision
 // Each chosen file is prepared once: when it is chosen, and otherwise when it is saved.
 const ready=new WeakMap(),told=new WeakSet();
 function prepared(file){if(!ready.has(file)){const job=clean.prepare(file);ready.set(file,job);job.catch(()=>ready.delete(file))}return ready.get(file)}
-function fileNote(text,bad=false){$('file-note').textContent=text;$('file-note').className=bad?'warn':'muted'}
+const PREPARING='Preparing the picture…';
+// When the picture is ready the note grows and the answers below move by about one row. Until then they cannot be pressed,
+// so that a tap never lands on another answer.
+function fileNote(text,bad=false){for(const id of ['people','image-type'])$(id).disabled=text===PREPARING;$('file-note').textContent=text;$('file-note').className=bad?'warn':'muted'}
 // What the person should know before answering how the picture was made. A mention only suggests AI; the person decides.
 function hints(file,r){told.add(file);if(r.word)for(const i of document.querySelectorAll('input[name="image-type"]'))i.checked=i.value==='ai';return [r.word&&MENTIONS,r.credentials&&CREDENTIALS].filter(Boolean).join(' ')}
 async function chooseFile(){
  const file=$('image-file').files[0];onlyAI('image-type',false);if(!file){fileNote('');return}
- fileNote('Preparing the picture…');const current=()=>$('image-file').files[0]===file;
+ fileNote(PREPARING);const current=()=>$('image-file').files[0]===file;
  try{
   const r=await prepared(file);if(!current())return;
   if(r.ai)onlyAI('image-type',true);const hint=hints(file,r);

@@ -606,6 +606,7 @@ Cause: the check before publishing was right that the files carried more than th
 - IMPLEMENTED: only digital source types, generator settings and names in fields that programs fill in fix the answer to AI. A name elsewhere only selects it. Content credentials without a readable answer are mentioned and nothing is selected. More generators are known (Gemini, Grok, Ideogram, Leonardo, FLUX, "Edited with Google AI", "AI-generated").
 - IMPLEMENTED: a private photo is also found after its colour profile was lost. Pictures whose camera data announces another display size are prepared. Data behind the end of a colour profile is removed.
 - FOUND AND FIXED: the browser sometimes declines to decode a good large picture (`decode()` on GitHub's Chromium, 19 megapixels). The page then made a needlessly small copy or called the picture damaged. It now checks such a picture a second way. A picture that is drawn empty is an error, never "another picture".
+- FOUND AND FIXED: when a chosen picture was ready, the answers below its note moved by about one row, so a tap at that moment could choose another answer. They cannot be pressed until the picture is ready.
 - IMPLEMENTED: plainer words for the ShopMy link; corrections are folded below "Attach"; the review picture loads when the review is opened, and Approve stays off until it is shown.
 - TESTED locally as above, with a test for each item, at 390 and 1440 px.
 - DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 px with synthetic pictures. Not on a preview or a phone.
