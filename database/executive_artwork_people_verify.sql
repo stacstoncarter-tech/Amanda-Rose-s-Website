@@ -407,7 +407,7 @@ opsfn(sig,want,acl) as (values -- other functions the files in database/ create:
   ('rose_ops.review(text,integer,boolean,text)','ef4116a1367a4b8defe705403cd8c439','nnn'),
   ('rose_ops.submit(text,text,text,integer,text,text[])','dae0d448cd0ce6af52dfb3c384dd0ab6','nnn'),
   ('rose_image_admin()','9ab6a45c353ab3b826b9925ebd4785ca','nnn'),
-  ('rose_image_asset_guard()','a424cc288e8fa472ced7715a1752211e','nnn'),
+  ('rose_image_asset_guard()','9841cc0792b4f47f7e8a47cb704ca845','nnn'),
   ('rose_image_assign()','654656d88a99ed37cdb711d913a9944a','nnn'),
   ('rose_image_audit_guard()','0d9f7122f0e5db36dc981685bae796fb','nnn'),
   ('rose_image_authorize_reference(text,uuid,text,uuid,jsonb,text)','d8b3a9e066d0365289114c825ce745d2','nyn'),

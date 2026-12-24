@@ -598,7 +598,8 @@ create policy rose_image_worker_read on storage.objects for select to authentica
  and case when exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())) then false else public.rose_image_object_allowed(name,false) end);
 
 -- What the queue knows about a file: its path was given to a worker; a worker made it (or it is an exact copy); it is
--- test output; the caller holds its request now; and it was made with the authorized likeness. Apart from the trigger below, so that its lock limit stays here.
+-- test output; the caller holds its request now; and it was made with the authorized likeness.
+-- Apart from the trigger below, so that its lock limit stays here.
 create or replace function public.rose_image_file_facts(p_path text,p_etag text,p_size text,out issued boolean,out made boolean,out test boolean,out held boolean,out person boolean) language plpgsql stable security invoker set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$ begin
  issued:=exists(select 1 from public.rose_image_audit a where a.event='claimed' and a.detail->>'path'=p_path);
  made:=coalesce(public.rose_image_worker_copy(p_etag,p_size),false);
@@ -607,8 +608,8 @@ create or replace function public.rose_image_file_facts(p_path text,p_etag text,
  person:=exists(select 1 from public.rose_image_jobs j where j.subject='authorized_likeness' and j.asset_id is not null and j.result_md5=p_etag and j.result_size::text=p_size); end $$;
 -- Refuses test output as artwork, including a copy imported by hand; refuses a file a worker was given a path for
 -- unless it arrives through rose_image_complete; keeps every worker image, or exact copy of one, typed 'ai'; and
--- refuses one as a likeness, or as showing Amanda when it was made without her likeness. A copy that was edited, resized or saved again is a different file: only the reviewer
--- can catch that.
+-- refuses one as a likeness, or as showing Amanda when it was made without her likeness. A copy that was
+-- edited, resized or saved again is a different file: only the reviewer can catch that.
 -- When the queue cannot be read, a person's own photos and artwork are saved as if there were no queue. A row that
 -- says it comes from the worker, by its path or its note, is still held to 'ai' and cannot be added. An exact copy
 -- saved by hand under a new name goes unnoticed at that moment; image_generation_status.sql reports it afterwards.
@@ -628,7 +629,9 @@ declare etag text; bytes text; f record; moved boolean:=true; unread boolean:=fa
   if unread then raise exception 'The image queue cannot be read now, so this worker image was not saved. Try again later'; end if;
   raise exception 'This file belongs to an unfinished image request'; end if;
  if new.kind='campaign_image' and (((marked or f.issued) and new.image_type is distinct from 'ai') or (f.made and new.image_type in ('photo','layout'))) then raise exception 'This image was made with AI; its type cannot be changed'; end if;
- if new.people='amanda' and (marked or f.issued or f.made) and not f.person then raise exception 'This image was made with AI without any likeness of Amanda. If it shows a person, it cannot be used'; end if;
+ if new.people='amanda' and (marked or f.issued or f.made) and not f.person then
+  if unread then raise exception 'The image queue cannot be read now, so this answer was not saved. Try again later'; end if;
+  raise exception 'This image was made with AI without any likeness of Amanda. If it shows a person, it cannot be used'; end if;
  return new; end $$;
 drop trigger if exists rose_image_asset_source on public.rose_exec_assets;
 create trigger rose_image_asset_source before insert or update on public.rose_exec_assets for each row execute function public.rose_image_asset_guard();

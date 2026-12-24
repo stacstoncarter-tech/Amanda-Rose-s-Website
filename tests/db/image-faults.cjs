@@ -37,9 +37,11 @@ async function closed(s,healthy,reads){
  await no(put(s.path,art()),/row-level security/,STRANGER);if(!reads)await no(put(s.path,art()),/row-level security/,W);
  // A finished worker image keeps its type, and an unfinished one cannot be brought in by hand.
  for(const type of ['photo','layout'])await no(`select public.rose_exec_set_image_type('${s.draft}','${type}')`,/made with AI/);assert.equal(await ok(`select public.rose_exec_set_image_type('${s.draft}','ai')`),'ai');
- await no(correct(s.draft,{people:'amanda',reference:s.likeness}),/without any likeness of Amanda/);assert.equal(JSON.parse(await ok(correct(s.draft,{people:'none'}))).changed,true);
+ await no(correct(s.draft,{people:'amanda',reference:s.likeness}),healthy?/without any likeness of Amanda/:/without any likeness|queue cannot be read now/);assert.equal(JSON.parse(await ok(correct(s.draft,{people:'none'}))).changed,true);
  assert.throws(()=>db(`update rose_exec_assets set image_type=null where id='${s.draft}'`),/made with AI/);
  await no(register(s.leftPath,'campaign_image',s.c,s.likeness),healthy?/unfinished image request/:/queue cannot be read now/);
+ // A note that claims to come from the worker is not believed while the queue cannot say so.
+ if(!healthy)assert.throws(()=>db(`insert into rose_exec_assets(object_path,kind,campaign_id,source_revision,reference_id,source_note,created_by,image_type) values('campaigns/${s.c}/made-up.png','campaign_image','${s.c}',now(),'${s.likeness}','AI-generated image from the image worker. Synthetic claim','${ADMIN}','photo')`),/queue cannot be read now/);
  assert.throws(()=>db(`insert into rose_exec_assets(object_path,kind,source_note,created_by) values(${lit(s.leftPath)},'likeness','Synthetic image for this test only','${ADMIN}')`),/cannot be a reference photo/);
  assert.throws(()=>db(`insert into rose_exec_assets(object_path,kind,campaign_id,reference_id,source_note,created_by) values('generation-tests/x.png','campaign_image','${s.c}','${s.likeness}','Synthetic image for this test only','${ADMIN}')`),/Test pattern/);
 }
