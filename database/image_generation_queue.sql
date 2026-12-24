@@ -320,13 +320,16 @@ declare c public.rose_exec_campaigns; p public.shopping_offers; e public.rose_im
  people:=people and brands>0 and shops>0 and public.rose_image_reference_ok(person)
   and (e.kind is distinct from 'cloudflare' or coalesce((select l.likeness_transfer from public.rose_image_limits l where l.provider='cloudflare'),false));
  if coalesce(e.max_references,0)<(case when people then 2 else 1 end) then why:=why||'engine_references'::text; end if;
- -- Words from the shop must not bring a person into the picture. A text that mentions Amanda stops the request; a
- -- description that mentions any person, or wearing something, is left out.
+ -- Without the artwork update a draft could not be saved, so no call may be made.
+ if to_regprocedure('public.rose_exec_correct_artwork(uuid,jsonb,jsonb,boolean)') is null then why:=why||'artwork_update_missing'::text; end if;
+ -- Words from the shop must not bring a person into the picture. A text that mentions Amanda, or a name that describes a
+ -- person wearing the product, stops the request; a description that mentions any person is left out.
  txt:=public.rose_exec_plain_text(c.product->>'description');
  if (coalesce(c.product->>'name','')||' '||coalesce(txt,'')) ~* '\yamanda' then why:=why||'text_names_amanda'::text; end if;
+ if c.product->>'name' ~* '\y(wearing|worn|selfies?|influencers?|celebrit(y|ies))\y' then why:=why||'name_describes_person'::text; end if;
  if cardinality(why)>0 then return jsonb_build_object('allowed',false,'reasons',to_jsonb(why)); end if;
  -- Retailer text is data: shortened, without links, and placed before the rules so that the rules come last.
- if txt ~* '\y(she|he|her|his|model(s|ed)?|person|people|wom[ae]n|m[ae]n|lad(y|ies)|girls?|boys?|bab(y|ies)|child(ren)?|kids?|wear(s|ing)?|worn|faces?|hands?|body|bodies|skin|selfie|celebrit(y|ies)|influencers?)\y' then txt:=''; end if;
+ if txt ~* '\y(she|he|her|his|model(s|ed)?|person|people|wom[ae]n|m[ae]n|lad(y|ies)|girls?|boys?|bab(y|ies)|child(ren)?|kids?|wear(s|ing)?|worn|faces?|hands?|body|bodies|skin|selfies?|celebrit(y|ies)|influencers?|portraits?|brides?|mom|mum|mothers?|fathers?|daughters?|couples?|teens?|teenagers?|guys?|mannequins?)\y' then txt:=''; end if;
  txt:=left(regexp_replace(txt,'(https?://|www[.])[^ ]*','','gi'),300);
  return jsonb_build_object('allowed',true,'subject',case when people then 'authorized_likeness' else 'no_person' end,'engine',e.id,'likeness',case when people then person.asset_id end,
   'references',case when people then jsonb_build_array(product.id,person.id) else jsonb_build_array(product.id) end,

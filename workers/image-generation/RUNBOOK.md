@@ -67,7 +67,7 @@ If `pg_net` is false, turning it on is part of approval A.
 1. Take a backup and restore it somewhere, as in `EXECUTIVE_PUBLICATION_RUNBOOK.md`.
 2. Run `database/executive_artwork_people_verify.sql` with the confirmed codes. It must say `PASS`. Save the `RECORD` rows.
 3. Run `database/image_generation_queue.sql`, the whole file at once. It waits at most three seconds for a lock; if it says so, run it again.
-4. Run the verify file **from the same commit** again. It must still say `PASS`: that version knows the queue. The version released with the artwork update does not know the queue and shows `STOP` rows for its trigger and file rules. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
+4. Run the verify file **from the same commit** again. It must still say `PASS`: that version knows the queue. The version released with the artwork update does not know the queue: it shows two `STOP` rows, "triggers" and "No unsafe rule …", and 40 `REVIEW` rows for the queue's functions. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
 5. Run `database/image_generation_status.sql`. Expect `LOOK` for one reason only: no worker account yet. The engine is off.
 
 Two files check different things. Neither replaces the other, and an error message instead of a table counts as `STOP`:
@@ -81,8 +81,10 @@ Do not use these while the queue is applied; they answer for an earlier state:
 
 | File | Says |
 |---|---|
-| `executive_publication_verify.sql` | `STOP`, as it has since the artwork update |
-| `executive_artwork_people_preflight.sql` | `STOP`. Never apply or roll back the artwork file with the queue on top: roll the queue back first |
+| `executive_publication_verify.sql` | `STOP`. Since the artwork update: "Functions are the released versions", "No unknown functions", "No approval without a valid review" and "columns and constraints". With the queue also "triggers" and "No unsafe rule …" |
+| `executive_artwork_people_preflight.sql` | `STOP`, in the same six rows |
+
+Never roll back the artwork update with the queue on top. If it happened: no image is made (`artwork_update_missing`); run the queue's rollback, then `executive_artwork_people_preflight.sql` must say `PASS`.
 
 Nothing can be made yet.
 

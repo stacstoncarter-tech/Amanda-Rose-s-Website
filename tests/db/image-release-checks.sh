@@ -4,8 +4,12 @@
 source "$(dirname "${BASH_SOURCE[0]}")/rehearsal-lib.sh"; Q=database/image_generation_queue.sql; UQ=database/image_generation_queue_rollback.sql; d=${pre}_iq; make "$d"
 base "$d" $CORE $LEDGER; worker "$d" >/dev/null; psql -X -q -U postgres -d "$d" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1; confirm "$d"
 pause "$d"; editor "$d" $GATE; editor "$d" $REL; editor "$d" $PEOPLE >/dev/null; resume "$d"; worker "$d" >/dev/null; su_ "$d" -c "insert into cron.job_run_details(jobid,status,start_time) values(1,'succeeded',now())"
+stops(){ check "$d" "$1" | sed -nE 's/^STOP \| ([^|]*[^| ]) *\|.*/\1/p' | grep -v OVERALL | paste -sd';'; }
+old="Functions are the released versions;No unknown functions;No approval without a valid review"; col="Exactly as released: columns and constraints"
+for f in $POST $PEOPLEPRE; do same "without the queue: $(basename $f) says STOP, in the four rows of the artwork update" "$(stops $f)" "$old;$col"; done
 same 'the release alone passes' "$(overall "$d" $PEOPLEPOST)" PASS
 editor "$d" $Q; same 'with the queue it still passes, with the same confirmed codes' "$(overall "$d" $PEOPLEPOST)" PASS
+for f in $POST $PEOPLEPRE; do same "with the queue: $(basename $f) says STOP in the same rows and in two more" "$(stops $f)" "$old;Exactly as released: triggers;$col;No unsafe rule on products, administrators or stored files"; done
 # Every change is undone again. An unexpected or damaged part must never pass.
 file $PEOPLEPOST >"$tmp/post.sql"
 see(){ local out; out=$(su_ "$d" -F ' | ' <<<"begin; $1; set local role $OWNER; $(cat "$tmp/post.sql") rollback;" 2>&1); if grep -qE "^(STOP|REVIEW) \| OVERALL" <<<"$out"; then ok "noticed: $2"; else bad "noticed: $2" "$(head -5 <<<"$out")"; fi; }
@@ -20,4 +24,11 @@ see 'create policy rose_image_worker_more on storage.objects for delete to authe
 editor "$d" $UQ; same 'passes after an unused rollback' "$(overall "$d" $PEOPLEPOST)" PASS
 see "create policy rose_image_worker_read on storage.objects for select to authenticated using(bucket_id='rose-executive-assets')" 'a file rule left behind without the queue'
 editor "$d" $Q; su_ "$d" -c "insert into rose_image_audit(event) values('test')"; editor "$d" $UQ; same 'passes after a used rollback' "$(overall "$d" $PEOPLEPOST)" PASS
+# The wrong order. It is refused by the checks, no call can be made meanwhile, and the right order repairs it.
+right=$(shape "$d"); editor "$d" $Q; full=$(shape "$d")
+editor "$d" $PEOPLE >/dev/null; same 'the artwork file again, over the queue: nothing changes and the check passes' "$(shape "$d")/$(overall "$d" $PEOPLEPOST)" "$full/PASS"
+editor "$d" $UNPEOPLE >/dev/null; same 'the artwork update rolled back under the queue: both checks say STOP' "$(overall "$d" $POST)$(overall "$d" $PEOPLEPOST)" STOPSTOP
+same 'meanwhile no image is allowed for any campaign' "$(su_ "$d" -c "select count(*)>0 and bool_and(w->>'allowed'='false' and w->'reasons'?'artwork_update_missing') from (select public.rose_image_plan(id) w from rose_exec_campaigns where status<>'archived') x")" t
+editor "$d" $UQ; same 'the queue rolled back, too late: the artwork pre-flight passes' "$(overall "$d" $PEOPLEPRE)" PASS
+editor "$d" $PEOPLE >/dev/null; same 'the artwork update again: as before' "$(shape "$d")/$(overall "$d" $PEOPLEPOST)" "$right/PASS"
 finish

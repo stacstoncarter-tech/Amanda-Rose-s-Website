@@ -435,7 +435,7 @@ opsfn(sig,want,acl) as (values -- other functions the files in database/ create:
   ('rose_image_next_day(timestamp with time zone)','f4eb021ac7a5613830b2169daa36039f','nnn'),
   ('rose_image_object_allowed(text,boolean)','5655c61bce54f53807bbbce767f4c4c7','nyn'),
   ('rose_image_outlook(uuid)','cea7513c338586928a3b33f765bfcec5','nyn'),
-  ('rose_image_plan(uuid,text)','abb0a0dd89b01c499203db8e06a7d9c1','nnn'),
+  ('rose_image_plan(uuid,text)','31f82f8e54142483d19400404bc184fb','nnn'),
   ('rose_image_private_copy(text,text,text)','0c56b09c7e66c4eabcb7f5f602535dca','nnn'),
   ('rose_image_recover()','368d98d61f3fcb5f5a189a40f986490e','nnn'),
   ('rose_image_reference_ok(rose_image_references)','a874edd1190307f44e03e8945160e6c3','nnn'),

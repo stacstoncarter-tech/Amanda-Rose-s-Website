@@ -23,6 +23,6 @@ q(){ psql -X -q -At -v ON_ERROR_STOP=1 -d "$db" "$@"; }
 owner(){ PGOPTIONS="$PGOPTIONS -c role=rose_test_owner -c request.jwt.claim.sub=00000000-0000-4000-8000-00000000ad01" q "$@"; }
 createdb "$db"; q -f tests/db/supabase-stub.sql; q -f tests/db/release-roles.sql
 for f in admin_catalog scalable_catalog scalable_catalog_readonly; do owner -f "database/$f.sql"; done; owner -1 -f database/catalog_stored_search.sql
-for f in executive_agent executive_agent_assets executive_agent_mobile_capture executive_publication_gate executive_publication_release image_generation_queue; do owner -f "database/$f.sql"; done
+for f in executive_agent executive_agent_assets executive_agent_mobile_capture executive_publication_gate executive_publication_release executive_artwork_people image_generation_queue; do owner -f "database/$f.sql"; done
 q -c 'alter function rose_image_complete(uuid,text,jsonb) owner to postgres'
 node tests/db/image-live.cjs "$db" "${1:-}"

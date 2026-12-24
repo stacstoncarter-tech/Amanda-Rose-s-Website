@@ -155,7 +155,8 @@ const image=c=>JSON.parse(db(`select row_to_json(t) from rose_exec_tasks t where
  for(const t of ['Worn by a model in the city','Styled on a WOMAN','She loves it','Perfect for wearing daily','A smiling influencer']){const x=await prompt('Fixture scarf',t);assert.equal(x.o.allowed,true);assert.equal(x.o.subject,'no_person');assert(!x.text.includes(t));assert.match(x.text,/No people: no face/)}
  assert.match((await prompt('Fixture scarf','A soft teal scarf with fringe')).text,/A soft teal scarf with fringe/);
  for(const [n,t] of [['Amanda scarf','Soft'],['Fixture scarf',"Amanda's favourite"]])assert.deepEqual((await prompt(n,t)).o.reasons,['text_names_amanda']);
- pass('a shop text that mentions people is left out of the request, and one that names Amanda stops it');
+ assert.deepEqual((await prompt('Fixture scarf worn by an influencer','Soft')).o.reasons,['name_describes_person']);
+ pass('a shop text that mentions people is left out of the request; one that names Amanda, or a name that describes a wearer, stops it');
 
  // Links that hide the shop, endings that many shops share, and changing an answer.
  await rule('retailer','nordstrom.example',false,false);const saveRule=(kind,name,ai,people,lift='')=>`select public.rose_image_set_brand_rule('${kind}',${lit(name)},${ai},${people},${lit(NOTE)}${lift})`;
