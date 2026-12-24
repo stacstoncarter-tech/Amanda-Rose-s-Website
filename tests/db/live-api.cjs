@@ -26,7 +26,7 @@ function create(db){
   const req=route.request(),url=new URL(req.url()),p=decodeURIComponent(url.pathname),method=req.method(),who=req.headers().authorization?.startsWith('Bearer session-')?req.headers().authorization.slice(15):null;
   const send=(v,status=200,headers={})=>route.fulfill({status,headers:{...cors,...headers},contentType:'application/json',body:JSON.stringify(v??null)});
   if(method==='OPTIONS')return route.fulfill({status:200,headers:cors});
-  const name=p.split('/').pop(),key=p.includes('/storage/')?method:name;api.log.push(method+' '+p);const fault=api.fail[key]?.shift();if(fault==='offline')return route.abort('failed');
+  const name=p.split('/').pop(),key=p.includes('/storage/')?method:name;api.log.push(method+' '+p);const fault=api.fail[key]?.shift();if(fault==='offline')return route.abort('failed');if(fault==='error')return send({message:'Synthetic server error'},500);
   try{const answer=await (async()=>{
    if(p==='/auth/v1/user')return who?[{id:ADMINS[who],email:who+'@example.test'}]:[{message:'no'},401];
    if(p.startsWith('/auth/'))return [{}];

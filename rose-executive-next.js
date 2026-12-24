@@ -20,6 +20,7 @@ function artworkProblem(a,assets,approved=false){
  if(!readable(r.source_note))return 'The note saved with the likeness reference is too short to count as evidence. '+(newer?'Open the reference and correct its note.':'Save the reference again with a fuller note, then import the artwork again.');
  return r.disabled_at&&!approved?'The likeness reference of this artwork was disabled for new use. Open the artwork and choose another reference.':'';
 }
+const unavailable='The product expired, ended or was withdrawn, so this campaign cannot be reviewed or published. Correct the product in Shop Manager, then refresh.';
 // state: done, todo (someone has to act now), problem (recorded, but it cannot be used), waiting (another step is first).
 function explain(kind,{campaign:c,tasks,assets,gate}){
  const task=k=>tasks.find(t=>t.campaign_id===c.id&&t.kind===k),t=task(kind),done=t?.status==='done',say=(state,text)=>({state,text});
@@ -45,8 +46,12 @@ function explain(kind,{campaign:c,tasks,assets,gate}){
  }
  if(kind==='quality'){
   if(gate?.approved===true)return say('done','');
+  if(gate?.missing?.includes('product_unavailable'))return say('problem',unavailable);
   if(!['creative','copy','affiliate','image'].every(ok))return say('waiting','This comes after the steps above. Nothing is wrong here.');
+  if(!gate||gate.state==='unknown')return say('waiting','Whether this campaign is ready for review could not be verified. Refresh and try again.');
   if(gate?.state==='rejected')return say('todo','The last combined review was a rejection. Correct what it names, then review again in Executive Command Center.');
+  // Only the database decides that a review is possible. Any state not known here is never called ready.
+  if(!['review_required','review_outdated'].includes(gate.state))return say('waiting','Not ready for the combined review yet. Executive Command Center lists what is still needed.');
   return say('todo','Ready for the separate combined review. In Executive Command Center open “Review exact campaign evidence”.');
  }
  if(gate?.publication?.state==='live')return say('done','');
@@ -55,5 +60,5 @@ function explain(kind,{campaign:c,tasks,assets,gate}){
   :say('waiting',gate.state==='on_hold'?'Approved, but an administrator is holding this campaign.':'Approved. It can be published once the product itself is published and available in Shop Manager.');
 }
 const words={done:'Done',todo:'To do',problem:'Needs attention',waiting:'Waiting'};
-window.RoseCampaignNext=Object.freeze({explain,artworkProblem,readable,stale,people,words});
+window.RoseCampaignNext=Object.freeze({explain,artworkProblem,readable,stale,people,words,unavailable});
 })();
