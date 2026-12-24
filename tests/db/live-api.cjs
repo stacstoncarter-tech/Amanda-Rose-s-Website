@@ -19,7 +19,10 @@ function where(q){return [...q].filter(([k])=>!['select','order','limit','offset
 function create(db){
  const api={db,who:'one',files:new Map(),fail:{},log:[],types:new Map(),sql:text=>sql(db,text),as:(who,text)=>as(db,who,text)};
  const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'*'};
- api.handle=async(route)=>{
+ // Resolves when the page has had no request for a moment.
+ api.open=0;api.idle=async()=>{for(let calm=0;calm<4;){await new Promise(r=>setTimeout(r,50));calm=api.open?0:calm+1}};
+ api.handle=async route=>{api.open++;try{return await api.answer(route)}finally{api.open--}};
+ api.answer=async route=>{
   const req=route.request(),url=new URL(req.url()),p=decodeURIComponent(url.pathname),method=req.method(),who=req.headers().authorization?.startsWith('Bearer session-')?req.headers().authorization.slice(15):null;
   const send=(v,status=200,headers={})=>route.fulfill({status,headers:{...cors,...headers},contentType:'application/json',body:JSON.stringify(v??null)});
   if(method==='OPTIONS')return route.fulfill({status:200,headers:cors});

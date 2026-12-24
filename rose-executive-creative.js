@@ -289,6 +289,8 @@ for(const i of document.querySelectorAll('input[name="people"]'))i.onchange=show
 for(const i of document.querySelectorAll('input[name="people-fix"]'))i.onchange=fixPeople;
 $('image-evidence').oninput=()=>{if(view)draftReview={asset:view.asset.id,text:$('image-evidence').value}};
 $('attach-form').onsubmit=e=>{e.preventDefault();const asset=view?.asset,campaign=chosen()?.id,confirmed=$('image-confirm').checked,text=$('image-evidence').value;perform(async()=>{if(!asset||!confirmed||asset.campaign_id!==campaign)throw Error('Review the selected campaign image first');await recordEvidence('attach_asset',{p_campaign:campaign,p_asset:asset.id,p_evidence:documented(text,'your image review')},'image',o=>o.asset_id===asset.id);draftReview=null;if(view?.asset.id===asset.id)clearView();spot($('artwork-title'));say('Reviewed image attached. Next: the ShopMy link if it is missing, then the combined review in Executive Command Center.')},e.currentTarget.querySelector('button'))};
+// For answers from the database: without one, the change may or may not have been saved.
+const unsure=e=>{if(e.stopped)throw e;throw uncertain(e)?Error('This was not confirmed as saved. Press Refresh to see what is recorded, then try again.'):Object.assign(Error(e.message),{refresh:true})};
 // Sends only what differs from the record as it was opened. The database refuses it if someone changed the record since.
 async function correct(a){
  const change={},note=$('fix-note').value.trim();
@@ -302,16 +304,15 @@ async function correct(a){
  }
  if(!Object.keys(change).length)throw Error('Nothing was changed, so nothing was saved.');
  const body={p_asset:a.id,p_seen:{note:a.source_note,image_type:a.image_type,people:a.people,reference:a.reference_id},p_change:change};
- let r=await rpc('correct_artwork',body);
+ let r=await rpc('correct_artwork',body).catch(unsure);
  if(r?.confirm?.length){
   if(!window.confirm('This takes '+r.confirm.length+' published campaign'+(r.confirm.length===1?'':'s')+' off the website: '+links.hide(r.confirm.join(', '))+'.\n\nIt can be published again after a new review. Continue?'))throw Error('Nothing was changed.');
-  r=await rpc('correct_artwork',{...body,p_confirm_live:true});
+  r=await rpc('correct_artwork',{...body,p_confirm_live:true}).catch(unsure);
  }
  return r?.changed!==true?'It was already recorded this way. Nothing was changed.':'Correction saved.'+(r.attach_again?' Next: open the artwork, look at it and attach it again. Then it needs a new combined review.':r.review_again?' Next: a new combined review in Executive Command Center.':'');
 }
-const unsure=e=>{if(e.stopped)throw e;throw uncertain(e)?Error('This was not confirmed as saved. Press Refresh to see what is recorded, then try again.'):Object.assign(Error(e.message),{refresh:true})};
 $('type-form').onsubmit=e=>{e.preventDefault();const wanted=view,type=picked('type-fix');perform(async()=>{if(!wanted||view!==wanted)throw Error('Open the image again first');
- if(people){const message=await correct(wanted.asset).catch(unsure);clearView();spot($('artwork-title'));say(message);return}
+ if(people){const message=await correct(wanted.asset);clearView();spot($('artwork-title'));say(message);return}
  if(!type)throw Error('Choose how the image was made');
  try{await rpc('set_image_type',{p_asset:wanted.asset.id,p_type:type})}catch(e){if(e.stopped)throw e;throw Error(uncertain(e)?'This was not confirmed as saved. Try again.':e.message)}
  clearView();spot($('artwork-title'));say('Image type recorded. View the image again to attach it.')},$('fix-save'))};
