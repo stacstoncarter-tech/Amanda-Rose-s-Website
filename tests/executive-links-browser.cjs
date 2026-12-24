@@ -1,7 +1,7 @@
 // Private photo links typed into any saved field are never sent, stored, logged or shown again, and what
 // Creative Production needs, stores and sends about references. Every link and record here is synthetic.
 // SITE_ROOT can point at another copy of the site, to show what an earlier version did.
-const {launch,fileList}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList,variant,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(process.env.SITE_ROOT||path.join(__dirname,'..')),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
 const served=[],server=http.createServer((req,res)=>{served.push(req.url);const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const SECRET='BEARERFAKE',album='https://www.icloud.com/sharedalbum/#'+SECRET;
@@ -39,7 +39,7 @@ async function open(browser,name,width,state={}){
   if(p.endsWith('/rose_offer_catalog'))return ok([]);
   if(p.endsWith('/rose_exec_campaigns'))return ok([{id:cid,product_id:user,product:s.product,status:'blocked',created_at:rev}]);
   if(p.endsWith('/rose_exec_tasks'))return ok([task('creative','done',{shots:['Full look']}),task('copy','done',{caption:'QA caption'}),task('affiliate','done',{url:'https://go.shopmy.us/p/TEST-FIXTURE',...s.output}),task('image','blocked')]);
-  if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
+  if(p.endsWith('/rose_exec_assets')){const old=noPeople(new URL(req.url()));if(old)return ok(old,400)}if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
   if(p.endsWith('/rose_exec_release_problems'))return ok({files:[],next:null});
   if(p.endsWith('/rose_exec_publication_queue'))return ok([{campaign_id:cid,ready:false,approved:false,state:'review_required',missing:[],fingerprint:fp,review:s.review||null,preview:{product_id:user,name:'QA Blazer Dress',retailer_url:'https://example.com/test',affiliate_url:'https://go.shopmy.us/p/TEST-FIXTURE',caption:'QA caption',image_type:'ai',artwork_path:'campaigns/'+cid+'/art.png'}}]);
   return ok({message:'Unexpected mocked request '+p},404);
@@ -67,7 +67,7 @@ async function requirements(browser,width){
  t.s.assets=[];const saved=await reference('likeness');await page.waitForFunction(()=>!document.querySelector('#image-form button').disabled);
  assert.deepEqual(Object.keys(saved).sort(),['p_campaign','p_kind','p_note','p_path','p_reference']);assert.equal(saved.p_note,note);assert.match(saved.p_path,/^references\/[0-9a-f-]{36}\.png$/);
  const upload=t.writes.filter(w=>w.path.startsWith('/storage/'));assert.equal(upload.length,2);assert(upload[1].body.equals(png),'the chosen file is stored unchanged');assert(!t.sent.join('\n').includes('private-file-name'),'the file name must not be sent');
- await page.selectOption('#likeness',{index:1});await page.locator('#image-file').setInputFiles({...file('art.png'),buffer:Buffer.concat([png,Buffer.from('artwork')])});await page.locator('#image-note').fill(note);await page.check('#image-type [value=photo]');
+ await page.check('#people [value=amanda]');await page.selectOption('#likeness',{index:1});await page.locator('#image-file').setInputFiles({...file('art.png'),buffer:variant(png,'artwork')});await page.locator('#image-note').fill(note);await page.check('#image-type [value=photo]');
  const imported=await t.saves(()=>button.click(),'/rose_exec_register_asset');assert.equal(imported.p_reference,t.s.assets[0].id);assert.equal(imported.p_kind,'campaign_image');
  const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#packet').click()]),brief=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
  assert.deepEqual(Object.keys(brief),['campaign_id','product','creative_brief','caption','authorized_reference_ids','instructions']);assert.deepEqual(brief.authorized_reference_ids,[t.s.assets[0].id]);assert(!JSON.stringify(brief).includes('references/'));assert(!JSON.stringify(brief).includes(note));
@@ -81,7 +81,7 @@ async function creative(browser,width){
   await page.locator('#reference-file').setInputFiles(file('a.png'));await page.locator('#reference-note').fill(text);await page.locator('#reference-confirm').check();await t.refused('reference source note',kind,()=>page.locator('#reference-form button').click());
   if(!await page.locator('#attach-form').isVisible()){await page.locator('#artwork button').first().click();await page.locator('#attach-form').waitFor()}
   await page.locator('#image-evidence').fill(text);await page.locator('#image-confirm').check();await t.refused('image review evidence',kind,()=>page.locator('#attach-form button').click());
-  await page.selectOption('#likeness','likeness-1');await page.locator('#image-file').setInputFiles(file('a.png'));await page.locator('#image-note').fill(text);await page.check('#image-type [value=ai]');await t.refused('artwork provenance',kind,()=>page.locator('#image-form button').click());
+  await page.check('#people [value=amanda]');await page.selectOption('#likeness','likeness-1');await page.locator('#image-file').setInputFiles(file('a.png'));await page.locator('#image-note').fill(text);await page.check('#image-type [value=ai]');await t.refused('artwork provenance',kind,()=>page.locator('#image-form button').click());
   await page.locator('#affiliate-url').fill('https://go.shopmy.us/p/TEST-FIXTURE');await page.locator('#affiliate-note').fill(text);await page.locator('#affiliate-confirm').check();await t.refused('ShopMy evidence',kind,()=>page.locator('#affiliate-form button').click());
   await page.locator('#affiliate-url').fill('https://go.shopmy.us/p/x?u='+encodeURIComponent(link));await page.locator('#affiliate-note').fill(note);await page.locator('#affiliate-confirm').check();await t.refused('ShopMy address',kind,()=>page.locator('#affiliate-form button').click());
  }

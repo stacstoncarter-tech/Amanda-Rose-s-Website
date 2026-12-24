@@ -1,4 +1,4 @@
-const {launch,fileList}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList,variant,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/executive-creative.html';const browser=await launch();try{
@@ -21,7 +21,7 @@ for(const width of [390,1440]){
   if(p.endsWith('/rose_exec_campaigns'))return ok(campaigns);
   if(p.endsWith('/rose_exec_tasks')){const kind=new URL(req.url()).searchParams.get('kind');return ok(tasks.filter(t=>!kind||'eq.'+t.kind===kind))}
   if(p.endsWith('/rose_exec_publication_queue')){assert.deepEqual(req.postDataJSON(),{p_campaigns:[cid]});return ok([{campaign_id:cid,ready:false,approved:false,state:'incomplete',missing:[]}])}
-  if(p.endsWith('/rose_exec_assets'))return ok(assets);
+  if(p.endsWith('/rose_exec_assets')){const old=noPeople(new URL(req.url()));if(old)return ok(old,400)}if(p.endsWith('/rose_exec_assets'))return ok(assets);
   if(p==='/storage/v1/object/list/rose-executive-assets')return ok(fileList(objects));
   if(p.startsWith('/storage/v1/object/rose-executive-assets/')&&method==='DELETE'){const name=decodeURIComponent(p.split('/rose-executive-assets/')[1]);assert(!assets.some(a=>a.object_path===name));objects.delete(name);calls.push('orphan-delete');return ok({message:'Successfully deleted'})}
   if(p.startsWith('/storage/v1/object/rose-executive-assets/')&&method==='POST'){
@@ -38,8 +38,8 @@ for(const width of [390,1440]){
    const b=req.postDataJSON(),f=hit('register');if(f==='down')return ok({message:'unavailable'},503);if(f==='reject')return ok({message:'Catalog revision changed; refresh the campaign before adding evidence'},400);assert(objects.has(b.p_path));const known=assets.find(a=>a.object_path===b.p_path);if(known)return ok(known.id);const a={id:String(assets.length+1),object_path:b.p_path,kind:b.p_kind,campaign_id:b.p_campaign,reference_id:b.p_reference,source_revision:b.p_campaign?rev:null,source_note:b.p_note,created_at:rev};assets.push(a);if(f==='lost')return route.abort('failed');return ok(a.id);
   }
   if(p.endsWith('/rose_exec_set_image_type')){const b=req.postDataJSON(),f=hit('type');if(f==='down')return ok({message:'unavailable'},503);if(f==='missing')return ok({code:'PGRST202',message:'Could not find the function'},404);const a=assets.find(a=>a.id===b.p_asset);assert.equal(a.kind,'campaign_image');a.image_type=b.p_type;typed.push(b.p_type);if(f==='lost')return route.abort('failed');return ok(b.p_type)}
-  if(p.endsWith('/rose_exec_attach_asset')){const b=req.postDataJSON();assert.equal(b.p_campaign,cid);if(hit('attach')==='reject')return ok({message:'Catalog revision changed; refresh the campaign before adding evidence'},400);assert.equal(b.p_asset,'2');assert(b.p_evidence.length>=20);tasks[2].status='done';tasks[2].output={asset_id:b.p_asset};calls.push('attach-image');if(hit('attach-reply')==='lost')return route.abort('failed');return ok(null)}
-  if(p.endsWith('/rose_exec_attach_affiliate')){const b=req.postDataJSON();assert.equal(b.p_campaign,cid);assert.equal(b.p_url,'https://go.shopmy.us/p/TEST-FIXTURE');tasks[1].status='done';tasks[1].output={url:b.p_url};calls.push('attach-affiliate');return ok(null)}
+  if(p.endsWith('/rose_exec_attach_asset')){const b=req.postDataJSON();assert.equal(b.p_campaign,cid);if(hit('attach')==='reject')return ok({message:'Catalog revision changed; refresh the campaign before adding evidence'},400);assert.equal(b.p_asset,'2');assert(b.p_evidence.length>=20);tasks[2].status='done';tasks[2].output={asset_id:b.p_asset,evidence:b.p_evidence};calls.push('attach-image');if(hit('attach-reply')==='lost')return route.abort('failed');return ok(null)}
+  if(p.endsWith('/rose_exec_attach_affiliate')){const b=req.postDataJSON();assert.equal(b.p_campaign,cid);assert.equal(b.p_url,'https://go.shopmy.us/p/TEST-FIXTURE');tasks[1].status='done';tasks[1].output={url:b.p_url,evidence:b.p_evidence};calls.push('attach-affiliate');return ok(null)}
   return ok({message:'Unexpected mocked request '+p},404);
  });
  await page.goto(url);assert.equal(await page.locator('#workspace').isVisible(),false);
@@ -48,7 +48,7 @@ for(const width of [390,1440]){
  assert(await page.locator('#image-form button').isDisabled());
  const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=20;c.height=20;const x=c.getContext('2d');x.fillStyle='red';x.fillRect(0,0,20,20);return c.toDataURL('image/png').split(',')[1]});
  const file={name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')};
- const art={...file,buffer:Buffer.concat([file.buffer,Buffer.from('artwork')])};
+ const art={...file,buffer:variant(file.buffer,'artwork')};
  const status=t=>page.waitForFunction(t=>document.querySelector('#status').textContent.includes(t),t,{timeout:8000}).catch(async()=>{throw Error('Expected status "'+t+'", saw "'+await page.locator('#status').textContent()+'"')});
  await page.locator('#reference-file').setInputFiles({name:'broken.png',mimeType:'image/png',buffer:Buffer.from('not an image')});await page.locator('#reference-note').fill('Synthetic image authorization for test only');await page.locator('#reference-confirm').check();await page.locator('#reference-form button').click();await status('“broken.png” was not saved: the image is damaged');assert.equal(calls.length,0);assert.equal(await page.locator('#reference-note').inputValue(),'Synthetic image authorization for test only');
  // A shared-album link in a note is refused before anything is uploaded.
@@ -59,7 +59,7 @@ for(const width of [390,1440]){
  faults.put=['lost'];faults.register=['lost'];
  await page.locator('#reference-file').setInputFiles(file);await page.locator('#reference-note').fill('Synthetic image authorization from owner@icloud.com');await page.locator('#reference-confirm').check();await page.locator('#reference-form button').click();
  await page.locator('#references article').waitFor();assert.equal(calls.length,1);assert.equal(objects.size,1);assert.equal(assets.length,1);
- await page.selectOption('#likeness','1');await page.locator('#image-file').setInputFiles(art);await page.locator('#image-note').fill('Synthetic image exported for test only');
+ await page.check('#people [value=amanda]');await page.selectOption('#likeness','1');await page.locator('#image-file').setInputFiles(art);await page.locator('#image-note').fill('Synthetic image exported for test only');
  // There is no default type, and nothing is sent without one.
  assert.equal(await page.locator('#image-type input:checked').count(),0);assert.match(await page.locator('#image-type').innerText(),/any part was made or changed with AI, choose AI/);await page.locator('#image-form button').click();assert.equal(calls.length,1);assert.equal(await page.locator('#image-type input:invalid').count(),3);await page.evaluate(()=>document.querySelector('#image-form').noValidate=true);await page.locator('#image-form button').click();await status('Choose how the image was made');assert.equal(calls.length,1);
  await page.check('#image-type [value=photo]');// Total outage: entries stay, and pressing save again resumes the same object.
@@ -69,7 +69,7 @@ for(const width of [390,1440]){
  faults.type=['lost'];await page.locator('#image-form button').click();
  await page.locator('#artwork article').waitFor();assert.equal(calls.length,2);assert.equal(objects.size,2);assert.equal(assets.length,2);assert.equal(tasks[2].status,'blocked');assert.equal(await page.locator('#handoff li').count(),6);assert.match(await page.locator('#next-step').textContent(),/caption|ShopMy/);
  // Definitive rejection removes the unregistered object.
- faults.put=[];faults.register=['reject'];await page.selectOption('#likeness','1');await page.locator('#image-file').setInputFiles(art);await page.locator('#image-note').fill('Synthetic rejected revision for test only');await page.check('#image-type [value=ai]');await page.locator('#image-form button').click();await status('unregistered upload was removed');assert.equal(objects.size,2);assert.deepEqual(calls.splice(2),['binary-upload','orphan-delete']);
+ faults.put=[];faults.register=['reject'];await page.check('#people [value=amanda]');await page.selectOption('#likeness','1');await page.locator('#image-file').setInputFiles(art);await page.locator('#image-note').fill('Synthetic rejected revision for test only');await page.check('#image-type [value=ai]');await page.locator('#image-form button').click();await status('unregistered upload was removed');assert.equal(objects.size,2);assert.deepEqual(calls.splice(2),['binary-upload','orphan-delete']);
  await page.locator('#artwork button').click();await page.locator('#viewer').waitFor();await page.waitForFunction(()=>document.querySelector('#preview').naturalWidth===20);
  assert.match(await page.locator('#artwork article').innerText(),/Image type: Real photo/);assert.match(await page.locator('#type-now').innerText(),/^Image type: Real photo/);assert.equal(await page.locator('#type-form input:checked').count(),0);
  // Artwork saved before types existed can be viewed but not attached until its type is recorded.
@@ -113,9 +113,9 @@ for(const width of [390,1440]){
  await page.goto(url+'?code=unsolicited');await settled('expired or opened');await locked();assert.equal(exchanges,0);
  await ask();await locked();
  await page.goto(url+'?code=not-admin');await settled('administrator access is not authorized');await locked();
- admin=true;await ask();await page.goto(url+'?code=approved');await page.locator('#workspace').waitFor();assert.equal(page.url(),url);
+ admin=true;await ask();await page.goto(url+'?code=approved');await page.locator('#workspace').waitFor();assert.equal(page.url(),url);await page.waitForLoadState('networkidle');
  down=true;privateReads=0;await page.reload();await settled('session was kept');await locked();
- down=false;await page.reload();await page.locator('#workspace').waitFor();
+ down=false;await page.reload();await page.locator('#workspace').waitFor();await page.waitForLoadState('networkidle');
  admin=false;privateReads=0;await page.reload();await page.waitForFunction(()=>document.querySelector('#mode').textContent==='Sign in required');await locked();assert.equal(await page.evaluate(()=>localStorage.getItem('rose_admin_session_v1')),null);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
  console.log('PASS '+width+'px email link: unsolicited and non-admin rejected, approved PKCE callback, outage keeps session but stays locked, revoked admin removed');await ctx.close();
