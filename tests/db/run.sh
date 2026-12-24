@@ -22,6 +22,9 @@ before=$(shape)
 probe OPEN 'before gate (documents the defect)'
 q -f database/executive_publication_gate.sql
 gated=$(shape)
+# Statistics collected while these tables are nearly empty make lookups 15 times slower and the hardening test take
+# minutes (as in artwork-people.sh). The tests' own time limits stay as they are.
+q -c "do \$\$ declare t text; begin foreach t in array array['campaigns','tasks','assets','reviews','events'] loop execute format('alter table public.rose_exec_%I set (autovacuum_enabled=false)',t); end loop; end \$\$; alter table public.shopping_offers set (autovacuum_enabled=false)"
 probe CLOSED 'after gate'
 { echo 'begin;'; cat tests/executive-agent.sql; echo; echo 'rollback;'; } | q | grep '^PASS'
 runtest tests/executive-assets.sql
