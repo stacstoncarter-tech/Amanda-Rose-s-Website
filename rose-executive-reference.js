@@ -4,7 +4,7 @@
 // artwork that was saved as AI before. Compares what the pictures look like, not their bytes: a copy without hidden data
 // or colour profile, turned upright, saved again or made smaller is still found. A cropped, edited or recoloured one is
 // not, so the reviewer remains the real safeguard. This runs in the browser; the database does not enforce it.
-const folder='references',page=1000,{views,alike,couldBe,size,saysAI,twinOnly}=window.RoseImagePrepare;
+const folder='references',page=1000,{views,alike,couldBe,size,saysAI,itself,twinOnly}=window.RoseImagePrepare;
 // Saved files never change, so each is loaded once. Only in memory, and emptied on every lock.
 const seen=new Map(),shapes=new Map();
 let round=0;
@@ -76,8 +76,9 @@ async function matches(blob,own,{list,...options}){
 async function savedAI(blob,{rows,except,...options}){
  const all=[];for(let offset=0;;offset+=page){const next=await rows(offset);if(!Array.isArray(next))throw Error('Unexpected artwork list');all.push(...next);if(next.length<page)break}
  const ai=all.filter(a=>a.kind==='campaign_image'&&a.id!==except&&(saysAI(a.source_note)||a.image_type==='ai'&&!twinOnly(a.source_note))),skipped=[];
- for(const said of [true,false]){
-  const some=ai.filter(a=>saysAI(a.source_note)===said),hit=await find(blob,some.map(a=>({path:a.object_path,size:NaN})),{...options,broken:e=>skipped.push(some.find(a=>a.object_path===e.path))});
+ // First the ones whose own file said so, then their copies, then what only a person said.
+ for(const [said,own] of [[true,true],[true,false],[false,false]]){
+  const some=ai.filter(a=>saysAI(a.source_note)===said&&itself(a.source_note)===own),hit=await find(blob,some.map(a=>({path:a.object_path,size:NaN})),{...options,broken:e=>skipped.push(some.find(a=>a.object_path===e.path))});
   if(hit)return {asset:some.find(a=>a.object_path===hit.path),said,skipped:[]};
  }
  return {asset:null,said:false,skipped};

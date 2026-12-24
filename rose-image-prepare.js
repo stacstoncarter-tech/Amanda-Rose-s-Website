@@ -197,7 +197,7 @@ function size(bytes){
 const CELLS=64,PER=16;
 async function load(blob){
  const img=new Image(),url=URL.createObjectURL(blob);
- try{img.src=url;await img.decode();if(!img.naturalWidth)throw 0;return img}catch{throw damaged()}finally{setTimeout(()=>URL.revokeObjectURL(url),0)}
+ try{img.src=url;await img.decode();if(!img.naturalWidth)throw 0;return img}catch(e){throw Object.assign(damaged(),{cause:e})}finally{setTimeout(()=>URL.revokeObjectURL(url),0)}
 }
 function look(img){
  const side=CELLS*PER,c=document.createElement('canvas');c.width=c.height=side;const x=c.getContext('2d',{willReadFrequently:true});
@@ -218,6 +218,7 @@ async function views(blob){
 }
 const shape=(w,h)=>Math.log(w/h),sameShape=(a,b)=>Math.abs(a-b)<.015;
 const turns=[(x,y)=>[x,y],(x,y)=>[63-x,y],(x,y)=>[63-x,63-y],(x,y)=>[x,63-y],(x,y)=>[y,x],(x,y)=>[y,63-x],(x,y)=>[63-y,63-x],(x,y)=>[63-y,x]];
+const apart=(a,b)=>{let sum=0,most=0;a.cells.forEach((v,i)=>{const d=Math.abs(v-b.cells[i]);sum+=d;most=Math.max(most,d)});return 'differs by '+(sum/a.cells.length).toFixed(1)+', at most '+most.toFixed(0)};
 // The same picture, whatever its size, compression or hidden data. anyTurn: also when one was turned or mirrored.
 function alike(a,b,anyTurn=false){
  const one=shape(a.width,a.height),two=shape(b.width,b.height);
@@ -259,13 +260,16 @@ async function prepare(file){
  const {ai,word,credentials}=await marks(b,p),changes=[];
  // The file's own size, upright. Camera data can make the browser announce another one.
  const real=o=>!p?[original.width,original.height]:o>4?[p.height,p.width]:[p.width,p.height],[width,height]=real(1);
+ // Why each attempt was turned down. Only for developers: it is never shown.
+ const tried=[];
  const good=async(bytes,type,size)=>{
   if(!bytes||bytes.length>LIMIT)return null;
   const {type:is,found}=scope.RoseImageMetadata.inspect(bytes.slice().buffer);if(is!==type||found.length)return null;
   const blob=new Blob([bytes],{type}),now=await picture(blob);
-  return now.width===size[0]&&now.height===size[1]&&alike(original,now)?blob:null;
+  if(now.width===size[0]&&now.height===size[1]&&alike(original,now))return blob;
+  tried.push(now.width+'x'+now.height+' for '+size.join('x')+' '+apart(original,now));return null;
  };
- const attempt=async run=>{try{return await run()}catch{return null}};
+ const attempt=async run=>{try{return await run()}catch(e){tried.push(String(e?.message||e)+(e?.cause?' '+e.cause:''));return null}};
  let made=null,turn=1;
  // How the browser shows the original decides, in case it does not follow the recorded orientation.
  const ways=p&&p.turn>1?[p.turn,1]:[1],type=!p?'image/jpeg':p.type==='image/jpeg'?'image/jpeg':'image/png';
@@ -290,7 +294,7 @@ async function prepare(file){
   const steps=as==='image/png'?[1,.75,.56,.42,.3,.2].map(s=>[s]):[...(p?.type===as?[]:[[1,.95]]),[1,.9],[1,.82],[fits,.9],[.75*fits,.9],[.56*fits,.9],[.42*fits,.88]];
   search:for(const o of ways)for(const [scale,quality] of steps){made=await drawn(o,scale,as,quality);if(made){turn=o;if(scale<1)changes.push('made smaller to fit');else if(p&&as===p.type)changes.push('compressed to fit');if(p&&as!==p.type)changes.push('saved as JPEG to fit');if(o>1)changes.push('turned upright');break search}}
  }
- if(!made)throw Error('a clean copy could not be made and checked. Take a screenshot of the picture and choose that instead.');
+ if(!made)throw Error('a clean copy could not be made and checked. Take a screenshot of the picture and choose that instead.',{cause:tried.join('; ')});
  if(!p)changes.push('converted to JPEG');
  return {file:new File([made],file.name||'picture',{type:made.type}),removed:p?[...p.kind].map(k=>kinds[k]):['camera or location details'],changes,ai,word,credentials};
 }
@@ -307,7 +311,7 @@ function note(text,{removed=[],changes=[],ai=false,of='',word=false,credentials=
  return (text.length+extra.length>1500?text.slice(0,1499-extra.length).trimEnd()+'…':text)+extra;
 }
 const own=text=>String(text||'').replace(line,''),added=text=>line.exec(String(text||''))?.[0]||'';
-const saysAI=text=>[AI,TWIN_SAID].some(t=>added(text).includes(t)),twinOnly=text=>added(text).includes(TWIN),copyOf=(text,id)=>added(text).includes('[Clean copy of '+id.slice(0,8)+'.');
-const api=Object.freeze({strip,size,declaresAI,marks,prepare,picture,views,alike,couldBe,note,own,added,saysAI,twinOnly,copyOf});
+const saysAI=text=>[AI,TWIN_SAID].some(t=>added(text).includes(t)),itself=text=>added(text).includes(AI),twinOnly=text=>added(text).includes(TWIN),copyOf=(text,id)=>added(text).includes('[Clean copy of '+id.slice(0,8)+'.');
+const api=Object.freeze({strip,size,declaresAI,marks,prepare,picture,views,alike,couldBe,note,own,added,saysAI,itself,twinOnly,copyOf});
 scope.RoseImagePrepare=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
