@@ -41,7 +41,7 @@ for(const width of [390,1440]){
  // Recovery after a product edit is on the campaign itself and says what must be added again.
  const again=panel.getByRole('button',{name:'Assign to executive again'});assert.equal(await again.count(),0);
  for(const [missing,why] of [[['campaign','product'],/campaign was closed/],[['product'],/product changed after/]]){reassign=missing;await reload();assert.match(await panel.innerText(),why);assert.match(await panel.innerText(),/artwork and ShopMy evidence will not carry over/)}
- assert.equal(await panel.locator('.reassign a').getAttribute('href'),'executive-creative.html');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
+ assert.match(await panel.locator('.reassign a').getAttribute('href'),/#campaign=[0-9a-f-]{36}$/);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
  await again.click();await page.waitForFunction(()=>/Assigned again\. Now add the artwork/.test(document.querySelector('#status').textContent));await again.waitFor({state:'detached'});assert.equal(enqueued,1);
  gate='on_hold';backend.campaigns[0].status='ready';await reload();assert.equal(await badge.innerText(),'unverified');assert.match(await panel.innerText(),/held by an administrator/);backend.campaigns[0].status='blocked';
  gate='review_required';await reload();await panel.locator('summary').click();const approve=panel.getByRole('button',{name:'Approve campaign'}),note='Synthetic combined review for test only';

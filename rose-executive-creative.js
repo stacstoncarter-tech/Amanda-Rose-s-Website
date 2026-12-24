@@ -321,7 +321,7 @@ async function openAsset(a,message=''){
 }
 // Shows saved artwork straight away, so looking at it and attaching it is the next thing on the screen.
 async function lead(message){
- const path=savedPath;say(message);let notice='';
+ const path=savedPath;let notice='';
  try{notice=await refresh()}catch(e){if(e.stopped)throw e;say(message+' The list could not be refreshed: '+e.message);return}
  const a=assets.find(x=>x.object_path===path&&x.campaign_id===chosen()?.id);
  if(a)await openAsset(a,message+notice).catch(e=>{if(e.stopped)throw e;say(message+notice+' Open it under “Imported artwork”.')});else say(message+notice);

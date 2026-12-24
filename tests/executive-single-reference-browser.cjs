@@ -56,16 +56,19 @@ async function admin(browser,width,s,who){
   await one.artwork(first,file('a.png','a'));await one.artwork(second,file('b.png','b'));
   const two=await admin(browser,width,s,'two');await two.artwork(second,file('c.png','c'));
   s.revision[first]='2026-12-21T12:00:00Z';await two.page.locator('#refresh').click();await two.page.selectOption('#campaign',first);await two.page.getByText('Stale product revision').waitFor();
-  await two.artwork(first,file('d.png','d'));const latest=two.page.locator('#artwork article').filter({hasText:'not attached yet'});await latest.waitFor();await latest.getByRole('button').click();await two.page.locator('#image-evidence').fill('Synthetic review of the new artwork');await two.page.locator('#image-confirm').check();await two.page.locator('#attach-form button').click();
+  await two.artwork(first,file('d.png','d'));await two.page.locator('#attach-form').waitFor();await two.page.locator('#image-evidence').fill('Synthetic review of the new artwork');await two.page.locator('#image-confirm').check();await two.page.locator('#attach-form button').click();
   await two.page.waitForFunction(()=>/Reviewed image attached/.test(document.querySelector('#status').textContent));assert.deepEqual(s.attached,[s.assets.at(-1).id]);
-  assert.deepEqual(s.kept(),[kept]);assert(s.objects.get(kept).equals(png));assert.equal(s.assets.filter(a=>a.reference_id===s.likeness()[0].id).length,4);assert(!s.reads.includes(kept),'the likeness was downloaded although nobody opened it');
+  assert.deepEqual(s.kept(),[kept]);assert(s.objects.get(kept).equals(png));assert.equal(s.assets.filter(a=>a.reference_id===s.likeness()[0].id).length,4);
+  // Loaded once per page to compare it with the artwork, never for each picture again.
+  assert.equal(s.reads.filter(n=>n===kept).length,2);
   console.log('PASS '+width+'px one likeness, lost replies, two campaigns, second administrator, product edit: one file, uploaded once');
   await two.close();
   // Size: exactly 10 MB is accepted; one byte more, or an empty file, sends nothing.
-  // Artwork that carries hidden data is refused before anything is uploaded; a private reference may keep it.
-  const uploads=s.objects.size;await one.artwork(first,{...file('gps.png'),buffer:Buffer.concat([png,Buffer.from('hidden')])},'could reveal private details if published');assert.equal(s.objects.size,uploads);
-  console.log('PASS '+width+'px artwork with hidden data is refused before upload, in plain words');
+  // Hidden data never reaches the saved artwork; a private reference may keep it.
+  const plain=variant(png,'plain');await one.artwork(first,{...file('gps.png'),buffer:Buffer.concat([plain,Buffer.from('hidden')])});assert(s.objects.get(s.assets.at(-1).object_path).equals(plain));assert.match(s.assets.at(-1).source_note,/ \[Clean copy\. Removed: extra pictures or data\.\]$/);
+  console.log('PASS '+width+'px artwork with hidden data is saved as a clean copy');
   const before=s.objects.size;await one.open();await one.reference(sized(limit+1),'the limit is 10 MB');await one.reference({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)},'the file is empty');assert.equal(s.objects.size,before);
+  // Appended bytes do not change the picture, so later comparisons still find it.
   await one.reference(sized(limit));assert.equal(s.objects.size,before+1);assert.equal(s.objects.get(s.kept()[1]).length,limit);
   console.log('PASS '+width+'px size limit is 10,485,760 bytes per file');
   // Documented behaviour, not protection: the page does not recognise a photo that is already saved.
@@ -74,14 +77,14 @@ async function admin(browser,width,s,who){
   s.lose={refused:2};await one.reference(file('new.png','new'),'press save again to finish');assert.equal(s.kept().length,4);await one.reference(file('new.png','new'));assert.equal(s.kept().length,4);assert.equal(s.likeness().length,4);
   s.lose={refused:2};await one.reference(file('late.png','late'),'press save again to finish');await one.open();await one.reference(file('late.png','late'));assert.equal(s.kept().length,6);assert.equal(s.likeness().length,5);
   console.log('PASS '+width+'px documented limits: saving again after success stores another copy; a reload during an interrupted save leaves a spare file');
-  // An exact copy of any private reference is refused as artwork, and so is anything that cannot be compared.
+  // The same picture as any private reference is refused as artwork, and so is anything that cannot be compared.
   await one.reference(file('pose.png','pose photo'),undefined,'pose');const stored=s.objects.size,twin=file('twin.png','POSE PHOTO');s.reads.length=0;
-  for(const [f,says] of [[file('likeness.png'),'identical to a private reference photo'],[file('pose.png','pose photo'),'identical to a private reference photo']])await one.artwork(second,f,says);
-  for(const broken of ['list','refused','read']){s.broken=broken;await one.artwork(second,twin,'could not be compared');assert.equal(await one.page.locator('#image-note').inputValue(),'Synthetic artwork made with the saved likeness')}
+  for(const [f,says] of [[file('likeness.png'),'same picture as a private reference photo'],[file('pose.png','pose photo'),'same picture as a private reference photo'],[{...file('likeness.png'),buffer:Buffer.concat([png,Buffer.from('other bytes')])},'same picture as a private reference photo']])await one.artwork(second,f,says);
+  for(const broken of ['list','refused','read']){s.broken=broken;if(broken==='read')await one.open();await one.artwork(second,twin,'could not be compared');assert.equal(await one.page.locator('#image-note').inputValue(),'Synthetic artwork made with the saved likeness')}
   if(process.env.SHOT_DIR)await one.page.screenshot({path:path.join(process.env.SHOT_DIR,'reference-refused-'+width+'.png')});
   s.broken='';assert.equal(s.objects.size,stored);assert(!s.assets.some(a=>a.campaign_id===second&&s.objects.get(a.object_path).equals(png)));
-  await one.artwork(second,twin);assert.equal(s.objects.size,stored+1);s.reads.length=0;await one.artwork(second,file('other.png','finished artwork'));assert.deepEqual(s.reads,[],'references are only downloaded when the size is the same');
-  console.log('PASS '+width+'px artwork identical to a likeness or pose, or that cannot be compared, is refused before upload; other artwork is saved');
+  await one.artwork(second,twin);assert.equal(s.objects.size,stored+1);s.reads.length=0;await one.artwork(second,file('other.png','finished artwork'));assert.deepEqual(s.reads.filter(n=>n.startsWith('references/')),[],'references are loaded once');
+  console.log('PASS '+width+'px artwork showing the same picture as a likeness or pose, or that cannot be compared, is refused before upload; other artwork is saved');
   await one.close();
  }
 }finally{await browser.close();server.close()}})().catch(e=>{console.error(e);server.close();process.exitCode=1});
