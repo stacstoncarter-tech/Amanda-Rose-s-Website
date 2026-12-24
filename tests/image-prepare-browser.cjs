@@ -87,6 +87,8 @@ const pass=t=>console.log('PASS '+t),SECRET=/SECRET|GPS|Exif|http:\/\/ns|8BIM|ju
  {const edited=await page.evaluate(async b=>{const i=new Image();i.src=URL.createObjectURL(fileOf(b));await i.decode();const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;const x=c.getContext('2d');x.drawImage(i,0,0);x.fillStyle='#0a0';x.fillRect(450,300,120,160);return back(await new Promise(r=>c.toBlob(r,'image/jpeg',.95)))},photo.toString('base64'));assert.equal((await store({a:photo},Buffer.from(edited,'base64'))).found,false)}
  pass('a private photo with camera data is found when it is cleaned, turned, resized, saved again or without its colour profile; other pictures are not refused');
  assert.match((await store({a:raw},art,{broken:true})).error,/not complete/);
+ // If the browser draws nothing, that is an error, not a different picture.
+ await page.evaluate(()=>{const real=CanvasRenderingContext2D.prototype.drawImage;window.restore=()=>{CanvasRenderingContext2D.prototype.drawImage=real};CanvasRenderingContext2D.prototype.drawImage=()=>{}});assert.match((await store({a:raw},art)).error,/damaged/);await page.evaluate(()=>restore());
  // Many references: other shapes need only their first part, and nothing is loaded twice.
  const others={};for(let i=0;i<30;i++)others['o'+i]=await draw(500,200+(i%2)*10,'image/jpeg',.8,i+5);others.a=photo;
  let r=await store(others,art,{head:true,keep:true});assert.deepEqual([r.found,r.reads,r.heads],[false,1,30+1]);r=await store(others,art,{head:true,keep:true});assert.deepEqual([r.found,r.reads,r.heads],[false,0,0]);r=await store(others,others.o7,{head:true});assert.equal(r.found,true);

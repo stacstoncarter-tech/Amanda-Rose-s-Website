@@ -208,8 +208,10 @@ async function load(blob){
 function look(img){
  const side=CELLS*PER,c=document.createElement('canvas');c.width=c.height=side;const x=c.getContext('2d',{willReadFrequently:true});
  x.imageSmoothingQuality='high';x.drawImage(img,0,0,side,side);
- const d=x.getImageData(0,0,side,side).data,cells=new Float32Array(CELLS*CELLS*3);let opaque=true;
- for(let i=0;i<side*side;i++){const a=d[i*4+3]/255,at=((i/side|0)>>4)*CELLS+((i%side)>>4);if(a<1)opaque=false;for(let k=0;k<3;k++)cells[at*3+k]+=(d[i*4+k]*a+255*(1-a))/(PER*PER)}
+ const d=x.getImageData(0,0,side,side).data,cells=new Float32Array(CELLS*CELLS*3);let opaque=true,drawn=false;
+ for(let i=0;i<side*side;i++){const a=d[i*4+3]/255,at=((i/side|0)>>4)*CELLS+((i%side)>>4);if(a<1)opaque=false;if(a)drawn=true;for(let k=0;k<3;k++)cells[at*3+k]+=(d[i*4+k]*a+255*(1-a))/(PER*PER)}
+ // Nothing was drawn, so nothing can be compared: never take that for a different picture.
+ if(!drawn)throw damaged();
  return {width:img.naturalWidth,height:img.naturalHeight,cells,opaque};
 }
 const picture=async blob=>look(await load(blob));
