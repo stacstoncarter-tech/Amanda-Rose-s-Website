@@ -20,6 +20,8 @@ for(const width of [390,1440]){
   if(p.endsWith('/rose_exec_settings')){if(method==='PATCH')Object.assign(backend.settings,body);return ok([backend.settings])}
   if(p.endsWith('/rose_exec_agents'))return ok(backend.agents);
   if(p.endsWith('/rose_exec_campaigns'))return ok(backend.campaigns);
+  // The list is not needed for a review; the one record under review is.
+  if(p.endsWith('/rose_exec_assets'))return ok(u.searchParams.has('object_path')?[{id:'art',kind:'campaign_image',source_note:'Synthetic artwork note, agreed [Compared. A person compared it with saved AI picture 1a2b3c4d: different pictures.]',object_path:u.searchParams.get('object_path').slice(3)}]:[]);
   if(p.endsWith('/rose_exec_tasks'))return ok(backend.tasks);
   if(p.endsWith('/rose_exec_events'))return ok(backend.events);
   if(p.endsWith('/rose_exec_enqueue')){assert.deepEqual(body,{p_product:id});if(reassign){enqueued++;gate='incomplete';reassign=null}if(!backend.campaigns.length)backend.campaigns.push({id:cid,product_id:id,product:{name:'QA Blazer Dress'},status:'queued',created_at:new Date().toISOString()});return ok(cid)}
@@ -48,6 +50,7 @@ for(const width of [390,1440]){
  assert(await approve.isDisabled());await page.waitForFunction(()=>/could not be loaded/.test(document.querySelector('#status').textContent));assert(await approve.isDisabled());
  await panel.getByRole('button',{name:'Load the picture'}).click();await panel.locator('img').waitFor();
  await panel.locator('textarea').fill(note);await approve.click();await page.waitForFunction(()=>/Confirm every check/.test(document.querySelector('#status').textContent));assert.equal(reviews.length,0);
+ assert.match(await panel.innerText(),/A person looked at both pictures and answered “Different pictures” for record 1a2b3c4d\. Check that this is right/);
  for(const c of await panel.locator('input[type=checkbox]').all())await c.check();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
  gate='review_outdated';await approve.click();await page.waitForFunction(()=>/changed since/.test(document.querySelector('#status').textContent));assert.equal(reviews.length,0);

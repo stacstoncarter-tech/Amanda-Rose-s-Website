@@ -89,6 +89,8 @@ const pass=t=>console.log('PASS '+t),SECRET=/SECRET|GPS|Exif|http:\/\/ns|8BIM|ju
  assert.match((await store({a:raw},art,{broken:true})).error,/not complete/);
  // If the browser draws nothing, that is an error, not a different picture.
  await page.evaluate(()=>{const real=CanvasRenderingContext2D.prototype.drawImage;window.restore=()=>{CanvasRenderingContext2D.prototype.drawImage=real};CanvasRenderingContext2D.prototype.drawImage=()=>{}});assert.match((await store({a:raw},art)).error,/damaged/);await page.evaluate(()=>restore());
+ // The second look, without the profile or display size, may fail on its own. That is an error as well.
+ {const wide=f.intoJpeg(photo,f.icc());assert.equal((await store({a:wide},art)).found,false);await page.evaluate(()=>{const real=HTMLImageElement.prototype.decode,bitmap=window.createImageBitmap;let n=0;window.restore=()=>{HTMLImageElement.prototype.decode=real;window.createImageBitmap=bitmap};window.createImageBitmap=async()=>{throw new DOMException('no room')};HTMLImageElement.prototype.decode=async function(){if(++n===3)throw new DOMException('declined');return real.call(this)}});assert.match((await store({a:wide},art)).error||'found nothing',/damaged/);await page.evaluate(()=>restore())}
  // Many references: other shapes need only their first part, and nothing is loaded twice.
  const others={};for(let i=0;i<30;i++)others['o'+i]=await draw(500,200+(i%2)*10,'image/jpeg',.8,i+5);others.a=photo;
  let r=await store(others,art,{head:true,keep:true});assert.deepEqual([r.found,r.reads,r.heads],[false,1,30+1]);r=await store(others,art,{head:true,keep:true});assert.deepEqual([r.found,r.reads,r.heads],[false,0,0]);r=await store(others,others.o7,{head:true});assert.equal(r.found,true);

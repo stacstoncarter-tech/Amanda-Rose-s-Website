@@ -611,4 +611,14 @@ Cause: the check before publishing was right that the files carried more than th
 - TESTED locally as above, with a test for each item, at 390 and 1440 px.
 - DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 px with synthetic pictures. Not on a preview or a phone.
 - LIMITS: the comparison with AI artwork finds the same picture, not a cropped or edited one. A real photo that differs from its AI-edited version only in tiny details is treated as the same picture and recorded as AI.
+
+### After the second QA round — 2026-12-24
+
+- FOUND AND FIXED: two records of the same picture that were AI only because people said so refused each other's correction for ever. FOUND AND FIXED: a real photo could be locked as AI because of the file of a different, similar picture.
+- IMPLEMENTED: when artwork looks like saved AI artwork, a person sees both pictures side by side and answers "Same picture" or "Different pictures", at import, in corrections and at publishing. "Different" keeps the own answer, is written into the private note with the record it was compared with, ends an approval, is shown in the combined review, and is not asked again for that pair. "Same" as a file that said AI stays AI. "Same" where only people said AI corrects all these records after one question that names live campaigns. No answer changes nothing. Private photos have no such way out.
+- IMPLEMENTED: a saved AI file whose size differs from Storage's list, or that is not in the list, counts as unreadable. A failed second look at a picture is an error, never "another picture". Publishing asks about AI artwork that could not be compared before anything is public.
+- TESTED locally, synthetic data, Chromium, PostgreSQL 16 with the Supabase stub: both ways into the deadlock, two administrators, lost replies, with and without the artwork database update, on the real pages and real SQL at 390 and 1440 px (`tests/db/artwork-clean.cjs`), and the existing suites.
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. Not on a preview or a phone.
+- LIMITS: without `database/executive_artwork_people.sql` a saved note cannot be changed, so "Different pictures" can only be recorded at import; the page says so. Records of one picture are corrected one after another, not in one database step; if it stops halfway, it says where, and saving again finishes it.
+- KNOWN, not changed in this round: the list of generator names is not complete, so other AI programs may go unnoticed; pictures whose camera data announces a display size with another shape may not be compared well; about 100 saved pictures of the same shape make the comparison slow.
 - Independent QA pending.
