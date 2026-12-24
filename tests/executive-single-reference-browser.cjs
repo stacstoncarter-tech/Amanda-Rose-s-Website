@@ -1,10 +1,10 @@
 // One saved likeness through the real Creative Production page: two administrators, two campaigns, a product
 // edit, lost replies, a second save and the size limit. One shared synthetic backend; no real image or link.
-const {launch,fileList}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList,variant}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64'),limit=10485760;
-const file=(name,extra='')=>({name,mimeType:'image/png',buffer:Buffer.concat([png,Buffer.from(extra)])}),sized=n=>({name:'large.png',mimeType:'image/png',buffer:Buffer.concat([png,Buffer.alloc(n-png.length)])});
+const file=(name,extra='')=>({name,mimeType:'image/png',buffer:extra?variant(png,extra):png}),sized=n=>({name:'large.png',mimeType:'image/png',buffer:Buffer.concat([png,Buffer.alloc(n-png.length)])});
 const first='123e4567-e89b-12d3-a456-426614174001',second='123e4567-e89b-12d3-a456-426614174002',note='Synthetic likeness: owner agreed to creative use';
 function backend(){
  const s={objects:new Map(),assets:[],attached:[],revision:{[first]:'2026-12-20T12:00:00Z',[second]:'2026-12-20T12:00:00Z'},lose:{},reads:[]};
@@ -23,6 +23,7 @@ async function admin(browser,width,s,who){
   if(p.endsWith('/rose_exec_tasks'))return ok([first,second].flatMap(id=>['creative','image'].map(kind=>({campaign_id:id,kind,status:'blocked',reason:''}))));
   if(p.endsWith('/rose_exec_publication_queue'))return ok([]);
   if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
+  if(p.endsWith('/rpc/rose_private_image_lookup')){assert.equal(req.postDataJSON().p_hashes[0].length,64);return s.library==='down'?ok({message:'busy'},503):s.library==='odd'?ok({}):s.library?ok([{status:s.library,stored:true}]):ok({code:'PGRST202',message:'Could not find the function'},404)}
   if(p.includes('/object/list/'))return s.broken==='list'?route.abort('failed'):s.broken==='refused'?ok({message:'no'},403):ok(fileList(s.objects));
   const name=decodeURIComponent(p.split('/rose-executive-assets/')[1]||'');
   if(name&&method==='GET'){s.reads.push(name);if(s.broken==='read'&&name.startsWith('references/'))return ok({message:'boom'},500);return route.fulfill({status:200,contentType:'image/png',headers,body:s.objects.get(name)})}
@@ -43,12 +44,12 @@ async function admin(browser,width,s,who){
   async close(){assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);await ctx.close()}};
 }
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await launch();try{
- // The two file pickers take one file each, and only this script writes to the private bucket.
+ // The two file pickers take one file each, and only this script and the Private Image Library, which copies one chosen reference, write to the private bucket.
  const pickers=fs.readFileSync(path.join(root,'executive-creative.html'),'utf8').match(/<input[^>]*type="file"[^>]*>/g);assert.equal(pickers.length,2);assert(!pickers.some(x=>/\b(multiple|webkitdirectory)\b/.test(x)));
  assert(!/type="file"/.test(fs.readFileSync(path.join(root,'executive.html'),'utf8')));
- const users=fs.readdirSync(root).filter(f=>/\.(js|html)$/.test(f)&&fs.readFileSync(path.join(root,f),'utf8').includes('rose-executive-assets'));assert.deepEqual(users.sort(),['rose-executive-creative.js','rose-executive.js']);
+ const users=fs.readdirSync(root).filter(f=>/\.(js|html)$/.test(f)&&fs.readFileSync(path.join(root,f),'utf8').includes('rose-executive-assets'));assert.deepEqual(users.sort(),['rose-executive-creative.js','rose-executive.js','rose-image-library.js']);
  assert.deepEqual(fs.readFileSync(path.join(root,'rose-executive.js'),'utf8').match(/[\w/]*rose-executive-assets/g),['/storage/v1/object/authenticated/rose-executive-assets','/storage/v1/object/list/rose-executive-assets'],'the Command Center only reads the private bucket');
- console.log('PASS no page has a bulk upload; one script writes to the private bucket, one file at a time');
+ console.log('PASS these pages have no bulk upload; only two known scripts write to the reference bucket, one file at a time');
  for(const width of [390,1440]){
   const s=backend(),one=await admin(browser,width,s,'one');
   // Both replies are lost: still one file and one record.
@@ -62,9 +63,17 @@ async function admin(browser,width,s,who){
   console.log('PASS '+width+'px one likeness, lost replies, two campaigns, second administrator, product edit: one file, uploaded once');
   await two.close();
   // Size: exactly 10 MB is accepted; one byte more, or an empty file, sends nothing.
+  // Artwork that carries hidden data is refused before anything is uploaded; a private reference may keep it.
+  const uploads=s.objects.size;await one.artwork(first,{...file('gps.png'),buffer:Buffer.concat([png,Buffer.from('hidden')])},'could reveal private details if published');assert.equal(s.objects.size,uploads);
+  console.log('PASS '+width+'px artwork with hidden data is refused before upload, in plain words');
   const before=s.objects.size;await one.open();await one.reference(sized(limit+1),'the limit is 10 MB');await one.reference({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)},'the file is empty');assert.equal(s.objects.size,before);
   await one.reference(sized(limit));assert.equal(s.objects.size,before+1);assert.equal(s.objects.get(s.kept()[1]).length,limit);
   console.log('PASS '+width+'px size limit is 10,485,760 bytes per file');
+  // A photo from the Private Image Library becomes a reference only there. If that cannot be checked, nothing is sent.
+  const had=s.objects.size;s.library='pending';await one.reference(file('known.png','known'),'it is in the Private Image Library');s.library='deleted';await one.reference(file('known.png','known'),'it was deleted from the Private Image Library');s.library='odd';await one.reference(file('known.png','known'),'could not be checked');s.library='down';await one.reference(file('known.png','known'),'could not be checked');s.library=null;assert.equal(s.objects.size,had);
+  // A reference removed there is no longer offered.
+  s.assets.push({id:'gone',object_path:'revoked/gone',kind:'likeness',source_note:'Synthetic removed reference',created_at:new Date().toISOString()});await one.open();assert.equal(await one.page.getByText('Synthetic removed reference').count(),0);s.assets.pop();await one.open();
+  console.log('PASS '+width+'px library photos are refused here and removed references are not offered');
   // Documented behaviour, not protection: the page does not recognise a photo that is already saved.
   await one.reference(file('likeness.png'));assert.equal(s.likeness().length,3);assert(s.objects.get(s.kept()[2]).equals(png));await one.listed();
   // An interrupted save resumes with the same file while the page stays open. After a reload it starts again, and the first file stays behind unregistered.

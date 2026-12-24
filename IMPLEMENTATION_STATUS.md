@@ -562,3 +562,26 @@ Root cause: Save schedule, Remove scheduling and dragging in the publishing cale
 - DEPLOYED: no. VISUALLY VERIFIED: local desktop browser with synthetic items only.
 - NOT TESTED: Supabase, a phone, Safari, GitHub CI, and the Playwright browser suites (not run; none of them opens this page).
 - NOT COVERED: the database function `rose_advance_schedule_rules()` also publishes recurring drafts. Its fix is separate and has not been applied, so do not add repeat rules until it is.
+
+## Private image upload and library — 2026-12-23 (branch claude/private-image-library)
+
+Outcome: an administrator can record private photos in batches, sort them, and turn one chosen photo into a private likeness or pose reference. Guide: `PRIVATE_IMAGE_LIBRARY.md`.
+
+- IMPLEMENTED: the uploader from PR #22 restored; previews-only storage as the default, unchanged originals as the other setting; batch names and counts; videos listed and set aside; album links refused. New library page and `database/private_image_library.sql`: filters, thumbnails, duplicates, tags, who is in the photo, promotion through the released registration function, removal that names and takes down live campaigns. Creative Production hides removed references and refuses a reference upload of a photo that is in the library.
+- TESTED locally, PostgreSQL 16 with the Supabase stub and Chromium at 390 and 1440 px, made-up pictures: `tests/private-image-intake.sh`, `tests/private-image-library.sh` (including the released campaign tests with both files installed, and two administrators at once), `tests/image-library-browser.cjs` (both pages against the real SQL, including deletion and importing again), `tests/bulk-*`, all Node tests, the site check and the Creative Production browser tests.
+- IMPLEMENTED: permanent deletion of one or many photos, resumable after an interruption, leaving only a checksum mark; imports without any picture; an offer to delete the picture when a photo is marked as a child or other people.
+- DEPLOYED: no. The SQL is not applied, so the pages cannot work yet and nothing links to them.
+- VISUALLY VERIFIED: local Chromium screenshots with made-up pictures only.
+- NOT TESTED: live Supabase, Safari and iPhone, real HEIC photos, real iCloud ZIP files or ZIPs over 4 GB, PostgreSQL 17 (CI only), and independent QA of the library.
+- KNOWN LIMITS: checksums are made in the browser; "Amanda alone" is a person's statement; the refusal in Creative Production is only in the page, because a database rule would need a trigger that the released health check reports as STOP; earlier database backups still hold deleted records.
+- FOUND, not changed: the campaign pre-flight row "Bulk image intake is not installed" says PASS when this intake is installed, because it looks for other names (`database/executive_publication_preflight.sql`).
+- NEXT: independent QA, then the owner decides where originals are kept.
+
+## First campaign fixes — 2026-12-23 (branch claude/first-campaign-fixes)
+
+Found by acceptance testing of the released version. No database change.
+
+- IMPLEMENTED: Shop Manager records today's date when a price or currency changes; before, the new price kept the old date and shoppers saw it. Creative Production no longer asks for an untrue statement when the image is a product photo without Amanda, and it asks about permission to use the image. Artwork with location, camera or other hidden data is refused at import; before, only publishing refused it, after the review.
+- TESTED locally, synthetic data: the Shop Manager form, and the Creative Production, single reference, links, session, publishing and image type browser suites at 390 and 1440 px, and all Node tests. Test pictures with bytes after the image were replaced by clean ones.
+- DEPLOYED: no. Independent QA pending.
+- FOUND, not changed: if the campaign photo is also the shop picture, shoppers see it twice. A ShopMy link to another product is accepted, so a person must open it. Saving an unchanged price keeps its earlier date.

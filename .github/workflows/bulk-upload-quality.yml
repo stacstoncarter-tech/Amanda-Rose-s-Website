@@ -1,0 +1,70 @@
+name: Private image upload checks
+on:
+  pull_request:
+    paths:
+      - 'bulk-upload.html'
+      - 'rose-bulk-upload.*'
+      - 'image-library.html'
+      - 'rose-image-*'
+      - 'rose-executive-links.js'
+      - 'rose-admin-session.js'
+      - 'rose-executive.css'
+      - 'database/private_image_*.sql'
+      - 'database/executive_*.sql'
+      - 'tests/bulk-*'
+      - 'tests/private-image-*'
+      - 'tests/image-library-browser.cjs'
+      - 'tests/db/**'
+      - '.github/workflows/bulk-upload-quality.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'bulk-upload.html'
+      - 'rose-bulk-upload.*'
+      - 'image-library.html'
+      - 'rose-image-*'
+      - 'rose-executive-links.js'
+      - 'rose-admin-session.js'
+      - 'rose-executive.css'
+      - 'database/private_image_*.sql'
+      - 'database/executive_*.sql'
+      - 'tests/bulk-*'
+      - 'tests/private-image-*'
+      - 'tests/image-library-browser.cjs'
+      - 'tests/db/**'
+      - '.github/workflows/bulk-upload-quality.yml'
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: PGURL=postgres://postgres@127.0.0.1:5432 bash tests/private-image-intake.sh
+      - run: PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres bash tests/private-image-library.sh
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - run: PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres node tests/image-library-browser.cjs
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - run: node --test tests/bulk-intake.test.cjs
+      - run: node tests/bulk-upload-browser.cjs

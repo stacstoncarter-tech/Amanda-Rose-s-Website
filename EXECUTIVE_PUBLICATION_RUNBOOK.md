@@ -2,7 +2,7 @@
 
 For the person with production access. It covers `database/executive_publication_gate.sql` and `database/executive_publication_release.sql`. Status: rehearsed locally only, NOT APPLIED to production. A deployment or an owner decision is never implied by a PASS here.
 
-Do not apply `database/private_image_intake.sql`. It is not part of this release.
+Do not apply `database/private_image_intake.sql`. It is not part of this release. For adding it later, see `PRIVATE_IMAGE_LIBRARY.md`.
 
 ## Running a file in the Supabase SQL editor
 

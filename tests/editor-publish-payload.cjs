@@ -27,7 +27,12 @@ const server=http.createServer((q,r)=>{const f=path.join(root,new URL(q.url,'htt
  const field=n=>page.locator('#save').locator('xpath=ancestor::form').locator('[name='+n+']').first();
  await field('name').fill('EDITOR manual');await field('category').selectOption('fashion');await field('url').fill('https://shop.example.com/m');await field('status').selectOption('draft');drafts.manual={...base,...await save()};ids.manual='00000000-0000-4000-8000-00000000e009';
  const publish={};for(const [k,id] of Object.entries(ids)){await page.locator('.offer[data-offer-id="'+id+'"] button',{hasText:'Edit'}).click();await page.waitForFunction(n=>document.querySelector('#save').closest('form').elements.name.value===n,drafts[k].name);await field('status').selectOption('published');publish[k]=await save();assert.equal(publish[k].status,'published')}
- const got={drafts,publish};
+ const recorded=JSON.parse(JSON.stringify(publish));
+ // The recorded price date stays with the recorded price: a new price or currency gets today's date.
+ const edit=async(price,currency)=>{const id=ids.mobile,row=rows.find(x=>x.id===id);await page.locator('.offer[data-offer-id="'+id+'"] button',{hasText:'Edit'}).click();await page.waitForFunction(n=>document.querySelector('#save').closest('form').elements.name.value===n,row.name);await field('price').fill(price);await field('currency').fill(currency);const saved=(await save()).catalog;return [saved.imported_price,saved.import_price_checked_at]};
+ assert.deepEqual(await edit('10','USD'),['10',at]);assert.deepEqual(await edit('10','CAD'),['10','<saved now>']);
+ rows.find(x=>x.id===ids.mobile).catalog.import_price_checked_at=at;assert.deepEqual(await edit('79.00','CAD'),['79.00','<saved now>']);
+ const got={drafts,publish:recorded};
  if(process.argv.includes('--update')){fs.writeFileSync(file,JSON.stringify(got,null,1)+'\n');console.log('UPDATED '+file)}
  else{assert.deepEqual(JSON.parse(JSON.stringify(got)),JSON.parse(fs.readFileSync(file)));console.log('PASS: real Shop Manager publish payloads match the database test fixture ('+Object.keys(publish).join(', ')+')')}
 }finally{await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1;server.close()});
