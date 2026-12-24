@@ -62,7 +62,12 @@ file(){ sed "s/^with confirmed(code) as (values ('')/with confirmed(code) as (va
 raw(){ PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" own "$1" -F ' | ' -f "$2" 2>&1; }
 # First line of a check file: OVERALL and its result. Always run read only.
 check(){ file "$2" | PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" own "$1" -F ' | ' -f - 2>&1; }
-overall(){ check "$1" "$2" | head -1 | cut -d'|' -f1-1 | tr -d ' '; }
+# PostgreSQL's own cleanup (autovacuum) may be working on a table just then, and the file rightly says WAIT, "run this
+# again". Only then is it run again, once the cleanup has gone; a WAIT for any other session or reason stands.
+overall(){ local out n; for n in 1 2 3 4 5 6 7 8 9 10; do out=$(check "$1" "$2"); grep -q '^WAIT | Tables are not in use' <<<"$out" || break
+  [ "$(su_ "$1" -c "select count(*) from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid() and backend_type='client backend'")" = 0 ] || break
+  su_ "$1" -c "do \$\$ begin for i in 1..100 loop perform pg_stat_clear_snapshot(); exit when not exists(select 1 from pg_stat_activity where datname=current_database() and backend_type='autovacuum worker'); perform pg_sleep(.05); end loop; end \$\$"; done
+ head -1 <<<"$out" | cut -d'|' -f1-1 | tr -d ' '; }
 # Storage and API roles, a stand-in cron schema, then the repository files in their documented order.
 base(){ local d="$1" f; shift
  su_ "$d" -f tests/db/supabase-stub.sql; su_ "$d" -f tests/db/release-roles.sql

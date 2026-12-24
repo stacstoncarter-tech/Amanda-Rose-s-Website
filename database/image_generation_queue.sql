@@ -29,7 +29,8 @@
 -- Workers Free plan further calls fail, on Workers Paid they are BILLED. This database cannot see the plan: the
 -- owner states it in free_plan_confirmation before an engine can be enabled. In addition:
 --   * every call is counted BEFORE it is made, at its full listed price, and never given back, whatever happens;
---   * the daily budget is 2,000 neurons and can never be set above 5,000;
+--   * the daily budget is 2,000 neurons and can never be set above 4,500: two days together stay below 10,000,
+--     so a clock here that is wrong, even by a full day, cannot reach the free allowance;
 --   * at the budget, or when Cloudflare says the allowance is used, all calls stop until the next UTC day and
 --     waiting requests keep their attempts;
 --   * only the listed model can be used, and a "paid plan required" answer switches the engine off.
@@ -89,12 +90,16 @@ insert into public.rose_image_engines(id,kind,model,licence,workflow_sha256,max_
  ('test','test','test-pattern-1','none: test pattern, not generated artwork',encode(sha256('rose-test-pattern-1'),'hex'),4,0,0),
  ('cloudflare-klein-4b','cloudflare','@cf/black-forest-labs/flux-2-klein-4b','Apache-2.0 weights; provider terms bfl.ai',encode(sha256('cloudflare:@cf/black-forest-labs/flux-2-klein-4b:rest-multipart-1'),'hex'),4,26.05,5.37) on conflict(id) do nothing;
 create table if not exists public.rose_image_limits(
- provider text primary key check(provider='cloudflare'), daily_neurons integer not null default 2000 check(daily_neurons between 0 and 5000), stopped_until timestamptz, stop_reason text,
+ provider text primary key check(provider='cloudflare'), daily_neurons integer not null default 2000 check(daily_neurons between 0 and 4500), stopped_until timestamptz, stop_reason text,
  -- The owner's separate decision that likeness photos may be sent to this provider. Off until the owner sets it.
  likeness_transfer boolean not null default false, likeness_transfer_note text,
  check(not likeness_transfer or length(trim(coalesce(likeness_transfer_note,'')))>=20)
 );
 insert into public.rose_image_limits(provider) values('cloudflare') on conflict do nothing;
+-- The maximum also reaches a table that was already here.
+update public.rose_image_limits set daily_neurons=4500 where daily_neurons>4500;
+alter table public.rose_image_limits drop constraint if exists rose_image_limits_daily_neurons_check;
+alter table public.rose_image_limits add constraint rose_image_limits_daily_neurons_check check(daily_neurons between 0 and 4500);
 create table if not exists public.rose_image_usage(provider text not null references public.rose_image_limits(provider), day date not null, calls integer not null, neurons numeric not null, primary key(provider,day));
 
 create table if not exists public.rose_image_brand_rules(
@@ -448,8 +453,9 @@ declare me uuid:=public.rose_image_worker(); j public.rose_image_jobs; token tex
  token:=replace(gen_random_uuid()::text||gen_random_uuid()::text,'-','');
  update public.rose_image_jobs set status='running',attempts=attempts+1,lease_worker=me,lease_token_hash=encode(sha256(convert_to(token,'UTF8')),'hex'),
   lease_expires_at=clock_timestamp()+make_interval(secs=>p_lease_seconds),deadline_at=clock_timestamp()+interval '30 minutes',error_code=null,neurons_reserved=null,
-  -- Test output lives outside every folder that artwork can be registered from.
-  result_path=case when engine->>'kind'='test' then 'generation-tests/' else 'campaigns/' end||campaign_id||'/'||gen_random_uuid()||'.png' where id=j.id returning * into j;
+  -- Test output lives outside every folder that artwork can be registered from. The digit 8 marks a worker's path (a
+  -- version 8 UUID; browsers make version 4), so that it can be recognized even when the queue cannot be read.
+  result_path=case when engine->>'kind'='test' then 'generation-tests/' else 'campaigns/' end||campaign_id||'/'||overlay(gen_random_uuid()::text placing '8' from 15)||'.png' where id=j.id returning * into j;
  perform public.rose_image_log(j,'claimed',jsonb_build_object('path',j.result_path));
  return jsonb_build_object('job_id',j.id,'token',token,'attempt',j.attempts,'lease_expires_at',j.lease_expires_at,'engine',j.engine,'prompt',j.prompt,'width',j.width,'height',j.height,'seed',j.seed,'subject',j.subject,
   'product_fingerprint',j.product_fingerprint,'result_path',j.result_path,
@@ -572,29 +578,52 @@ declare address text; key text; begin
  return 'called'; end $$;
 
 -- Storage rule: a worker may add one file at its job's path, and read only that file and that job's references.
-create or replace function public.rose_image_object_allowed(p_name text,p_write boolean) returns boolean language sql stable security definer set search_path=pg_catalog,pg_temp as $$
- select exists(select 1 from public.rose_image_jobs j join public.rose_image_workers w on w.user_id=j.lease_worker and w.active
+-- These rules stand beside the release's own. A missing, locked or unreadable queue must therefore not raise an error
+-- here: it answers "no", which can only take the worker's access away. The short lock limit ends with the function.
+-- Administrators never reach the function; the release's rules decide about them.
+create or replace function public.rose_image_object_allowed(p_name text,p_write boolean) returns boolean language plpgsql stable security definer set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$
+begin
+ return coalesce((select exists(select 1 from public.rose_image_jobs j join public.rose_image_workers w on w.user_id=j.lease_worker and w.active
   where j.lease_worker=(select auth.uid()) and j.status='running' and least(j.lease_expires_at,j.deadline_at)>clock_timestamp() and not exists(select 1 from public.shop_admins a where a.user_id=j.lease_worker)
-   and (j.result_path=p_name or (not p_write and exists(select 1 from public.rose_image_references r where r.id=any(j.reference_ids) and r.withdrawn_at is null and r.object_path=p_name)))); $$;
+   and (j.result_path=p_name or (not p_write and exists(select 1 from public.rose_image_references r where r.id=any(j.reference_ids) and r.withdrawn_at is null and r.object_path=p_name))))),false);
+exception when others then return false; end $$;
 drop policy if exists rose_image_worker_insert on storage.objects;
-create policy rose_image_worker_insert on storage.objects for insert to authenticated with check(bucket_id='rose-executive-assets' and public.rose_image_object_allowed(name,true));
+create policy rose_image_worker_insert on storage.objects for insert to authenticated with check(bucket_id='rose-executive-assets'
+ and case when exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())) then false else public.rose_image_object_allowed(name,true) end);
 drop policy if exists rose_image_worker_read on storage.objects;
-create policy rose_image_worker_read on storage.objects for select to authenticated using(bucket_id='rose-executive-assets' and public.rose_image_object_allowed(name,false));
+create policy rose_image_worker_read on storage.objects for select to authenticated using(bucket_id='rose-executive-assets'
+ and case when exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())) then false else public.rose_image_object_allowed(name,false) end);
 
+-- What the queue knows about a file: its path was given to a worker; a worker made it (or it is an exact copy); it is
+-- test output; and the caller holds its request now. Apart from the trigger below, so that its lock limit stays here.
+create or replace function public.rose_image_file_facts(p_path text,p_etag text,p_size text,out issued boolean,out made boolean,out test boolean,out held boolean) language plpgsql stable security invoker set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$ begin
+ issued:=exists(select 1 from public.rose_image_audit a where a.event='claimed' and a.detail->>'path'=p_path);
+ made:=coalesce(public.rose_image_worker_copy(p_etag,p_size),false);
+ test:=exists(select 1 from public.rose_image_jobs j where j.engine->>'kind'='test' and j.result_md5=p_etag and j.result_size::text=p_size);
+ held:=exists(select 1 from public.rose_image_jobs j where j.result_path=p_path and j.status='running' and j.lease_worker=(select auth.uid())); end $$;
 -- Refuses test output as artwork, including a copy imported by hand; refuses a file a worker was given a path for
 -- unless it arrives through rose_image_complete; keeps every worker image, or exact copy of one, typed 'ai'; and
 -- refuses one as a likeness. A copy that was edited, resized or saved again is a different file: only the reviewer
 -- can catch that.
+-- When the queue cannot be read, a person's own photos and artwork are saved as if there were no queue. A row that
+-- says it comes from the worker, by its path or its note, is still held to 'ai' and cannot be added. An exact copy
+-- saved by hand under a new name goes unnoticed at that moment; image_generation_status.sql reports it afterwards.
 create or replace function public.rose_image_asset_guard() returns trigger language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
-declare issued boolean:=exists(select 1 from public.rose_image_audit a where a.event='claimed' and a.detail->>'path'=new.object_path); made boolean; test boolean; begin
- select coalesce(bool_or(public.rose_image_worker_copy(btrim(o.metadata->>'eTag','"'),o.metadata->>'size')),false),
-  coalesce(bool_or(exists(select 1 from public.rose_image_jobs j where j.engine->>'kind'='test' and j.result_md5=btrim(o.metadata->>'eTag','"') and j.result_size::text=o.metadata->>'size')),false)
-  into made,test from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=new.object_path;
- if new.object_path like 'generation-tests/%' or test then raise exception 'Test pattern images cannot be used as artwork'; end if;
- if new.kind<>'campaign_image' and (issued or made) then raise exception 'This image was made with AI and cannot be a reference photo'; end if;
- if issued and (tg_op='INSERT' or new.object_path is distinct from old.object_path)
-  and not exists(select 1 from public.rose_image_jobs j where j.result_path=new.object_path and j.status='running' and j.lease_worker=(select auth.uid())) then raise exception 'This file belongs to an unfinished image request'; end if;
- if new.kind='campaign_image' and ((issued and new.image_type is distinct from 'ai') or (made and new.image_type in ('photo','layout'))) then raise exception 'This image was made with AI; its type cannot be changed'; end if;
+declare etag text; bytes text; f record; moved boolean:=true; unread boolean:=false;
+ marked boolean:=new.object_path ~ '^campaigns/[^/]+/[0-9a-f]{8}-[0-9a-f]{4}-8'; claims boolean:=marked or new.source_note like 'AI-generated image from the image worker.%'; begin
+ if tg_op='UPDATE' then
+  moved:=new.object_path is distinct from old.object_path;
+  if not moved and new.kind is not distinct from old.kind and new.image_type is not distinct from old.image_type then return new; end if;
+ end if;
+ select btrim(o.metadata->>'eTag','"'),o.metadata->>'size' into etag,bytes from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=new.object_path;
+ begin select * into strict f from public.rose_image_file_facts(new.object_path,etag,bytes);
+ exception when others then unread:=true; select claims as issued,claims as made,false as test,false as held into f; end;
+ if new.object_path like 'generation-tests/%' or f.test then raise exception 'Test pattern images cannot be used as artwork'; end if;
+ if new.kind<>'campaign_image' and (marked or f.issued or f.made) then raise exception 'This image was made with AI and cannot be a reference photo'; end if;
+ if (marked or f.issued) and moved and not f.held then
+  if unread then raise exception 'The image queue cannot be read now, so this worker image was not saved. Try again later'; end if;
+  raise exception 'This file belongs to an unfinished image request'; end if;
+ if new.kind='campaign_image' and (((marked or f.issued) and new.image_type is distinct from 'ai') or (f.made and new.image_type in ('photo','layout'))) then raise exception 'This image was made with AI; its type cannot be changed'; end if;
  return new; end $$;
 drop trigger if exists rose_image_asset_source on public.rose_exec_assets;
 create trigger rose_image_asset_source before insert or update on public.rose_exec_assets for each row execute function public.rose_image_asset_guard();

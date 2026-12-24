@@ -1,8 +1,49 @@
 -- READ-ONLY look at the image queue: the $0 limits, the switches and the last results. One SELECT; it changes nothing.
 -- Paste all of it into the SQL editor and run it as "postgres". First row: OVERALL.
 --   STOP = switch the engine off and find out why.  LOOK = a person should read this row.  PASS / NOTE = fine.
+--   An error instead of a table means STOP too: a part of the queue is missing or cannot be read.
+-- Rows 13 to 17 prove that the queue's own eight tables are as installed: rights, row security, triggers, columns and
+-- constraints. The queue's functions, and its trigger and file rules on the release's tables, are proven by
+-- executive_publication_verify.sql. Run both.
+-- To add a table: one line in "expected"; bash tests/db/image-status.sh --rebuild fills in its checksum.
 -- It cannot see Cloudflare's own plan or usage. Compare row 4 with Workers AI in Cloudflare's dashboard.
-with l as (select * from public.rose_image_limits where provider='cloudflare'),e as (select * from public.rose_image_engines where kind='cloudflare'),
+with expected(tbl,parts) as (values
+  -- checksums start
+  ('rose_image_workers','62774ae9f79dde00324332da7fe96658'),
+  ('rose_image_engines','5c9e6c9da72d0b823a4149b88a7f3f03'),
+  ('rose_image_limits','3db40db3987acffc88dea729513fffd1'),
+  ('rose_image_usage','b8c2f77c6f7975526c4a9475248f5c6f'),
+  ('rose_image_brand_rules','873924a690d180be24ef5e84e53ed8f5'),
+  ('rose_image_references','1aa1aed5e7dd5837879a22b2032f8fdd'),
+  ('rose_image_jobs','3e6b5d1e1ce0e57bb34fb5bea35c11a5'),
+  ('rose_image_audit','b10fb4151eaf235a053e1cba009f1343')
+  -- checksums end
+),
+t as (select x.tbl,x.parts,c.oid,c.relowner,c.relacl,c.relrowsecurity and not c.relforcerowsecurity as guarded from expected x left join pg_class c on c.oid=to_regclass('public.'||x.tbl) and c.relkind='r'),
+-- Signed-in people may read, and row security then shows rows to administrators only. Nobody but the owner has more.
+rights as (select t.tbl||': '||coalesce(r.rolname::text,'everyone')||' may '||lower(a.privilege_type) as v from t cross join lateral aclexplode(coalesce(t.relacl,acldefault('r',t.relowner))) a left join pg_roles r on r.oid=a.grantee
+   where a.grantee<>t.relowner and not (coalesce(r.rolname,'')='authenticated' and a.privilege_type='SELECT' and not a.is_grantable)
+  union all select t.tbl||'.'||c.attname||': '||coalesce(r.rolname::text,'everyone')||' may '||lower(a.privilege_type) from t join pg_attribute c on c.attrelid=t.oid cross join lateral aclexplode(c.attacl) a left join pg_roles r on r.oid=a.grantee where a.grantee<>t.relowner
+  union all select 'history counter: '||coalesce(r.rolname::text,'everyone')||' may '||lower(a.privilege_type) from pg_class c cross join lateral aclexplode(c.relacl) a left join pg_roles r on r.oid=a.grantee where c.oid=to_regclass('public.rose_image_audit_id_seq') and a.grantee<>c.relowner
+  union all select t.tbl||': administrators cannot read it' from t where t.oid is not null and not has_table_privilege('authenticated',t.oid,'select')
+  union all select t.tbl||': belongs to another role than the functions' from t where t.relowner is distinct from (select proowner from pg_proc where oid=to_regprocedure('public.rose_image_wake()'))
+  union all select t.tbl||': '||v.oid::regclass::text||' shows it' from t join pg_depend d on d.refclassid='pg_class'::regclass and d.refobjid=t.oid and d.classid='pg_rewrite'::regclass join pg_rewrite w on w.oid=d.objid join pg_class v on v.oid=w.ev_class),
+rules as (select t.tbl||': row security is off or changed' as v from t where t.guarded is not true
+  union all select t.tbl||': no rule for administrators' from t where not exists(select 1 from pg_policy p where p.polrelid=t.oid and p.polname='rose_image_admin_read')
+  union all select t.tbl||': rule '||p.polname from t join pg_policy p on p.polrelid=t.oid where not (p.polname='rose_image_admin_read' and p.polcmd='r' and p.polpermissive and p.polroles=array[(select oid from pg_roles where rolname='authenticated')] and p.polwithcheck is null
+   and replace(regexp_replace(pg_get_expr(p.polqual,p.polrelid),'\s','','g'),'public.','')='(EXISTS(SELECT1FROMshop_adminsaWHERE(a.user_id=(SELECTauth.uid()ASuid))))')),
+fixed as (select tgrelid from pg_trigger g where g.tgname='rose_image_audit_fixed' and g.tgenabled='O' and g.tgfoid=to_regprocedure('public.rose_image_audit_guard()')
+   and replace(pg_get_triggerdef(g.oid),'public.','')='CREATE TRIGGER rose_image_audit_fixed BEFORE DELETE OR UPDATE OR TRUNCATE ON rose_image_audit FOR EACH STATEMENT EXECUTE FUNCTION rose_image_audit_guard()'),
+triggers as (select 'rose_image_audit: the history is not protected' as v where not exists(select 1 from fixed where tgrelid=to_regclass('public.rose_image_audit'))
+  union all select t.tbl||': '||case when g.tgisinternal then 'links to other tables are not enforced' else 'trigger '||g.tgname end from t join pg_trigger g on g.tgrelid=t.oid
+   where case when g.tgisinternal then g.tgenabled<>'O' else g.tgname<>'rose_image_audit_fixed' end group by 1
+  union all select t.tbl||': rewrite rule '||w.rulename from t join pg_rewrite w on w.ev_class=t.oid),
+-- Columns, constraints and unique indexes of each table, as one checksum.
+found as (select t.tbl,t.parts,t.oid,(select md5(string_agg(p,'|' order by p collate "C")) from (
+   select 'column '||a.attname||' '||format_type(a.atttypid,a.atttypmod)||' '||a.attnotnull||' '||a.attidentity::text||' '||coalesce(pg_get_expr(d.adbin,d.adrelid),'-') as p from pg_attribute a left join pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum where a.attrelid=t.oid and a.attnum>0 and not a.attisdropped
+   union all select 'constraint '||c.convalidated||' '||replace(pg_get_constraintdef(c.oid),'public.','') from pg_constraint c where c.conrelid=t.oid and c.contype<>'n'
+   union all select 'index '||i.indisvalid||' '||replace(pg_get_indexdef(i.indexrelid),'public.','') from pg_index i where i.indrelid=t.oid and i.indisunique) x) as now from t),
+l as (select * from public.rose_image_limits where provider='cloudflare'),e as (select * from public.rose_image_engines where kind='cloudflare'),
 s as (select coalesce(paused,false) as paused from public.rose_exec_settings where id),
 u as (select coalesce(sum(neurons) filter(where day=public.rose_image_day(clock_timestamp())),0) as today,coalesce(sum(calls) filter(where day=public.rose_image_day(clock_timestamp())),0) as calls,coalesce(sum(neurons),0) as ever,coalesce(sum(calls),0) as ever_calls,coalesce(max(neurons),0) as highest from public.rose_image_usage),
 w as (select x.*,exists(select 1 from public.shop_admins a where a.user_id=x.user_id) as admin from public.rose_image_workers x),
@@ -12,8 +53,8 @@ q as (select count(*) filter(where status='queued') as waiting,count(*) filter(w
   (select string_agg(c||' x'||n,', ' order by c) from (select error_code c,count(*) n from public.rose_image_jobs where error_code is not null and created_at>clock_timestamp()-interval '7 days' group by 1) z) as codes from public.rose_image_jobs),
 rows(n,item,result,detail) as (
  select 1,'Likeness photos stay here',case when likeness_transfer then 'STOP' else 'PASS' end,case when likeness_transfer then 'Sending likeness photos to Cloudflare is ON. Note: '||coalesce(likeness_transfer_note,'none') else 'No likeness photo can be sent' end from l
- union all select 2,'Daily limit',case when daily_neurons>2000 then 'LOOK' else 'PASS' end,daily_neurons||' neurons a day, about '||daily_neurons/110||' images. Cloudflare gives 10,000 a day free; this database never allows more than 5,000' from l
- union all select 3,'Never above the free allowance',case when highest>5000 then 'STOP' else 'PASS' end,'Highest day so far: '||highest||' neurons, counted before each call' from u
+ union all select 2,'Daily limit',case when daily_neurons>4500 then 'STOP' when daily_neurons>2000 then 'LOOK' else 'PASS' end,daily_neurons||' neurons a day, about '||daily_neurons/110||' images. Cloudflare gives 10,000 a day free; this database never allows more than 4,500, so that two days together stay below it' from l
+ union all select 3,'Never above the free allowance',case when highest>4500 then 'STOP' else 'PASS' end,'Highest day so far: '||highest||' neurons, counted before each call' from u
  union all select 4,'Counted today (UTC) and in total','NOTE',today||' neurons in '||calls||' calls today; '||ever||' in '||ever_calls||' calls in total. Cloudflare must not show more than this, unless the account is used elsewhere too' from u
  union all select 5,'Engine',case when enabled and on_now>1 then 'STOP' when enabled then 'NOTE' else 'PASS' end,case when enabled then 'ON'||case when automatic then ', automatic' else ', on request only' end else 'Off' end||'. Free plan: '||coalesce(free_plan_confirmation,'not confirmed')||'. Terms: '||coalesce(terms_confirmation,'not confirmed') from (select *,count(*) filter(where enabled) over() as on_now from e) z
  union all select 6,'Test pattern engine',case when enabled then 'STOP' else 'PASS' end,case when enabled then 'It is on. It must stay off here' else 'Off' end from public.rose_image_engines where kind='test'
@@ -25,7 +66,14 @@ rows(n,item,result,detail) as (
   format('%s waiting (%s for over 30 minutes), %s running, %s made, %s failed (%s in the last day), %s dropped. Codes this week: %s',waiting,late,running,made,failed,failed_today,dropped,coalesce(codes,'none')) from q
  union all select 10,'Drafts from the worker','NOTE',count(*)||' attached or saved, all private, typed AI and unreviewed until a person decides' from public.rose_image_jobs where asset_id is not null
  union all select 11,'Every worker picture is typed AI',case when count(*)=0 then 'PASS' else 'STOP' end,count(*)||' with another type' from public.rose_image_jobs j join public.rose_exec_assets a on a.id=j.asset_id where a.image_type is distinct from 'ai'
+ union all select 11.5,'No copy of a worker picture has another type',case when count(*)=0 then 'PASS' else 'STOP' end,count(*)||' saved by hand as a photo, a layout or a reference' from public.rose_exec_assets a join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=a.object_path
+  where (a.kind<>'campaign_image' or a.image_type in ('photo','layout')) and exists(select 1 from public.rose_image_jobs j where j.result_md5=btrim(o.metadata->>'eTag','"') and j.result_size::text=o.metadata->>'size')
  union all select 12,'Schedule','NOTE',v||case when (select paused from s) then '. The Executive worker is paused, so nothing is made' else '' end from job
+ union all select 13,'All eight tables are here',case when count(*) filter(where oid is null)=0 then 'PASS' else 'STOP' end,coalesce('Missing: '||string_agg(tbl,', ' order by tbl) filter(where oid is null),count(*)||' tables') from t
+ union all select 14,'Only administrators can read them, nobody can write',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce(string_agg(v,'; ' order by v),'As installed') from rights
+ union all select 15,'Row security and its rules',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce(string_agg(v,'; ' order by v),'As installed') from rules
+ union all select 16,'History protection and triggers',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce(string_agg(v,'; ' order by v),'As installed') from triggers
+ union all select 17,'Columns, limits and constraints',case when count(*) filter(where now is distinct from parts)=0 then 'PASS' else 'STOP' end,coalesce('Different from this repository: '||string_agg(tbl,', ' order by tbl) filter(where now is distinct from parts),'As installed') from found
 )
 select result,item,detail from (select 0 as n,'OVERALL' as item,case when bool_or(result='STOP') then 'STOP' when bool_or(result='LOOK') then 'LOOK' else 'PASS' end as result,'Checked '||to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-DD HH24:MI "UTC"') as detail from rows
  union all select n,item,result,detail from rows) x order by n;

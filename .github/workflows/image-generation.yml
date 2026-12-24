@@ -1,7 +1,7 @@
 name: Image worker checks
 on:
   pull_request:
-    paths: ['workers/**', 'database/image_generation_*.sql', 'database/executive_*.sql', 'tests/image-worker*', 'tests/db/**', 'tests/fixtures/comfyui-workflow.json', 'tests/fixtures/synthetic-gradient.jpg', 'rose-image-metadata.js', '.github/workflows/image-generation.yml']
+    paths: ['workers/**', 'database/image_generation_*.sql', 'database/executive_*.sql', 'tests/image-worker*', 'tests/db/**', 'tests/fixtures/comfyui-workflow.json', 'tests/fixtures/synthetic-gradient.jpg', 'rose-image-metadata.js', 'rose-executive*.js', 'rose-admin-session.js', 'executive*.html', 'tests/executive-browser-support.cjs', '.github/workflows/image-generation.yml']
 permissions:
   contents: read
 jobs:
@@ -30,6 +30,20 @@ jobs:
           PGUSER: postgres
       # The live script with a stand-in for the provider, and its limits. No real call is possible here.
       - run: bash tests/db/image-live-limits.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      - run: bash tests/db/image-status.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      # A broken or locked queue must not stop anything else, in the database and on the real pages.
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - run: bash tests/db/image-faults.sh
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'

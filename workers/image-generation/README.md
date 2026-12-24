@@ -58,7 +58,7 @@ Each engine is one function in `adapters.cjs` with the same shape. Runware, Open
 Facts read in Cloudflare's documentation on 2026-12-23: 10,000 free neurons a day for the account, reset at 00:00 UTC. On **Workers Free** further calls fail; on **Workers Paid** they are billed. A 1024 by 1024 image with one reference is about 110 neurons.
 
 - **This code cannot see which plan the account is on.** The owner confirms Workers Free in writing (`free_plan_confirmation`). Never upgrade the account while the engine is enabled.
-- Every call is counted at full price before it is made and never given back, retries and unknown outcomes included. Default budget 2,000 neurons a day (about 18 images); it cannot be set above 5,000.
+- Every call is counted at full price before it is made and never given back, retries and unknown outcomes included. Default budget 2,000 neurons a day (about 18 images); it cannot be set above 4,500. Two such days are 9,000, so even a database clock that is a full day wrong stays below Cloudflare's 10,000.
 - At the budget, or when Cloudflare says the allowance is used, calls stop until the next UTC day. Waiting requests keep their attempts.
 - A wrong token or account (400 with 6003 or 6111, 401, 403) stops calls for an hour with the code `provider_configuration`. "Paid plan required" switches the engine off.
 - No AI Gateway: its logging can keep prompts and pictures.
@@ -91,7 +91,7 @@ Settings: `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_TOKEN` with permission fo
 
 | Protection | Where | Holds even if the account became paid? |
 |---|---|---|
-| Every call counted at full price before it is made; daily budget; never above 5,000 | Database | **Yes, for this worker.** Beyond the free 10,000 is impossible through it |
+| Every call counted at full price before it is made; daily budget; never above 4,500, so two days together stay below 10,000 | Database | **Yes, for this worker.** Beyond the free 10,000 is impossible through it |
 | At most one call per attempt and three attempts per request | Database | Yes |
 | Only one model, whose price is fixed as a minimum | Database and worker | Yes |
 | All calls stop when Cloudflare says the allowance is used, or refuses the token | Database | Yes |
@@ -123,6 +123,17 @@ Computing measured here, on a different machine: about 0.6 seconds for a 4-megap
 ## The release check file
 
 `executive_publication_verify.sql` knows this queue: it says `PASS` with the queue applied, without it, and after its rollback, and `STOP` or `REVIEW` when a part is missing, changed or left behind. It is generated: after any change to `image_generation_queue.sql` run `bash tests/db/rehearsal-checks.sh --rebuild`. Proven by `tests/db/image-release-checks.sh`. The version released on 2026-12-23 does not know the queue yet and shows two `STOP` rows, for the trigger `rose_image_asset_source` and the file rules `rose_image_worker_*`.
+
+## When the queue itself is broken
+
+The queue adds two file rules and one trigger to tables the release uses. If the queue's tables are missing, locked, unreadable or damaged, only image generation stops:
+
+- Its file rules answer "no" after at most 0.2 seconds a file, so the worker loses access and nobody gains any. Administrators are recognised first and never wait for the queue.
+- Its trigger lets a person's own photos and artwork through. A worker's image is recognised by its path alone, stays typed AI and cannot be added by hand.
+- **What is missed meanwhile:** an exact copy of a worker's image, saved by hand under a new name and typed as a photo or saved as a reference. Row "No copy of a worker picture has another type" of the status check reports it once the queue can be read again.
+- **Not covered:** someone taking away the right to *call* `rose_image_object_allowed`. PostgreSQL then refuses every read of private files. The release check file reports it; `image_generation_queue_rollback.sql` or applying the queue again repairs it.
+
+`bash tests/db/image-faults.sh` tries each fault in the database and on the real administrator pages.
 
 ## Installing over an earlier version
 

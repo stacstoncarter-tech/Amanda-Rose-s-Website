@@ -39,6 +39,13 @@ If `pg_net` is false, turning it on is part of approval A.
 4. Run the verify file **from the same commit** again. It must still say `PASS`: that version knows the queue. The older version shows two `STOP` rows for the queue's trigger and file rules. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
 5. Run `database/image_generation_status.sql`. Expect `LOOK` for one reason only: no worker account yet. The engine is off.
 
+Two files check different things. Neither replaces the other, and an error message instead of a table counts as `STOP`:
+
+| File | Proves |
+|---|---|
+| `executive_publication_verify.sql` | The release is as published; the queue's functions, who may call them, and the queue's trigger and file rules on the release's own tables |
+| `image_generation_status.sql` | The queue's own eight tables: rights, row security, history protection, columns and limits, budget. Also likeness transfer, the worker account, the engine and recent results |
+
 Nothing can be made yet.
 
 ## B. Worker account
@@ -74,7 +81,28 @@ node workers/image-generation/build.cjs /tmp/rose-function && cd /tmp/rose-funct
 supabase functions deploy rose-image-worker --no-verify-jwt --use-api --project-ref <project>
 ```
 
-`--no-verify-jwt` is needed because the database calls it with the wake-up key instead of a sign-in. Without that key it answers 401 and does nothing. Check: `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<project>.supabase.co/functions/v1/rose-image-worker` must print `401`.
+`--no-verify-jwt` is needed because the database calls it with the wake-up key instead of a sign-in. Without that key it answers 401 and does nothing.
+
+5. Check the secrets. The engine is still off, so this makes no picture and does not contact Cloudflare. The database sends the function its own copy of the wake-up key; no secret is shown:
+
+```sql step=ping
+select net.http_post(url:=(select decrypted_secret from vault.decrypted_secrets where name='rose_image_worker_url'),body:='{}'::jsonb,
+ headers:=jsonb_build_object('content-type','application/json','x-rose-worker-key',(select decrypted_secret from vault.decrypted_secrets where name='rose_image_worker_key')),timeout_milliseconds:=10000) is not null as sent;
+```
+
+Wait one minute, then:
+
+```sql step=secrets
+select case when r.id is null then 'No answer yet. Wait and run this again'
+ when r.status_code=401 then 'WRONG: the wake-up key is missing in the function, or differs from the one in Vault'
+ when r.status_code=500 then 'WRONG: a setting is missing in the function, or CLOUDFLARE_ACCOUNT_ID is malformed'
+ when r.status_code is distinct from 202 then 'WRONG: the function was not reached. Check the address in Vault and that it is deployed'
+ when not exists(select 1 from public.rose_image_workers w where w.active and w.last_seen_at>=r.created-interval '5 seconds') then 'WRONG if it stays after a minute: the function could not sign in. Check the publishable key, the worker e-mail and password, and step B'
+ else 'RIGHT: address, wake-up key, publishable key, worker e-mail and password' end as secrets
+ from (select 1) one left join lateral (select id,status_code,created from net._http_response where created>clock_timestamp()-interval '10 minutes' order by id desc limit 1) r on true;
+```
+
+Go on only at `RIGHT`. A plain web request without the key is no check: it gets 401 even when the key was never saved. The two Cloudflare values are only proven by the first image in F. If Cloudflare refuses them, nothing is made, the status check says `STOP` with `provider_configuration`, and that day's 110 neurons stay counted, so the next try is the next day.
 
 ## D. Allow exactly one image — Owner approves
 

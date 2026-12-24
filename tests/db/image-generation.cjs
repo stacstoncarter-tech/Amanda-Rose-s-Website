@@ -29,9 +29,10 @@ const image=c=>JSON.parse(db(`select row_to_json(t) from rose_exec_tasks t where
  const url=await listen(gateway),login=email=>client({url,key:'k',email,password:'p',retryWait:5});api1=login('one@example.test');api2=login('two@example.test');
  const row=(o)=>`insert into rose_image_engines(id,kind,model,licence,workflow_sha256,commercial_use,enabled,output_tile_neurons,input_tile_neurons,free_plan_confirmation,terms_confirmation) values('x-engine',${lit(o.kind||'cloudflare')},${lit(o.model||adapter.model)},'l',repeat('0',64),${o.commercial??true},true,${o.price??26.05},5.37,${lit(o.plan===undefined?NOTE:o.plan)},${lit(o.terms===undefined?NOTE:o.terms)})`;
  for(const o of [{plan:null},{plan:'yes'},{terms:null},{commercial:false},{price:1},{model:'@cf/black-forest-labs/flux-2-klein-9b'},{model:'@cf/black-forest-labs/flux-2-dev'},{kind:'openai'},{kind:'comfyui',commercial:false}])assert.throws(()=>db(row(o)),/check/,JSON.stringify(o));
- assert.throws(()=>db("update rose_image_limits set daily_neurons=5001"),/check/);assert.equal(db("select string_agg(enabled::text,',') from rose_image_engines"),'false,false');
+ assert.throws(()=>db("update rose_image_limits set daily_neurons=4501"),/check/);assert.equal(db("select string_agg(enabled::text,',') from rose_image_engines"),'false,false');
  assert.equal(db(`select workflow_sha256=${lit(adapter.workflow_sha256)} and licence=${lit(adapter.licence)} and model=${lit(adapter.model)} from rose_image_engines where id='${E}'`),'t');
- pass('engines are off by default; Cloudflare needs written Free-plan and terms confirmations; other models, lower prices and a budget above 5,000 are refused');
+ assert(2*+db("select substring(pg_get_constraintdef(oid) from '<= ([0-9]+)') from pg_constraint where conname='rose_image_limits_daily_neurons_check'")+110<10000);
+ pass('engines are off by default; Cloudflare needs written Free-plan and terms confirmations; other models, lower prices and a budget above 4,500 are refused');
 
  db(`insert into rose_image_workers(user_id,label) values('${W1}','Worker one'),('${W2}','Worker two')`);const a=await product('Fixture mug');
  const adminCalls=[ask(a.c),`select public.rose_image_cancel('${crypto.randomUUID()}')`,`select public.rose_image_set_brand_rule('brand','x brand',true,true,${lit(NOTE)})`,'select * from public.rose_image_leftovers()',await picture(undefined,a.p),`select public.rose_image_withdraw_reference('${crypto.randomUUID()}')`,`select public.rose_image_outlook('${a.c}')`];

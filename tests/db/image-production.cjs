@@ -29,9 +29,17 @@ const status=()=>Object.fromEntries(own(fs.readFileSync(path.join(root,'database
  const stop=()=>new Promise(done=>{run.once('close',done);run.kill('SIGKILL')}),ask=(key,method='POST')=>fetch('http://127.0.0.1:'+free,{method,headers:key?{'x-rose-worker-key':key}:{}}).then(async r=>r.status+' '+(await r.json()).state);
  // What pg_net would do with the database's newest message.
  const deliver=async()=>{const c=JSON.parse(db('select row_to_json(x) from (select url,headers,body from net.calls order by id desc limit 1) x'));assert.equal(c.url,'https://abcdefghijklmnopqrst.supabase.co/functions/v1/rose-image-worker');assert.deepEqual(c.body,{});assert.deepEqual(Object.keys(c.headers).sort(),['content-type','x-rose-worker-key']);
-  const seen=log.length;const a=await ask(c.headers['x-rose-worker-key']);if(a.startsWith('202'))for(let n=0;!log.slice(seen).includes('BACKGROUND');n++){assert(n<600,'did not finish: '+log);await wait(100)}return a};
+  const seen=log.length;const a=await ask(c.headers['x-rose-worker-key']);db(`insert into net._http_response(id,status_code) select max(id),${parseInt(a)} from net.calls`);if(a.startsWith('202'))for(let n=0;!log.slice(seen).includes('BACKGROUND');n++){assert(n<600,'did not finish: '+log);await wait(100)}return a};
  await start();for(const [k,m] of [[null],['x'.repeat(64)],[KEY.slice(1)],['']])assert.equal(await ask(k,m),'401 refused');assert.equal(await ask(KEY,'GET'),'405 refused');assert.equal(cloud.state.calls.length,0);
  await stop();await start({CLOUDFLARE_API_TOKEN:''});assert.equal(await ask(KEY),'500 not_configured');await stop();await start({ROSE_WORKER_KEY:'short'});assert.equal(await ask('short'),'401 refused');await stop();await start();
+ // The secrets check: right only when every key works, and it never shows one.
+ const secrets_=async()=>{assert.equal(step('ping'),'t');const said=await deliver();const r=step('secrets');for(const x of [KEY,cloud.token,cloud.account,EMAIL,'PASSWORD-SECRET','supabase.co'])assert(!r.includes(x));return said.slice(0,3)+' '+r},change=async x=>{await stop();await start(x)};
+ assert.match(step('secrets'),/^No answer yet/);assert.match(await secrets_(),/^202 RIGHT/);
+ const later=()=>db("update rose_image_workers set last_seen_at=now()-interval '1 hour'; delete from net._http_response");
+ for(const [x,says] of [[{ROSE_WORKER_KEY:''},/^401 WRONG: the wake-up key/],[{ROSE_WORKER_KEY:'y'.repeat(64)},/^401 WRONG: the wake-up key/],[{ROSE_WORKER_PASSWORD:''},/^500 WRONG: a setting/],[{CLOUDFLARE_ACCOUNT_ID:'short'},/^500 WRONG: a setting/],[{ROSE_WORKER_EMAIL:'other@example.test'},/^202 WRONG.*could not sign in/]]){later();await change(x);assert.match(await secrets_(),says)}
+ later();db("insert into net._http_response(id,status_code,error_msg) values(999,null,'synthetic')");assert.match(step('secrets'),/^WRONG: the function was not reached/);later();db("insert into net._http_response(id,status_code) values(999,404)");assert.match(step('secrets'),/not reached/);
+ later();await change({});db('update rose_image_workers set active=false');assert.match(await secrets_(),/could not sign in/);db('update rose_image_workers set active=true');later();assert.match(await secrets_(),/^202 RIGHT/);later();assert.equal(cloud.state.calls.length,0);hooks.signedOut=0;
+ pass('step C: the secrets check is right only when they work, names what is wrong, shows none, and never contacts the provider');
  pass('step C: the packed function runs in '+(deno?'Deno with only its seven settings and two addresses allowed':'Node, standing in for Deno')+'; without the key it refuses');
 
  assert.match(step('engine'),/cloudflare-klein-4b\|t\|f/);assert.equal(own('select public.rose_image_wake()'),'idle');const offer=step('product');

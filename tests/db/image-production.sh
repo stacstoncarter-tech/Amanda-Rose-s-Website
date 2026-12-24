@@ -8,6 +8,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/rehearsal-lib.sh"; Q=database/image_gener
 d=${pre}_image; make "$d"; base "$d" $CORE $LEDGER
 # Only their shape: what the runbook's SQL needs of Supabase's own schemas.
 su_ "$d" -c "create table auth.users(id uuid primary key,email text); create schema vault; create table vault.decrypted_secrets(name text,decrypted_secret text); create schema net; create table net.calls(id bigint generated always as identity,url text,body jsonb,headers jsonb);
+ create table net._http_response(id bigint,status_code int,error_msg text,created timestamptz default now());
  create function net.http_post(url text,body jsonb default '{}',params jsonb default '{}',headers jsonb default '{}',timeout_milliseconds int default 5000) returns bigint language sql as 'insert into net.calls(url,body,headers) values(url,body,headers) returning id';
  create function cron.schedule(job_name text,schedule text,command text) returns bigint language sql as 'delete from cron.job where jobname=job_name; insert into cron.job(schedule,command,jobname) values(schedule,command,job_name) returning jobid';
  create function cron.unschedule(job_name text) returns boolean language sql as 'delete from cron.job where jobname=job_name returning true';
