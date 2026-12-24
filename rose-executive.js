@@ -1,7 +1,7 @@
 (function(){
 'use strict';
-const $=id=>document.getElementById(id), session=window.RoseAdminSession, config=window.ROSE_SUPABASE, links=window.RoseAlbumLinks;
-const blank=()=>({campaigns:[],tasks:[],agents:[],events:[],settings:{},gates:new Map(),gateError:'',problems:null});
+const $=id=>document.getElementById(id), session=window.RoseAdminSession, config=window.ROSE_SUPABASE, links=window.RoseAlbumLinks, next=window.RoseCampaignNext;
+const blank=()=>({campaigns:[],assets:null,tasks:[],agents:[],events:[],settings:{},gates:new Map(),gateError:'',problems:null});
 let token='', data=blank(), loading=false, searchRevision=0, searchTimer, artworkUrls=[];
 const text=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value==null?'':String(value);if(cls)n.className=cls;return n};
 const pill=(value,good=false,warn=false)=>text('span',value,'pill'+(good?' good':warn?' warning':''));
@@ -54,8 +54,9 @@ const cached='Copies already loaded by browsers or the delivery network can last
 // Artwork may have been saved before Creative Production checked it, or another way, so it is compared again here.
 async function isReference(path,blob){
  const [art]=await request('rose_exec_assets?select=reference_id&kind=eq.campaign_image&object_path=eq.'+encodeURIComponent(path));
- const [own]=await request('rose_exec_assets?select=object_path&kind=eq.likeness&id=eq.'+encodeURIComponent(art.reference_id));
- return window.RoseReferenceCheck.matches(blob,own.object_path,{read:privateArtwork,
+ // Without a person there is no likeness of its own, so every saved reference is known instead.
+ const saved=await request('rose_exec_assets?select=object_path&kind='+(art.reference_id?'eq.likeness&id=eq.'+encodeURIComponent(art.reference_id):'in.(likeness,pose)&limit=1000'));
+ return window.RoseReferenceCheck.matches(blob,art.reference_id?saved[0].object_path:saved.map(a=>a.object_path),{read:privateArtwork,
   list:body=>call('/storage/v1/object/list/rose-executive-assets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},r=>{if(!r.ok)throw Error('File list unavailable');return r.json()})});
 }
 // Reserve a name, upload the reviewed bytes, then let the database compare both files and publish. Every
@@ -84,10 +85,13 @@ async function takeDown(release,path){
  say(left?'Taken down from the product page, but the public file could not be deleted. Try again under “Public files to remove”.':'Taken down, and the public file was deleted. '+cached);
 }
 const states={ready:'Evidence approved',on_hold:'Approved · held by an administrator',review_required:'Combined review required',review_outdated:'Evidence changed · review again',rejected:'Review rejected',incomplete:'Evidence incomplete',unknown:'Unknown campaign'};
-const needs={campaign:'Active campaign',product:'Current product details',creative:'Creative brief',copy:'Campaign copy',product_unavailable:'An available product (this one expired, ended or was withdrawn)',affiliate:'Verified ShopMy link',image:'Reviewed private artwork',image_type:'How the artwork was made. Open it in Creative Production and record the image type',evidence:'Evidence records no longer match; attach them again'};
-const checks={product_accuracy:'The artwork matches the exact product, color and details',authorized_likeness:'The likeness reference is authorized for this use',image_type:'The image type is correct',claims_and_disclosure:'The caption makes no false claims, discloses the affiliate link and does not contradict the image type',affiliate_attribution:'The ShopMy link opens this product and credits Amanda'};
+const needs={campaign:'Active campaign',product:'Current product details',creative:'Creative brief',copy:'Campaign copy',product_unavailable:'An available product (this one expired, ended or was withdrawn)',affiliate:'Verified ShopMy link',image:'Reviewed private artwork',image_type:'How the artwork was made. Open it in Creative Production and record the image type',evidence:'A saved record does not count as evidence yet',reference_disabled:'Another likeness reference, because the one used was disabled'};
+const checks={product_accuracy:'The artwork matches the exact product, color and details',people_shown:'Who is shown is recorded correctly',authorized_likeness:'The likeness reference is authorized for this use',image_type:'The image type is correct',claims_and_disclosure:'The caption makes no false claims, discloses the affiliate link and does not contradict the image type',affiliate_attribution:'The ShopMy link opens this product and credits Amanda'};
 // In plain words for the reviewer. The product page has its own copy of what visitors read.
 const imageTypes={photo:{is:'Real photo. No part was made or changed with AI',seen:'Campaign photo.'},layout:{is:'Layout made from a real photo or product image. No part was made or changed with AI',seen:'Campaign image made from a photo.'},ai:{is:'AI-generated or AI-edited, in whole or in part',seen:'AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.'}};
+// Which campaign step explains a missing item.
+const stepOf={affiliate:'affiliate',image:'image',image_type:'image',evidence:'image',reference_disabled:'image'};
+const explain=(c,kind)=>next.explain(kind,{campaign:c,tasks:data.tasks,assets:data.assets,gate:data.gates.get(c.id)});
 const holds={not_published:'still a draft in Shop Manager',scheduled:'scheduled for later',unavailable:'expired or ended',not_ready:'not approved'};
 function field(label,value,link){const p=text('p','');p.append(text('strong',label+': '));if(link&&/^https:\/\//i.test(value||'')){const a=text('a',value);a.href=value;a.target='_blank';a.rel='noopener noreferrer';p.append(a)}else p.append(document.createTextNode(value||'None'));return p}
 // Website publication as it is right now. Social posting does not exist and is never implied.
@@ -112,6 +116,8 @@ function websiteTask(t,g){
  if(t.status==='done')return live?t:{...t,status:'not current',reason:'The website publication is no longer confirmed as showing.'};
  return {...t,reason:'Website: '+(g?.publication?.channel==='website'?'not published. An administrator publishes each approved campaign above.':'publishing is not installed yet.')+' Social posting is not built.'};
 }
+// The worker stores one general reason. This names what is really open for this campaign.
+function plainTask(c,t){const e=explain(c,t.kind);return t.status==='done'&&e.state!=='problem'||!e.text?t:{...t,status:next.words[e.state].toLowerCase(),reason:e.text}}
 const leftover={ended:'Taken down or replaced; the file was not deleted',unfinished:'Publication was never finished',unknown:'Not connected to any campaign',lapsed:'No longer showing; the approval, product or file changed'};
 function renderProblems(){
  const box=$('public-files'),p=data.problems;box.replaceChildren();$('public-section').hidden=!p||(!p.files.length&&!p.next);
@@ -128,7 +134,8 @@ function gatePanel(c){
  box.append(pill(states[g.state]||g.state,g.ready===true,g.ready!==true));
  // Approval and release are different: only the live releasable flag means the product is public now.
  if(g.ready===true)box.append(document.createTextNode(' '),g.releasable===true?pill('Releasable now',true):pill('Not releasable: '+((g.release_blockers||[]).map(b=>holds[b]||b).join(', ')||'not confirmed'),false,true));
- if(g.missing?.length){const ul=document.createElement('ul');g.missing.forEach(m=>ul.append(text('li',needs[m]||m)));box.append(text('p','Still needed:','muted'),ul)}
+ if(g.missing?.length){const ul=document.createElement('ul');g.missing.forEach(m=>{const why=stepOf[m]?explain(c,stepOf[m]):null;ul.append(text('li',(needs[m]||m)+(why&&why.state!=='done'?'. '+why.text:'')))});box.append(text('p','Still needed:','muted'),ul);
+  if(g.missing.some(m=>stepOf[m])){const link=text('a','Open Creative Production');link.href='executive-creative.html';box.append(link)}}
  if(g.missing?.some(m=>m==='product'||m==='campaign')){
   const again=text('div','','reassign'),b=text('button','Assign to executive again'),p=text('p',(g.missing.includes('campaign')?'This campaign was closed.':'The product changed after this campaign was prepared.')+' Assign it again to use the current product details. The previous artwork and ShopMy evidence will not carry over: add both again in ');
   const link=text('a','Creative Production');link.href='executive-creative.html';p.append(link,document.createTextNode(', then complete a new review.'));b.type='button';
@@ -137,16 +144,18 @@ function gatePanel(c){
  if(g.review)box.append(text('p','Last review: '+g.review.decision+' · '+date(g.review.created_at)+(g.review.matches?'':' · no longer matches')+' · '+links.hide(g.review.evidence),'muted'));
  box.append(websitePanel(c,g));
  const v=g.preview;if(!v||!g.fingerprint)return box;
- const made=Object.hasOwn(imageTypes,v.image_type||'')?imageTypes[v.image_type]:null,d=document.createElement('details');d.append(text('summary','Review exact campaign evidence'),field('Product',v.name),field('Retailer link (unchanged)',v.retailer_url,true),field('ShopMy link',v.affiliate_url,true),field('Caption',v.caption),field('Image type',made?made.is+'.':'Not recorded'),field('Label visitors will see',made?.seen));
+ const made=Object.hasOwn(imageTypes,v.image_type||'')?imageTypes[v.image_type]:null,d=document.createElement('details');d.append(text('summary','Review exact campaign evidence'),field('Product',v.name),field('Retailer link (unchanged)',v.retailer_url,true),field('ShopMy link',v.affiliate_url,true),field('Caption',v.caption),field('People',next.people[v.people]?next.people[v.people]+'.':'Not recorded, so the likeness reference applies'),field('Image type',made?made.is+'.':'Not recorded'),field('Label visitors will see',made?.seen));
  const form=text('form','','review'),load=text('button','Load private artwork','secondary'),img=document.createElement('img');load.type='button';img.alt='Private campaign artwork under review';img.hidden=true;
  const approve=text('button','Approve campaign'),reject=text('button','Reject','secondary');approve.type=reject.type='button';approve.disabled=true;
  const warning=text('p','','note');load.onclick=async()=>{load.disabled=true;try{const {url,blob}=await artwork(v.artwork_path);img.src=url;await img.decode();img.hidden=false;approve.disabled=false;try{const {found}=await extras(blob);warning.textContent=found.length?extrasText(found):''}catch(e){warning.textContent='This file cannot be published: '+e.message}}catch(e){load.disabled=false;await report(e)}};
  form.append(load,img,warning,text('p','The artwork must not be the private reference photo. Publishing refuses an exact copy, but not one that was cropped, resized or exported again, so compare them yourself.'));const boxes={};
- for(const [k,label] of Object.entries(checks)){const l=text('label','','exec-check'),i=document.createElement('input');i.type='checkbox';i.name=k;boxes[k]=i;l.append(i,document.createTextNode(k==='image_type'?label+': '+(made?made.is:'not recorded'):label));form.append(l)}
+ // Which questions apply depends on who is shown. Artwork without that answer keeps the earlier five.
+ const asked=Object.entries(checks).filter(([k])=>k==='people_shown'?!!v.people:k!=='authorized_likeness'||v.people!=='none');
+ for(const [k,label] of asked){const l=text('label','','exec-check'),i=document.createElement('input');i.type='checkbox';i.name=k;boxes[k]=i;l.append(i,document.createTextNode(k==='image_type'?label+': '+(made?made.is:'not recorded'):k==='people_shown'?label+': '+(next.people[v.people]||'not recorded'):label));form.append(l)}
  const l=text('label','What did you check?'),note=document.createElement('textarea');note.name='evidence';note.minLength=20;note.maxLength=1500;l.append(note);
- const key=c.id+' '+g.fingerprint,draft=drafts.get(key);if(draft){note.value=draft.evidence;for(const k of draft.checked)boxes[k].checked=true;d.open=true}
+ const key=c.id+' '+g.fingerprint,draft=drafts.get(key);if(draft){note.value=draft.evidence;for(const k of draft.checked)if(boxes[k])boxes[k].checked=true;d.open=true}
  form.oninput=()=>drafts.set(key,{evidence:note.value,checked:Object.keys(boxes).filter(k=>boxes[k].checked)});
- const send=decision=>perform(async()=>{links.refuse(note.value);if(note.value.trim().length<20)throw Error('Describe the review in at least 20 characters');if(decision==='approved'&&!Object.values(boxes).every(b=>b.checked))throw Error('Confirm every check before approving');if(decision==='approved'&&!made)throw Error('Record the image type in Creative Production before approving');
+ const send=decision=>perform(async()=>{links.refuse(note.value);if(!next.readable(note.value))throw Error('Describe the review in at least 20 characters. Repeated spaces and symbols alone do not count');if(decision==='approved'&&!Object.values(boxes).every(b=>b.checked))throw Error('Confirm every check before approving');if(decision==='approved'&&!made)throw Error('Record the image type in Creative Production before approving');
   const result=await rpc('review_campaign',{p_campaign:c.id,p_fingerprint:g.fingerprint,p_decision:decision,p_checks:Object.fromEntries(Object.entries(boxes).map(([k,b])=>[k,b.checked])),p_evidence:note.value.trim()});drafts.delete(key);
   if(decision==='approved'&&result?.ready!==true)throw Error('Approval was not confirmed. Refresh and check the campaign.');say(decision==='approved'?'Campaign approved. Nothing was published.':'Campaign rejected.')});
  form.onsubmit=e=>e.preventDefault();approve.onclick=()=>send('approved');reject.onclick=()=>send('rejected');
@@ -219,13 +228,13 @@ function render(){
  $('count-campaigns').textContent=campaigns.length+ (campaigns.length===50?'+':'');
  $('count-agents').textContent=agents.filter(a=>a.active).length;
  $('count-done').textContent=tasks.filter(t=>t.status==='done').length;
- $('count-blocked').textContent=tasks.filter(t=>t.status==='blocked').length;
+ $('count-blocked').textContent=tasks.filter(t=>t.status!=='done').length;
  const queue=$('campaigns');queue.replaceChildren();
  if(!campaigns.length)queue.append(text('p','No campaigns yet. Save a new product or select an existing catalog product.','muted'));
  for(const c of campaigns){const item=text('article','','item'),head=text('div','','itemhead'),title=text('h3',c.product?.name||c.product_id);
- const ready=data.gates.get(c.id)?.ready===true,label=c.status==='ready'&&!ready?'unverified':ready&&c.status!=='archived'?'ready':c.status;head.append(title,pill(label,label==='ready',['blocked','archived','unverified'].includes(label)));item.append(head,text('p','Product '+c.product_id+' · '+date(c.created_at),'muted'),gatePanel(c));
+ const ready=data.gates.get(c.id)?.ready===true,label=c.status==='ready'&&!ready?'unverified':ready&&c.status!=='archived'?'ready':c.status!=='blocked'?c.status:data.gates.get(c.id)?.state==='on_hold'?'held':'in progress';head.append(title,pill(label,label==='ready',['held','archived','unverified'].includes(label)));item.append(head,text('p','Product '+c.product_id+' · '+date(c.created_at),'muted'),gatePanel(c));
  const detail=document.createElement('details');detail.append(text('summary','Campaign tasks & evidence'));
- for(let t of tasks.filter(t=>t.campaign_id===c.id)){if(t.kind==='distribution')t=websiteTask(t,data.gates.get(c.id));const task=text('div','','task'),h=text('div','','itemhead');h.append(text('strong',names[t.kind]||t.kind),pill(t.status,t.status==='done',t.status==='blocked'));task.append(h,text('p',t.reason||'Queued','muted'));if(t.output?.shots){const list=document.createElement('ul');t.output.shots.forEach(s=>list.append(text('li',s)));task.append(list,text('p',t.output.requirements,'muted'))}if(t.output?.caption)task.append(text('p',t.output.caption));if(t.output?.url)task.append(text('p',links.hide(t.output.url)));if(t.output?.evidence)task.append(text('p','Evidence: '+links.hide(t.output.evidence),'muted'));detail.append(task)}
+ for(let t of tasks.filter(t=>t.campaign_id===c.id)){if(t.kind==='distribution')t=websiteTask(t,data.gates.get(c.id));else t=plainTask(c,t);const task=text('div','','task'),h=text('div','','itemhead');h.append(text('strong',names[t.kind]||t.kind),pill(t.status==='blocked'?'waiting':t.status,t.status==='done',t.status==='blocked'));task.append(h,text('p',t.reason||'Queued','muted'));if(t.output?.shots){const list=document.createElement('ul');t.output.shots.forEach(s=>list.append(text('li',s)));task.append(list,text('p',t.output.requirements,'muted'))}if(t.output?.caption)task.append(text('p',t.output.caption));if(t.output?.url)task.append(text('p',links.hide(t.output.url)));if(t.output?.evidence)task.append(text('p','Evidence: '+links.hide(t.output.evidence),'muted'));detail.append(task)}
  item.append(detail);queue.append(item)}
  const registry=$('agents');registry.replaceChildren();for(const a of agents){const r=text('article','','item'),h=text('div','','itemhead');h.append(text('h3',links.hide(a.title)),pill(a.active?'Active':'Inactive',a.active));r.append(h,text('p',links.hide(a.mission),'muted'));if(a.id!=='executive'){const b=text('button',a.active?'Retire':'Reactivate','secondary');b.type='button';b.onclick=()=>perform(async()=>{await request('rose_exec_agents?id=eq.'+encodeURIComponent(a.id),'PATCH',{active:!a.active},'return=representation');say('Agent updated. Executive will fill required roles automatically.')});r.append(b)}registry.append(r)}
  const logs=$('events');logs.replaceChildren();if(!events.length)logs.append(text('p','No activity yet.','muted'));for(const e of events){const r=text('article','','item'),h=text('div','','itemhead');h.append(text('strong',e.event.replaceAll('_',' ')),text('span',date(e.created_at),'muted'));r.append(h,text('p',links.hide(e.detail)));logs.append(r)}
@@ -235,7 +244,9 @@ async function refresh(){const mine=epoch;const [settings,campaigns,agents,event
  request('rose_exec_agents?select=*&order=created_at.asc&limit=100'),request('rose_exec_events?select=*&order=created_at.desc&limit=30')]);
  if(!settings.length)throw Error('Executive database is not installed or this account is not authorized');
  const ids=campaigns.map(c=>c.id);const tasks=ids.length?await request('rose_exec_tasks?select=*&campaign_id=in.('+ids.join(',')+')&order=updated_at.asc&limit=300'):[];
- const [gates,problems]=await Promise.all([gateStatus(ids),publicProblems()]);alive(mine);data={settings:settings[0],campaigns,agents,events,tasks,...gates,problems};render()
+ // Only used to explain what is missing. Without it the general wording is shown.
+ const assets=ids.length?request('rose_exec_assets?select=*&order=created_at.desc&limit=500').catch(e=>{if(e.stopped)throw e;return null}):null;
+ const [gates,problems,records]=await Promise.all([gateStatus(ids),publicProblems(),assets]);alive(mine);data={settings:settings[0],campaigns,agents,events,tasks,assets:records,...gates,problems};render()
 }
 async function perform(fn){
  if(loading)return;loading=true;say('Working…');let mine=epoch;

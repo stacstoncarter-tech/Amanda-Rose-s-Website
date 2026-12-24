@@ -17,7 +17,7 @@ const show=async l=>{await cp.goto(base+'executive-creative.html');await cp.loca
 const says=(p,t)=>p.waitForFunction(x=>document.querySelector('#status').textContent.includes(x),t);
 await show('start, nothing');
 await cp.locator('#reference-file').setInputFiles({name:'l.png',mimeType:'image/png',buffer:variant(png,'like')});await cp.fill('#reference-note','Synthetic owner and permission');await cp.check('#reference-confirm');await cp.click('#reference-form button');await says(cp,'saved privately');
-await cp.selectOption('#likeness',{index:1});await cp.locator('#image-file').setInputFiles({name:'a.png',mimeType:'image/png',buffer:variant(png,'artwork')});await cp.fill('#image-note',process.argv[3]||'Synthetic product photo, own work');await cp.check('#image-type [value=photo]');await cp.click('#image-form button');await says(cp,'stored privately');
+await cp.locator('#image-file').setInputFiles({name:'a.png',mimeType:'image/png',buffer:variant(png,'artwork')});await cp.fill('#image-note',process.argv[3]||'Synthetic product photo, own work');await cp.check('#people [value=amanda]');await cp.selectOption('#likeness',{index:1});await cp.check('#image-type [value=photo]');await cp.click('#image-form button');await says(cp,'stored privately');
 await show('imported');await tick();await show('imported + worker run');
 await cp.locator('#artwork button').first().click();await cp.locator('#attach-form').waitFor();await cp.fill('#image-evidence','I compared the exact product');await cp.check('#image-confirm');await cp.click('#attach-form button');await says(cp,'attached');
 await show('attached ("reviewed image")');await tick();await show('attached + worker run');
