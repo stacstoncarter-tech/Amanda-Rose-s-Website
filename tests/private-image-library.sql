@@ -13,6 +13,9 @@ create function pg_temp.add(n integer,p_batch uuid,p_type text default 'image/pn
  perform public.rose_private_image_complete(pg_temp.h(n)); return pg_temp.img(n); end $$;
 create function pg_temp.copy(p_ext text,p_type text,p_bytes bigint) returns text language plpgsql as $$ declare p text:='references/'||gen_random_uuid()||'.'||p_ext; begin
  insert into storage.objects(bucket_id,name,metadata) values('rose-executive-assets',p,jsonb_build_object('eTag','"'||md5(p)||'"','size',p_bytes,'mimetype',p_type)); return p; end $$;
+-- The page asks for the path before it sends the copy. Here the copy exists first and is then planned.
+create function pg_temp.aim(p_path text,p_image uuid,p_kind text) returns void language sql security definer as $$ insert into public.rose_private_image_copies(path,image_id,kind) select p_path,p_image,p_kind where p_path is not null and p_kind is not null on conflict(path) do update set image_id=excluded.image_id,kind=excluded.kind $$;
+create function pg_temp.promote(p_image uuid,p_kind text,p_path text) returns uuid language plpgsql as $$ begin perform pg_temp.aim(p_path,p_image,p_kind); return public.rose_private_image_promote(p_image,p_kind,p_path); end $$;
 create function pg_temp.tag(p_id uuid,p_tags jsonb) returns integer language sql as $$ select public.rose_private_image_tag(array[p_id],p_tags) $$;
 create function pg_temp.asset(p_ref uuid) returns uuid language sql as $$ select asset_id from public.rose_private_image_references where id=p_ref $$;
 -- A published campaign whose artwork was made with the given likeness.
@@ -71,7 +74,7 @@ do $$ declare b1 uuid:=gen_random_uuid(); b2 uuid:=gen_random_uuid(); j jsonb; i
  foreach i in array array[pg_temp.img(1)] loop
   for n in 1..5 loop
    perform pg_temp.tag(i,(array['{"subject":"","permission":"Synthetic written permission text"}','{"subject":"other_people"}','{"subject":"child"}','{"subject":"unsure"}','{"subject":"amanda_alone","permission":"too short"}']::jsonb[])[n]);
-   perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,%L,%L)',i,k,pg_temp.copy('png','image/png',5000)),case n when 5 then '%permission first%' else '%Amanda alone%' end) from unnest(array['likeness','pose']) k;
+   perform pg_temp.must_fail(format('select pg_temp.promote(%L,%L,%L)',i,k,pg_temp.copy('png','image/png',5000)),case n when 5 then '%permission first%' else '%Amanda alone%' end) from unnest(array['likeness','pose']) k;
   end loop;
  end loop;
  perform pg_temp.want((select count(*) from public.rose_exec_assets where kind<>'campaign_image')=0,'A refused image was registered');
@@ -79,14 +82,15 @@ end $$;
 do $$ declare i uuid:=pg_temp.img(1); p text; r uuid; j jsonb; a uuid; begin
  perform pg_temp.become('one'); perform pg_temp.tag(i,'{"permission":"Synthetic written permission text","source":"Synthetic studio"}');
  -- The copy must be the unchanged original.
- perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''likeness'',%L)',i,pg_temp.copy('png','image/png',4999)),'%does not match%');
- perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''likeness'',%L)',i,pg_temp.copy('jpeg','image/jpeg',5000)),'%does not match%');
- perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''likeness'',''references/none.png'')',i),'%does not match%');
- perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''campaign_image'',''x'')',i),'%likeness or pose%');
- p:=pg_temp.copy('png','image/png',5000); r:=public.rose_private_image_promote(i,'likeness',p);
- perform pg_temp.want(r=public.rose_private_image_promote(i,'likeness',p),'A repeated save made a second reference');
- perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''likeness'',%L)',i,pg_temp.copy('png','image/png',5000)),'%already a likeness%');
- perform pg_temp.want((select source_note like 'Source: Synthetic studio. Permission: Synthetic written permission text.%'||pg_temp.h(1)||'.' and created_by=auth.uid() from public.rose_exec_assets where object_path=p),'Source, permission or original not recorded');
+ perform pg_temp.must_fail(format('select pg_temp.promote(%L,''likeness'',%L)',i,pg_temp.copy('png','image/png',4999)),'%does not match%');
+ perform pg_temp.must_fail(format('select pg_temp.promote(%L,''likeness'',%L)',i,pg_temp.copy('jpeg','image/jpeg',5000)),'%does not match%');
+ perform pg_temp.must_fail(format('select pg_temp.promote(%L,''likeness'',''references/none.png'')',i),'%does not match%');
+ perform pg_temp.must_fail(format('select pg_temp.promote(%L,''campaign_image'',''x'')',i),'%likeness or pose%');
+ p:=pg_temp.copy('png','image/png',5000); r:=pg_temp.promote(i,'likeness',p);
+ perform pg_temp.want(r=pg_temp.promote(i,'likeness',p),'A repeated save made a second reference');
+ perform pg_temp.must_fail(format('select pg_temp.promote(%L,''likeness'',%L)',i,pg_temp.copy('png','image/png',5000)),'%already a likeness%');
+ perform pg_temp.want((select source_note like 'Private library reference '||r||'.%' and source_note !~* 'synthetic|studio' and created_by=auth.uid() from public.rose_exec_assets where object_path=p),'The note is not neutral');
+ perform pg_temp.want((select permission='Synthetic written permission text' from public.rose_private_image_references where id=r),'Permission not recorded');
  perform pg_temp.want((select status='accepted' from public.rose_private_images where id=i),'Chosen image is still pending');
  -- What the reference rests on cannot change underneath it. Other tags can.
  perform pg_temp.must_fail(format('select pg_temp.tag(%L,''{"subject":"child"}'')',i),'%Remove the reference%');
@@ -94,12 +98,12 @@ do $$ declare i uuid:=pg_temp.img(1); p text; r uuid; j jsonb; a uuid; begin
  perform pg_temp.tag(i,'{"pose":"standing","subject":"amanda_alone"}');
  -- HEIC cannot be stored there, so a JPEG copy is accepted and recorded as converted.
  perform pg_temp.tag(pg_temp.img(6),'{"subject":"amanda_alone","permission":"Synthetic written permission text"}');
- perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''pose'',%L)',pg_temp.img(6),pg_temp.copy('png','image/png',900)),'%does not match%');
- perform public.rose_private_image_promote(pg_temp.img(6),'pose',pg_temp.copy('jpeg','image/jpeg',900));
+ perform pg_temp.must_fail(format('select pg_temp.promote(%L,''pose'',%L)',pg_temp.img(6),pg_temp.copy('png','image/png',900)),'%does not match%');
+ perform pg_temp.promote(pg_temp.img(6),'pose',pg_temp.copy('jpeg','image/jpeg',900));
  perform pg_temp.want((select converted from public.rose_private_image_references where image_id=pg_temp.img(6)),'Conversion not recorded');
  -- A set-aside image stays out.
  perform public.rose_private_image_review(pg_temp.img(3),'rejected','Synthetic: blurred photo'); perform pg_temp.tag(pg_temp.img(3),'{"subject":"amanda_alone","permission":"Synthetic written permission text"}');
- perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''pose'',%L)',pg_temp.img(3),pg_temp.copy('png','image/png',5000)),'%set aside%');
+ perform pg_temp.must_fail(format('select pg_temp.promote(%L,''pose'',%L)',pg_temp.img(3),pg_temp.copy('png','image/png',5000)),'%set aside%');
  perform set_config('lib.ref',r::text,false);
 end $$;
 
@@ -142,8 +146,11 @@ do $$ declare c1 uuid:=current_setting('lib.c1'); c2 uuid:=current_setting('lib.
  perform pg_temp.want((select not (x->>'file_kept')::boolean and x->>'removed_reason'='Synthetic permission withdrawn' from jsonb_array_elements(public.rose_private_image_overview()->'references') x where x->>'id'=current_setting('lib.ref')),'Removal not listed');
  -- The history remains, the marks can change again, and choosing the image again makes a new reference.
  perform pg_temp.want(exists(select 1 from public.rose_private_images where id=pg_temp.img(1)),'The original was lost');
- perform pg_temp.tag(pg_temp.img(1),'{"subject":"unsure"}'); perform pg_temp.tag(pg_temp.img(1),'{"subject":"amanda_alone"}');
- perform pg_temp.want(public.rose_private_image_promote(pg_temp.img(1),'likeness',pg_temp.copy('png','image/png',5000))<>current_setting('lib.ref')::uuid,'Old reference returned');
+ perform pg_temp.tag(pg_temp.img(1),'{"subject":"unsure"}');
+ perform pg_temp.must_fail(format('select pg_temp.tag(%L,''{"subject":"amanda_alone"}'')',pg_temp.img(1)),'Confirm the change: 1 photo was marked%');
+ perform public.rose_private_image_tag(array[pg_temp.img(1)],'{"subject":"amanda_alone"}',true);
+ perform pg_temp.want((select string_agg(coalesce(x->>'was','-')||'>'||coalesce(x->>'now','-'),' ')='->other_people other_people>child child>unsure unsure>amanda_alone amanda_alone>unsure unsure>amanda_alone' and bool_and(x->>'by'=auth.uid()::text) from jsonb_array_elements(public.rose_private_image_browse('{}',50,0)->'rows') q cross join lateral jsonb_array_elements(q->'history') x where q->>'id'=pg_temp.img(1)::text),'History of marks: '||public.rose_private_image_browse('{}',50,0)::text);
+ perform pg_temp.want(pg_temp.promote(pg_temp.img(1),'likeness',pg_temp.copy('png','image/png',5000))<>current_setting('lib.ref')::uuid,'Old reference returned');
  perform pg_temp.want(not pg_temp.live(c2) and not pg_temp.shown(c1),'A new reference revived an old approval');
 end $$;
 
@@ -156,6 +163,39 @@ do $$ declare i uuid:=pg_temp.img(4); j jsonb; n integer; begin perform pg_temp.
  perform pg_temp.want(public.rose_private_image_delete(array[i],true)='{"files":[],"left":0}' and public.rose_private_image_overview()->'deleting'='[]','Preview deletion not finished');
  j:=public.rose_private_image_browse('{"look":"synthetic look"}',10,0)->'rows'->0; perform pg_temp.want(j->>'store'='none' and j->>'subject'='child' and j->>'object_path' is null,'Record or tags lost with the preview');
  perform pg_temp.want((select l.stored and l.status='pending' from public.rose_private_image_lookup(array[pg_temp.h(4)]) l),'A photo without preview looks incomplete');
+end $$;
+-- A copy that was sent and never saved is listed, and belongs to deleting the photo; one that arrives later is listed too.
+do $$ declare i uuid:=pg_temp.img(2); p text; late text; j jsonb; n integer; begin perform pg_temp.become('one');
+ perform pg_temp.must_fail(format('select public.rose_private_image_copy_plan(%L,''likeness'')',i),'%Amanda alone%');
+ perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''likeness'',%L)',pg_temp.img(6),pg_temp.copy('jpeg','image/jpeg',900)),'%');
+ perform pg_temp.tag(i,'{"subject":"amanda_alone","permission":"Synthetic written permission text"}');
+ perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''likeness'',%L)',i,pg_temp.copy('png','image/png',5000)),'%not started here%');
+ p:=public.rose_private_image_copy_plan(i,'likeness'); late:=public.rose_private_image_copy_plan(i,'pose');
+ perform pg_temp.want(p ~ '^references/[0-9a-f-]{36}[.]png$' and public.rose_private_image_overview()->'copies'='[]','Path, or a plan without a file is listed');
+ insert into storage.objects(bucket_id,name,metadata) values('rose-executive-assets',p,'{"size":5000,"mimetype":"image/png"}');
+ perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''pose'',%L)',i,p),'%not started here%');
+ perform pg_temp.want(public.rose_private_image_overview()->'copies'->0->>'path'=p,'Unsaved copy not listed');
+ perform pg_temp.tag(i,'{"subject":"child"}');
+ j:=public.rose_private_image_delete(array[i],false); perform pg_temp.want(j->>'left'='1' and j->>'files' like '%'||p||'%','Unsaved copy not part of the deletion: '||j::text);
+ delete from storage.objects where bucket_id='rose-private-originals' and name=j->'files'->0->>'path' or bucket_id='rose-private-originals' and name=j->'files'->1->>'path';
+ perform pg_temp.want(public.rose_private_image_delete(array[i],false)->>'left'='1','Finished with a full copy left');
+ delete from storage.objects where bucket_id='rose-executive-assets' and name=p; get diagnostics n=row_count; perform pg_temp.want(n=1,'Copy not deletable');
+ perform pg_temp.want(public.rose_private_image_delete(array[i],false)->>'left'='0','Not finished');
+ insert into storage.objects(bucket_id,name,metadata) values('rose-executive-assets',late,'{"size":5000,"mimetype":"image/png"}');
+ perform pg_temp.want(public.rose_private_image_overview()->'copies'='[{"path":"'||late||'","name":null,"image_id":null}]','A late copy is not listed: '||(public.rose_private_image_overview()->>'copies'));
+ delete from storage.objects where bucket_id='rose-executive-assets' and name=late;
+end $$;
+-- An older reference from Creative Production is found by size and type, linked and removed with the same step.
+do $$ declare i uuid:=pg_temp.img(3); p text:=pg_temp.copy('png','image/png',5000); a uuid; r uuid; j jsonb; begin perform pg_temp.become('one');
+ a:=public.rose_exec_register_asset(p,'likeness',null,null,'Synthetic older note, long enough'); perform pg_temp.tag(i,'{"subject":"child"}');
+ select x into j from jsonb_array_elements(public.rose_private_image_overview()->'older') x where x->>'image_id'=i::text; perform pg_temp.want(j->>'asset_id'=a::text and j->>'subject'='child','Older reference not found');
+ perform pg_temp.must_fail(format('select public.rose_private_image_reference_link(%L,%L)',pg_temp.img(6),a),'%does not match%');
+ r:=public.rose_private_image_reference_link(i,a); perform pg_temp.want(r=public.rose_private_image_reference_link(i,a),'Linked twice');
+ perform pg_temp.want(not exists(select 1 from jsonb_array_elements(public.rose_private_image_overview()->'older') x where x->>'asset_id'=a::text),'Still listed as unlinked');
+ perform pg_temp.must_fail(format('select public.rose_private_image_delete(array[%L::uuid],false)',i),'%in use as a reference%');
+ perform public.rose_private_image_reference_remove(r,'Synthetic permission withdrawn',null);
+ perform pg_temp.want((select object_path='revoked/'||a from public.rose_exec_assets where id=a),'Older reference not removed');
+ delete from storage.objects where bucket_id='rose-executive-assets' and name=p;
 end $$;
 -- Deleting photos: refused while one is a reference, then two steps, continued by another administrator.
 do $$ declare i1 uuid:=pg_temp.img(1); i4 uuid:=pg_temp.img(4); i5 uuid:=pg_temp.img(5); j jsonb; f jsonb; r uuid; a uuid; n integer; b uuid; h text; begin perform pg_temp.become('one');
@@ -171,7 +211,7 @@ do $$ declare i1 uuid:=pg_temp.img(1); i4 uuid:=pg_temp.img(4); i5 uuid:=pg_temp
  perform pg_temp.want((select status='deleting' and look is null and permission is null and object_path is null from public.rose_private_images where id=i5),'Tags kept while deleting');
  perform pg_temp.want(jsonb_array_length(public.rose_private_image_overview()->'deleting')=2 and public.rose_private_image_browse('{}',50,0)::text not like '%'||i5||'%','Unfinished deletion not listed, or still browsable');
  perform pg_temp.must_fail(format('select pg_temp.tag(%L,''{"look":"x"}'')',i5),'%no longer exists%');
- perform pg_temp.must_fail(format('select public.rose_private_image_promote(%L,''pose'',''x'')',i5),'%not found%');
+ perform pg_temp.must_fail(format('select pg_temp.promote(%L,''pose'',''x'')',i5),'%not found%');
  perform pg_temp.must_fail(format('select public.rose_private_image_review(%L,''rejected'',''Synthetic review text'')',i5),'%');
  perform pg_temp.must_fail(format('select public.rose_private_image_release(%L)',pg_temp.h(5)),'%cannot be released%');
  perform pg_temp.must_fail(format('select pg_temp.add(5,gen_random_uuid())'),'%has not finished%');
@@ -182,10 +222,16 @@ do $$ declare i1 uuid:=pg_temp.img(1); i4 uuid:=pg_temp.img(4); i5 uuid:=pg_temp
  perform pg_temp.want(public.rose_private_image_delete(array[i1,i4,i5],false)='{"files":[],"left":0}' and public.rose_private_image_delete(array[i1],false)='{"files":[],"left":0}','Deletion not finished');
  -- Only the checksum, who and when remain.
  perform pg_temp.want(not exists(select 1 from public.rose_private_images where id=any(array[i1,i4,i5])) and not exists(select 1 from public.rose_private_image_references where image_id=i1),'Records kept');
- perform pg_temp.want((select object_path='revoked/'||a and source_note like 'Deleted from%' from public.rose_exec_assets where id=a),'Source text of the old reference kept');
+ perform pg_temp.want((select object_path='revoked/'||a and source_note like 'Private library reference%' from public.rose_exec_assets where id=a),'Source text of the old reference kept');
  select x into j from jsonb_array_elements(public.rose_private_image_overview()->'batches') x where x->>'label'='Second'; perform pg_temp.want(j->>'duplicates'='2','Duplicate count changed');
  perform pg_temp.want((select duplicates='[{"name":"Deleted photo"},{"name":"Deleted photo"}]' from public.rose_private_image_batches where label='Second'),'Name kept in a batch list');
- select x into j from jsonb_array_elements(public.rose_private_image_overview()->'batches') x where x->>'label'='First'; perform pg_temp.want(j->>'saved'='2' and j->>'deleted'='3','Batch counts after deleting: '||j::text);
+ select x into j from jsonb_array_elements(public.rose_private_image_overview()->'batches') x where x->>'label'='First'; perform pg_temp.want(j->>'saved'='1' and j->>'deleted'='4','Batch counts after deleting: '||j::text);
+ perform pg_temp.want(j->'aside'->0->>'name'='clip.mov','Names of the other files gone too early');
+ -- With the last photo of an import, the names of its other files go, and stay away.
+ perform public.rose_private_image_delete(array[pg_temp.img(3)],false); delete from storage.objects where bucket_id='rose-private-originals' and name like '%'||pg_temp.h(3)||'%'; perform public.rose_private_image_delete(array[pg_temp.img(3)],false);
+ select x into j from jsonb_array_elements(public.rose_private_image_overview()->'batches') x where x->>'label'='First'; perform pg_temp.want(j->'aside'='[{"name":"Name removed","reason":"Video"}]' and j->>'found'='7','Skipped names kept: '||j::text);
+ perform public.rose_private_image_batch((j->>'id')::uuid,'First',7,'[]','[{"name":"clip.mov","reason":"Video"}]'); perform pg_temp.want((select aside::text not like '%clip%' from public.rose_private_image_batches where id=(j->>'id')::uuid),'A late list restored a name');
+ perform public.rose_private_image_batch_forget((select id from public.rose_private_image_batches where label='Second')); perform pg_temp.want(public.rose_private_image_browse('{"duplicate":true}',10,0) is not null and (select duplicates::text not like '%AGAIN%' from public.rose_private_image_batches where label='Second'),'Names not removed on request');
  -- An open upload page that saves its list again does not bring the name back.
  b:=gen_random_uuid(); perform public.rose_private_image_batch(b,'Late',1,jsonb_build_array(jsonb_build_object('sha256',pg_temp.h(5),'name','SECRET NAME')),'[]');
  perform pg_temp.want((select duplicates::text not like '%SECRET%' and duplicates::text not like '%'||pg_temp.h(5)||'%' from public.rose_private_image_batches where id=b),'A late list kept the name');
@@ -199,8 +245,11 @@ do $$ declare i1 uuid:=pg_temp.img(1); i4 uuid:=pg_temp.img(4); i5 uuid:=pg_temp
 end $$;
 reset role; reset session authorization;
 do $$ begin
- perform pg_temp.want((select count(*)=2 and bool_and(deleted_by='00000000-0000-4000-8000-00000000ad01') from public.rose_private_image_deletions),'Deletion marks');
+ perform pg_temp.want((select count(*)=4 and count(*) filter(where deleted_by='00000000-0000-4000-8000-00000000ad01')=3 from public.rose_private_image_deletions),'Deletion marks');
  perform pg_temp.want(not exists(select 1 from public.rose_private_images i where to_jsonb(i)::text ~ 'secret look|Secret permission'),'Deleted text kept');
+ -- The permission text is nowhere outside the library, including the review history the campaign keeps for good.
+ perform pg_temp.want((select count(*)>0 and bool_and(binding->'likeness'->>'note' like 'Private library reference%') and not bool_or(to_jsonb(v)::text like '%Synthetic written permission%') from public.rose_exec_reviews v),'Permission text in the review history');
+ perform pg_temp.want(not exists(select 1 from public.rose_exec_assets a where to_jsonb(a)::text like '%Synthetic written permission%') and not exists(select 1 from public.rose_exec_events e where to_jsonb(e)::text like '%Synthetic written permission%'),'Permission text in campaign records');
 end $$;
 \o
 select 'PASS library: access, tags, filters, batch counts, duplicates, who can be a reference, exact copy, HEIC copy, removal with and without live campaigns, take-down reason, file deletion, choosing again, deleting previews and photos, importing again';

@@ -52,20 +52,42 @@ case "$got" in *'Amanda alone'*) ;; *) echo "FAIL a photo marked as a child duri
 # Deleting a photo while it becomes a reference, in both orders.
 i5=$(r -c "update rose_private_images set subject='amanda_alone',permission='Synthetic written permission text',media_type='image/png',byte_size=5000,status='pending' where id=(select id from rose_private_images i where id<>'$i4' and not exists(select 1 from rose_private_image_references where image_id=i.id) limit 1) returning id")
 promote="select public.rose_private_image_promote('$i5','pose','references/11111111-1111-4111-8111-111111111111.png')"
+r -c "insert into rose_private_image_copies(path,image_id,kind) values('references/11111111-1111-4111-8111-111111111111.png','$i5','pose') on conflict(path) do update set image_id=excluded.image_id"
 (s "$promote" 1 >/dev/null) & sleep 0.4; got=$(s "select public.rose_private_image_delete(array['$i5'::uuid],false)"); wait
 case "$got" in *'in use as a reference'*) ;; *) echo "FAIL a photo was deleted while it became a reference: $got"; exit 1;; esac
 r -c "delete from rose_private_image_references where image_id='$i5'; delete from rose_exec_assets where object_path like 'references/11111111%'"
 (s "select public.rose_private_image_delete(array['$i5'::uuid],false)" 1 >/dev/null) & sleep 0.4; got=$(s "$promote"); wait
 case "$got" in *'Image not found'*) ;; *) echo "FAIL a photo being deleted became a reference: $got"; exit 1;; esac
+r -c "delete from storage.objects where bucket_id='rose-executive-assets' and name like 'references/11111111%'"
+# A locked or broken library stops only its own files. Each request gives up after a second.
+f(){ s "set local statement_timeout='1s'; select set_config('storage.allow_delete_query','true',true); $1; select 'done'"; }
+remove="with d as (delete from storage.objects where bucket_id='rose-executive-assets' and name='references/probe.png' returning 1) select 'deleted '||count(*) from d"
+mine="insert into storage.objects(bucket_id,name,metadata) values('rose-private-originals','previews/00/x.jpg','{}')"
+add="insert into storage.objects(bucket_id,name,metadata) values('rose-executive-assets','references/probe.png','{}')"
+r -c "begin; lock table rose_private_images in access exclusive mode; select pg_sleep(4); commit" >/dev/null & sleep 0.4
+got="$(f "$add") $(f "$remove") $(f "$mine")"; wait
+case "$got" in *done*'deleted 1'*done*'statement timeout'*) ;; *) echo "FAIL a locked library affected other files: $got"; exit 1;; esac
+r -c "alter table rose_private_images rename to gone_for_a_moment"; got="$(f "$add") $(f "$remove") $(f "$mine")"; r -c "alter table gone_for_a_moment rename to rose_private_images"
+case "$got" in *done*'deleted 1'*done*'does not exist'*) ;; *) echo "FAIL a broken library affected other files: $got"; exit 1;; esac
+echo 'PASS a locked or broken library stops only private originals'
 dropdb --force "$race"; echo 'PASS races: publishing during a removal, marking a child or deleting the photo while a reference is saved'
+# Installing or undoing while someone uses the file list: gives up within seconds, changes nothing, works when repeated.
+busy(){ q -c "begin; select count(*) from storage.objects; select pg_sleep(8); commit" >/dev/null & local b=$! t0 t1 read0 read1; sleep 0.3; t0=$(date +%s%N)
+ ( sleep 0.5; q -c "select count(*) from storage.objects" >/dev/null; date +%s%N >"/tmp/$db.read" ) &
+ local reader=$!; if owner -f "$1" >"/tmp/$db.log" 2>&1; then echo "FAIL $1 did not stop"; exit 1; fi; t1=$(date +%s%N); wait $reader; read1=$(cat "/tmp/$db.read")
+ grep -q 'lock timeout' "/tmp/$db.log" || { cat "/tmp/$db.log"; exit 1; }; [ $(((t1-t0)/1000000)) -lt 5000 ] && [ $(((read1-t0)/1000000)) -lt 5000 ] || { echo "FAIL $1 held visitors up"; exit 1; }; wait $b; rm -f "/tmp/$db.log" "/tmp/$db.read"; }
 for t in executive-publication-release executive-single-reference executive-image-type executive-publication-gate; do runtest "tests/$t.sql"; done
 echo 'PASS the released campaign tests still pass with intake and library installed'
 # The campaign files can still be applied again and rolled back.
 owner -f database/executive_publication_gate.sql; owner -f database/executive_publication_release.sql
 [ "$(campaign)" = "$before" ] || { echo 'FAIL campaign files reapply differently'; exit 1; }
 if owner -f database/private_image_intake_rollback.sql >/dev/null 2>&1; then echo 'FAIL intake rolled back under the library'; exit 1; fi
-owner -f database/private_image_library_rollback.sql; owner -f database/private_image_intake_rollback.sql
+owner -f database/private_image_library_rollback.sql; with=$(q -c "select count(*) from pg_proc where proname like 'rose_private_%'"); busy database/private_image_intake_rollback.sql
+[ "$(q -c "select count(*) from pg_proc where proname like 'rose_private_%'")" = "$with" ] || { echo 'FAIL half a rollback'; exit 1; }
+owner -f database/private_image_intake_rollback.sql
 [ "$(campaign)" = "$before" ] && [ "$(q -c "select count(*) from pg_proc where proname like 'rose_private_%'")" = 0 ] || { echo 'FAIL rollback left something'; exit 1; }
+busy database/private_image_intake.sql; [ "$(q -c "select count(*) from pg_proc where proname like 'rose_private_%'")" = 0 ] || { echo 'FAIL half an install'; exit 1; }
+echo 'PASS intake and its rollback give up within seconds while the file list is in use, and change nothing'
 owner -f database/private_image_intake.sql; owner -f database/private_image_library.sql
 runtest tests/private-image-library.sql
 echo 'PASS campaign files reapply, both rollbacks and a second apply'

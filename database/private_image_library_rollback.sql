@@ -8,10 +8,12 @@ set local lock_timeout='3s';
 do $$ begin
  if exists(select 1 from public.rose_private_image_references where removed_at is null) then raise exception 'References are still in use; rollback refused'; end if;
  if exists(select 1 from public.rose_private_images where status='deleting') then raise exception 'A deletion has not finished; rollback refused'; end if;
+ if exists(select 1 from public.rose_private_image_copies c join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=c.path) then raise exception 'A copy for a reference was never finished; delete it on the page first'; end if;
 end $$;
-drop function public.rose_private_image_tag(uuid[],jsonb),public.rose_private_image_browse(jsonb,integer,integer),public.rose_private_image_overview(),
- public.rose_private_image_promote(uuid,text,text),public.rose_private_image_reference_remove(uuid,text,uuid[]),public.rose_private_image_reference_uses(uuid),public.rose_private_image_delete(uuid[],boolean);
-drop table public.rose_private_image_references;
+drop function public.rose_private_image_tag(uuid[],jsonb,boolean),public.rose_private_image_browse(jsonb,integer,integer),public.rose_private_image_overview(),
+ public.rose_private_image_promote(uuid,text,text),public.rose_private_image_reference_remove(uuid,text,uuid[]),public.rose_private_image_reference_uses(uuid),public.rose_private_image_delete(uuid[],boolean),
+ public.rose_private_image_copy_plan(uuid,text),public.rose_private_image_reference_ready(uuid,text),public.rose_private_image_reference_link(uuid,uuid);
+drop table public.rose_private_image_references,public.rose_private_image_copies,public.rose_private_image_history;
 drop index public.rose_private_images_created_idx;
 alter table public.rose_private_images drop column subject,drop column permission,drop column tag_source,drop column look,drop column pose,drop column setting,drop column intended_use,drop column tagged_by,drop column tagged_at;
 notify pgrst,'reload schema';

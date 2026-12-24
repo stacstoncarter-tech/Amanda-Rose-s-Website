@@ -26,7 +26,10 @@
 -- Recovery: rose_private_image_release clears an unfinished reservation, including one with wrong size or type.
 -- A completed original is immutable here. private_image_library.sql adds permanent deletion. A deleted photo leaves
 -- only its checksum, who deleted it and when, so that a later import asks before bringing it back.
+-- If it stops with 'lock timeout', nothing was changed: another request was using the file list. Run it again.
 begin;
+-- The rules on storage.objects need a brief exclusive lock. While it waits, every visitor waits behind it.
+set local lock_timeout='3s';
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 values('rose-private-originals','rose-private-originals',false,52428800,array['image/jpeg','image/png','image/webp','image/heic','image/heif'])
 on conflict(id) do nothing;
@@ -87,21 +90,32 @@ create table public.rose_private_image_deletions(
 alter table public.rose_private_image_deletions enable row level security;
 revoke all on public.rose_private_image_deletions from public,anon,authenticated,service_role;
 
+-- Every signed-in upload or deletion in ANY bucket evaluates these rules, so they name no library table: a locked or
+-- broken library must not stop campaign files. The functions return before reading anything when the bucket is another
+-- one, whatever order the planner chooses. For the private bucket an error refuses the request.
 -- Bytes can only be added at a reserved path, and only replaced (via delete) before completion.
--- Supabase Storage is believed to check this policy again with the final metadata, which would refuse an object
+-- Supabase Storage is believed to check this rule again with the final metadata, which would refuse an object
 -- of another size. That is UNVERIFIED on a live project; the cap and completion check do not depend on it.
+create function public.rose_private_image_may_add(p_bucket text,p_name text,p_size text) returns boolean language plpgsql volatile security definer set search_path='' as $$
+begin
+ if p_bucket is distinct from 'rose-private-originals' then return false; end if;
+ return exists(select 1 from public.shop_admins a where a.user_id=auth.uid()) and exists(select 1 from public.rose_private_images i where i.object_path=p_name and i.status='uploading'
+  and coalesce(p_size,i.stored_bytes::text)=i.stored_bytes::text);
+end $$;
+-- Deletable: a file no record refers to, or an unfinished upload that is the caller's own or idle for an hour.
+-- A completed or reviewed original never is. Two devices signed in to one account count as the same administrator.
+create function public.rose_private_image_may_delete(p_bucket text,p_name text) returns boolean language plpgsql volatile security definer set search_path='' as $$
+begin
+ if p_bucket is distinct from 'rose-private-originals' then return false; end if;
+ return exists(select 1 from public.shop_admins a where a.user_id=auth.uid()) and not exists(select 1 from public.rose_private_images i where i.object_path=p_name
+  and not(i.status='uploading' and (i.created_by=auth.uid() or i.updated_at<now()-interval '1 hour')));
+end $$;
 create policy rose_private_originals_read on storage.objects for select to authenticated
  using(bucket_id='rose-private-originals' and exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())));
 create policy rose_private_originals_insert on storage.objects for insert to authenticated
- with check(bucket_id='rose-private-originals' and exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid()))
- and exists(select 1 from public.rose_private_images i where i.object_path=storage.objects.name and i.status='uploading'
-  and coalesce(storage.objects.metadata->>'size',i.stored_bytes::text)=i.stored_bytes::text));
--- Deletable: a file no record refers to, or an unfinished upload that is the caller's own or idle for an hour.
--- A completed or reviewed original never is. Two devices signed in to one account count as the same administrator.
+ with check(bucket_id='rose-private-originals' and public.rose_private_image_may_add(bucket_id,name,metadata->>'size'));
 create policy rose_private_originals_delete on storage.objects for delete to authenticated
- using(bucket_id='rose-private-originals' and exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid()))
- and not exists(select 1 from public.rose_private_images i where i.object_path=storage.objects.name
-  and not(i.status='uploading' and (i.created_by=(select auth.uid()) or i.updated_at<now()-interval '1 hour'))));
+ using(bucket_id='rose-private-originals' and public.rose_private_image_may_delete(bucket_id,name));
 
 -- Writes go through definer functions so a signed-in browser cannot set status or skip the cap.
 create function public.rose_private_image_admin() returns uuid language plpgsql stable security definer set search_path='' as $$
@@ -132,14 +146,15 @@ create function public.rose_private_image_stored_files(p_hashes text[]) returns 
 $$;
 
 -- stored=false on a completed row means its object is missing. status 'deleted' needs a deliberate choice to import.
-create function public.rose_private_image_lookup(p_hashes text[]) returns table(sha256 text,status text,stored boolean)
+-- subject is who a person marked in the photo; it exists once private_image_library.sql is applied.
+create function public.rose_private_image_lookup(p_hashes text[]) returns table(sha256 text,status text,stored boolean,subject text)
 language plpgsql stable security definer set search_path='' as $$
 begin
  perform public.rose_private_image_admin();
  if coalesce(cardinality(p_hashes),0) not between 1 and 500 then raise exception 'Provide 1 to 500 checksums'; end if;
- return query select i.sha256,case when i.status='uploading' and exists(select 1 from public.rose_private_image_deletions d where d.sha256=i.sha256) then 'deleted' else i.status end,public.rose_private_image_stored(i)
+ return query select i.sha256,case when i.status='uploading' and exists(select 1 from public.rose_private_image_deletions d where d.sha256=i.sha256) then 'deleted' else i.status end,public.rose_private_image_stored(i),to_jsonb(i)->>'subject'
    from public.rose_private_images i where i.sha256=any(p_hashes)
-  union all select d.sha256,'deleted',false from public.rose_private_image_deletions d where d.sha256=any(p_hashes) and not exists(select 1 from public.rose_private_images i where i.sha256=d.sha256);
+  union all select d.sha256,'deleted',false,null from public.rose_private_image_deletions d where d.sha256=any(p_hashes) and not exists(select 1 from public.rose_private_images i where i.sha256=d.sha256);
 end $$;
 
 create function public.rose_private_image_usage() returns jsonb language plpgsql stable security definer set search_path='' as $$
@@ -183,6 +198,7 @@ create table public.rose_private_image_batches(
  duplicates jsonb not null default '[]',
  aside jsonb not null default '[]',
  deleted integer not null default 0,
+ names_removed boolean not null default false,
  created_by uuid not null,
  created_at timestamptz not null default now(),
  updated_at timestamptz not null default now()
@@ -192,6 +208,18 @@ revoke all on public.rose_private_image_batches from public,anon,authenticated,s
 grant select on public.rose_private_image_batches to authenticated;
 create policy rose_private_image_batches_admin_read on public.rose_private_image_batches for select to authenticated
  using(exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())));
+-- Keeps counts and reasons, removes file names. Internal.
+create function public.rose_private_image_names_off(p_list jsonb) returns jsonb language sql immutable security invoker set search_path='' as $$
+ select coalesce(jsonb_agg(case when e->>'name'='Deleted photo' then e else e||'{"name":"Name removed"}' end order by k),'[]') from jsonb_array_elements(p_list) with ordinality x(e,k)
+$$;
+-- Removes the file names an import recorded for duplicates, videos and other files left out. Saving it again keeps them off.
+create function public.rose_private_image_batch_forget(p_id uuid) returns boolean language plpgsql security definer set search_path='' as $$
+begin
+ perform public.rose_private_image_admin();
+ update public.rose_private_image_batches b set names_removed=true,duplicates=public.rose_private_image_names_off(b.duplicates),aside=public.rose_private_image_names_off(b.aside) where b.id=p_id;
+ if not found then raise exception 'Import not found'; end if;
+ return true;
+end $$;
 -- Repeating it replaces the counts. duplicates: [{sha256,name}], aside: [{name,reason}] for videos and other files
 -- that were not imported. The name of a deleted photo is not kept.
 create function public.rose_private_image_batch(p_id uuid,p_label text,p_found integer,p_duplicates jsonb,p_aside jsonb) returns boolean
@@ -208,6 +236,7 @@ begin
  on conflict(id) do update set label=case when nullif(trim(p_label),'') is null then b.label else excluded.label end,found=excluded.found,duplicates=excluded.duplicates,aside=excluded.aside,updated_at=now()
   where b.created_by=excluded.created_by;
  if not found then raise exception 'This batch belongs to another administrator'; end if;
+ update public.rose_private_image_batches b set duplicates=public.rose_private_image_names_off(b.duplicates),aside=public.rose_private_image_names_off(b.aside) where b.id=p_id and b.names_removed;
  return true;
 end $$;
 
@@ -317,7 +346,8 @@ end $$;
 do $$ declare f record; begin
  for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace='public'::regnamespace and p.proname like 'rose\_private\_image\_%' loop
   execute format('revoke all on function %s from public,anon,authenticated,service_role',f.sig);
-  if f.sig::text !~ 'rose_private_image_(stored|used|admin|text|has_link)' then execute format('grant execute on function %s to authenticated',f.sig); end if;
+  if f.sig::text !~ 'rose_private_image_(stored|used|admin|text|has_link|names_off)' then execute format('grant execute on function %s to authenticated',f.sig); end if;
  end loop;
 end $$;
+notify pgrst,'reload schema';
 commit;

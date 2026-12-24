@@ -9,6 +9,8 @@
 -- A REFERENCE comes only from an image marked "Amanda alone" with written permission. The database enforces it for
 -- references made here, by registering them with the released rose_exec_register_asset. A file uploaded directly in
 -- Creative Production is a different path: that page asks this library about it, but the database cannot.
+-- The campaign system copies a reference's note into its review history for good, so the note holds only a reference
+-- number. Source and permission are kept here.
 --
 -- REMOVING a reference keeps its record, because finished artwork points to it, but moves the record's file path to
 -- revoked/<id>. The released checks need that file, so from that moment no campaign can be reviewed, published or
@@ -41,20 +43,47 @@ create table public.rose_private_image_references(
  file_path text not null,
  converted boolean not null,
  permission text not null,
+ -- Made earlier in Creative Production, and found to be this photo.
+ linked boolean not null default false,
  created_by uuid not null,
  created_at timestamptz not null default now(),
  removed_by uuid, removed_at timestamptz, removed_reason text,
  check((removed_at is null)=(removed_by is null) and (removed_at is null)=(removed_reason is null))
 );
-create unique index rose_private_image_references_active_idx on public.rose_private_image_references(image_id,kind) where removed_at is null;
+create unique index rose_private_image_references_active_idx on public.rose_private_image_references(image_id,kind) where removed_at is null and not linked;
 alter table public.rose_private_image_references enable row level security;
 revoke all on public.rose_private_image_references from public,anon,authenticated,service_role;
 grant select on public.rose_private_image_references to authenticated;
 create policy rose_private_image_references_admin_read on public.rose_private_image_references for select to authenticated
  using(exists(select 1 from public.shop_admins a where a.user_id=(select auth.uid())));
 
+-- Full copies planned for the campaign bucket, written down before they are sent. A file at a planned path that never
+-- became a reference is listed on the page and is part of deleting its photo. A path is random and says nothing, so it
+-- is kept for a day after the photo is deleted, in case an interrupted upload arrives late.
+create table public.rose_private_image_copies(
+ path text primary key,
+ image_id uuid,
+ kind text not null,
+ created_at timestamptz not null default now()
+);
+alter table public.rose_private_image_copies enable row level security;
+revoke all on public.rose_private_image_copies from public,anon,authenticated,service_role;
+
+-- Who marked what about the people in a photo. Deleted with the photo.
+create table public.rose_private_image_history(
+ id bigint generated always as identity primary key,
+ image_id uuid not null references public.rose_private_images(id) on delete cascade,
+ was text, now text,
+ changed_by uuid not null,
+ changed_at timestamptz not null default now()
+);
+create index rose_private_image_history_idx on public.rose_private_image_history(image_id);
+alter table public.rose_private_image_history enable row level security;
+revoke all on public.rose_private_image_history from public,anon,authenticated,service_role;
+
 -- Sets only the tags that are given; an empty text clears one. All or nothing for the whole selection.
-create function public.rose_private_image_tag(p_ids uuid[],p_tags jsonb) returns integer language plpgsql security definer set search_path='' as $$
+-- Marking "Amanda alone" a photo that was ever marked a child or other people needs p_confirm.
+create function public.rose_private_image_tag(p_ids uuid[],p_tags jsonb,p_confirm boolean default false) returns integer language plpgsql security definer set search_path='' as $$
 declare u uuid:=public.rose_private_image_admin(); n integer; k text; s text;
 begin
  if coalesce(cardinality(p_ids),0) not between 1 and 500 then raise exception 'Choose 1 to 500 images'; end if;
@@ -69,6 +98,13 @@ begin
  if (p_tags ? 'subject' or p_tags ? 'permission') and exists(select 1 from public.rose_private_image_references r join public.rose_private_images i on i.id=r.image_id where r.image_id=any(p_ids) and r.removed_at is null
   and ((p_tags ? 'subject' and s is distinct from i.subject) or (p_tags ? 'permission' and public.rose_private_image_text(p_tags->>'permission',1000) is distinct from i.permission))) then
   raise exception 'An image in this selection is in use as a reference. Remove the reference before changing who is in it or its permission';
+ end if;
+ if p_tags ? 'subject' then
+  if s='amanda_alone' and p_confirm is not true then
+   select count(*) into n from public.rose_private_images i where i.id=any(p_ids) and i.subject is distinct from s and (i.subject in ('child','other_people') or exists(select 1 from public.rose_private_image_history h where h.image_id=i.id and h.was in ('child','other_people')));
+   if n>0 then raise exception 'Confirm the change: % marked as a child or other people before',case n when 1 then '1 photo was' else n||' photos were' end; end if;
+  end if;
+  insert into public.rose_private_image_history(image_id,was,now,changed_by) select i.id,i.subject,s,u from public.rose_private_images i where i.id=any(p_ids) and i.subject is distinct from s and i.status not in ('uploading','deleting');
  end if;
  update public.rose_private_images i set
   subject=case when p_tags ? 'subject' then s else i.subject end,
@@ -94,10 +130,11 @@ $$;
 
 -- Newest first. ids lists every match (up to 500) so a whole batch can be tagged at once.
 create function public.rose_private_image_browse(p_filter jsonb,p_limit integer,p_offset integer) returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare f jsonb:=coalesce(p_filter,'{}'); m uuid[]; n integer; out jsonb;
+declare f jsonb:=coalesce(p_filter,'{}'); m uuid[]; n integer; out jsonb; again text[];
 begin
  perform public.rose_private_image_admin();
  if p_limit is null or p_limit not between 1 and 100 or p_offset is null or p_offset<0 then raise exception 'Invalid page'; end if;
+ if f->>'duplicate' is not null then select array_agg(distinct d->>'sha256') into again from public.rose_private_image_batches b cross join lateral jsonb_array_elements(b.duplicates) d where d ? 'sha256'; end if;
  select coalesce(array_agg(i.id order by i.created_at desc,i.id),'{}') into m from public.rose_private_images i where i.status not in ('uploading','deleting')
   and (f->>'batch' is null or i.batch_id::text=f->>'batch')
   and (f->>'status' is null or i.status=f->>'status')
@@ -106,13 +143,14 @@ begin
   and (f->>'source' is null or i.tag_source=f->>'source') and (f->>'look' is null or i.look=f->>'look')
   and (f->>'pose' is null or i.pose=f->>'pose') and (f->>'setting' is null or i.setting=f->>'setting') and (f->>'use' is null or i.intended_use=f->>'use')
   and (f->>'reference' is null or exists(select 1 from public.rose_private_image_references r where r.image_id=i.id and r.removed_at is null))
-  and (f->>'duplicate' is null or exists(select 1 from public.rose_private_image_batches b where b.duplicates @> jsonb_build_array(jsonb_build_object('sha256',i.sha256))));
+  and (f->>'duplicate' is null or i.sha256=any(again));
  n:=cardinality(m);
  select coalesce(jsonb_agg(to_jsonb(x)-'position' order by x.position),'[]') into out from (
   select p.position,i.id,i.sha256,i.byte_size,i.media_type,i.store,i.stored_bytes,i.object_path,i.original_name,i.source as arrived_as,i.batch_id,i.batch_note,i.status,i.review_note,i.created_at,
    i.subject,i.permission,i.tag_source as source,i.look,i.pose,i.setting,i.intended_use as use,(select b.label from public.rose_private_image_batches b where b.id=i.batch_id) as batch,
    (select coalesce(jsonb_agg(jsonb_build_object('batch',b.label,'name',d->>'name') order by b.created_at),'[]') from public.rose_private_image_batches b cross join lateral jsonb_array_elements(b.duplicates) d
      where d->>'sha256'=i.sha256 and b.duplicates @> jsonb_build_array(jsonb_build_object('sha256',i.sha256))) as duplicates,
+   (select coalesce(jsonb_agg(jsonb_build_object('was',h.was,'now',h.now,'at',h.changed_at,'by',h.changed_by) order by h.id),'[]') from public.rose_private_image_history h where h.image_id=i.id) as history,
    (select coalesce(jsonb_agg(r.kind order by r.kind),'[]') from public.rose_private_image_references r where r.image_id=i.id and r.removed_at is null) as reference
   from unnest(m[p_offset+1:p_offset+p_limit]) with ordinality p(id,position) join public.rose_private_images i on i.id=p.id) x;
  return jsonb_build_object('total',n,'rows',out,'ids',to_jsonb(m[1:500]));
@@ -127,26 +165,32 @@ begin
     cross join lateral (values('source',i.tag_source),('look',i.look),('pose',i.pose),('setting',i.setting),('use',i.intended_use)) t(k,v) group by t.k) z),
   'batches',(select coalesce(jsonb_agg(to_jsonb(z) order by z.created_at desc),'[]') from (
     select x.id,b.label,min(coalesce(b.created_at,x.at)) as created_at,b.found,sum(x.saved)::int as saved,sum(x.unfinished)::int as unfinished,
-     coalesce(jsonb_array_length(b.duplicates),0) as duplicates,coalesce(b.aside,'[]') as aside,coalesce(b.deleted,0)+sum(x.deleting)::int as deleted
+     coalesce(jsonb_array_length(b.duplicates),0) as duplicates,coalesce(b.aside,'[]') as aside,coalesce(b.names_removed,true) as names_removed,coalesce(b.deleted,0)+sum(x.deleting)::int as deleted
     from (select i.batch_id as id,min(i.created_at) as at,count(*) filter(where i.status not in ('uploading','deleting')) as saved,count(*) filter(where i.status='uploading') as unfinished,count(*) filter(where i.status='deleting') as deleting from public.rose_private_images i group by i.batch_id
      union all select q.id,q.created_at,0,0,0 from public.rose_private_image_batches q) x left join public.rose_private_image_batches b on b.id=x.id
     group by x.id,b.id) z),
   -- Deletions that were started and not finished: whole photos, and previews whose file is still there.
   'deleting',(select coalesce(jsonb_agg(jsonb_build_object('id',i.id,'name',i.original_name,'preview_only',i.status<>'deleting') order by i.updated_at),'[]') from public.rose_private_images i
     where i.status='deleting' or i.status<>'uploading' and i.store='none' and i.sha256 in (select split_part(split_part(o.name,'/',3),'.',1) from storage.objects o where o.bucket_id='rose-private-originals')),
-  'references',(select coalesce(jsonb_agg(jsonb_build_object('id',r.id,'image_id',r.image_id,'name',i.original_name,'kind',r.kind,'converted',r.converted,'permission',r.permission,'created_at',r.created_at,
+  -- Full copies sent for a reference that was never saved, also when their photo has since been deleted.
+  'copies',(select coalesce(jsonb_agg(jsonb_build_object('path',c.path,'image_id',c.image_id,'name',i.original_name) order by c.created_at),'[]') from public.rose_private_image_copies c left join public.rose_private_images i on i.id=c.image_id
+    where exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=c.path) and not exists(select 1 from public.rose_exec_assets a where a.object_path=c.path)),
+  -- References made directly in Creative Production whose file has the size and type of a photo here. Only the page can
+  -- compare the bytes, and it does before showing one.
+  'older',(select coalesce(jsonb_agg(jsonb_build_object('asset_id',a.id,'image_id',i.id,'sha256',i.sha256,'name',i.original_name,'subject',i.subject,'kind',a.kind,'file_path',a.object_path,'created_at',a.created_at,'permission',a.source_note,
+     'uses',(select coalesce(jsonb_agg(to_jsonb(q)),'[]') from public.rose_private_image_reference_uses(a.id) q)) order by a.created_at),'[]')
+    from public.rose_exec_assets a join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=a.object_path join public.rose_private_images i on i.byte_size::text=o.metadata->>'size' and i.media_type=o.metadata->>'mimetype'
+    where a.kind<>'campaign_image' and i.status not in ('uploading','deleting') and not exists(select 1 from public.rose_private_image_references r where r.asset_id=a.id)),
+  'references',(select coalesce(jsonb_agg(jsonb_build_object('id',r.id,'image_id',r.image_id,'name',i.original_name,'kind',r.kind,'converted',r.converted,'permission',r.permission,'created_at',r.created_at,'linked',r.linked,
      'removed_at',r.removed_at,'removed_reason',r.removed_reason,'file_path',r.file_path,
      'file_kept',exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=r.file_path),
      'uses',(select coalesce(jsonb_agg(to_jsonb(q)),'[]') from public.rose_private_image_reference_uses(r.asset_id) q)) order by r.removed_at is not null,r.created_at desc),'[]')
     from public.rose_private_image_references r join public.rose_private_images i on i.id=r.image_id));
 end $$;
 
--- Makes one original a reference. The page has copied it to p_path in the campaign bucket. JPEG, PNG and WebP up to
--- 10 MB must be the unchanged original, so the released check for identical files keeps working. HEIC and larger files
--- cannot be stored there, so the page converts them to JPEG. The database compares size and type, not the bytes.
--- Repeating it with the same file returns the same reference.
-create function public.rose_private_image_promote(p_image uuid,p_kind text,p_path text) returns uuid language plpgsql security definer set search_path='' as $$
-declare u uuid:=public.rose_private_image_admin(); i public.rose_private_images; r public.rose_private_image_references; conv boolean; asset uuid;
+-- What a photo must be to become a reference. Locks it. Internal.
+create function public.rose_private_image_reference_ready(p_image uuid,p_kind text) returns public.rose_private_images language plpgsql security definer set search_path='' as $$
+declare i public.rose_private_images;
 begin
  select * into i from public.rose_private_images x where x.id=p_image for update;
  if not found or i.status in ('uploading','deleting') then raise exception 'Image not found'; end if;
@@ -154,21 +198,59 @@ begin
  if i.status='rejected' then raise exception 'This image was set aside and cannot be a reference'; end if;
  if i.subject is distinct from 'amanda_alone' then raise exception 'Only an image marked "Amanda alone" can be a reference'; end if;
  if i.permission is null or not public.rose_exec_evidence_ok(i.permission) then raise exception 'Write down the permission first, in at least 20 characters'; end if;
- select * into r from public.rose_private_image_references x where x.image_id=i.id and x.kind=p_kind and x.removed_at is null;
+ return i;
+end $$;
+
+-- Makes one original a reference, in two steps. This one checks the photo, writes down where its copy will go and
+-- returns that path. JPEG, PNG and WebP up to 10 MB must be the unchanged original, so the released check for identical
+-- files keeps working. HEIC and larger files cannot be stored there, so the page converts them to JPEG.
+create function public.rose_private_image_copy_plan(p_image uuid,p_kind text) returns text language plpgsql security definer set search_path='' as $$
+declare u uuid:=public.rose_private_image_admin(); i public.rose_private_images; p text;
+begin
+ i:=public.rose_private_image_reference_ready(p_image,p_kind);
+ if exists(select 1 from public.rose_private_image_references x where x.image_id=i.id and x.kind=p_kind and x.removed_at is null and not x.linked) then raise exception 'This image is already a % reference',p_kind; end if;
+ delete from public.rose_private_image_copies c where c.created_at<now()-interval '1 day' and not exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=c.path);
+ p:='references/'||gen_random_uuid()||'.'||case when i.media_type in ('image/heic','image/heif') or i.byte_size>10485760 then 'jpeg' else split_part(i.media_type,'/',2) end;
+ insert into public.rose_private_image_copies(path,image_id,kind) values(p,i.id,p_kind);
+ return p;
+end $$;
+-- The second step, once the copy is stored. The database compares size and type, not the bytes. Repeating it with the
+-- same file returns the same reference.
+create function public.rose_private_image_promote(p_image uuid,p_kind text,p_path text) returns uuid language plpgsql security definer set search_path='' as $$
+declare u uuid:=public.rose_private_image_admin(); i public.rose_private_images; r public.rose_private_image_references; conv boolean; asset uuid; number uuid:=gen_random_uuid();
+begin
+ i:=public.rose_private_image_reference_ready(p_image,p_kind);
+ select * into r from public.rose_private_image_references x where x.image_id=i.id and x.kind=p_kind and x.removed_at is null and not x.linked;
  if found then
   if r.file_path=p_path then return r.id; end if;
   raise exception 'This image is already a % reference',p_kind;
  end if;
+ if not exists(select 1 from public.rose_private_image_copies c where c.path=p_path and c.image_id=i.id and c.kind=p_kind) then raise exception 'This copy was not started here. Start again'; end if;
  conv:=i.media_type in ('image/heic','image/heif') or i.byte_size>10485760;
- if not exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=p_path
-  and case when conv then o.metadata->>'mimetype'='image/jpeg' and p_path like '%.jpeg'
-   else o.metadata->>'mimetype'=i.media_type and o.metadata->>'size'=i.byte_size::text and p_path like '%.'||split_part(i.media_type,'/',2) end) then
-  raise exception 'The private copy does not match this original';
- end if;
- asset:=public.rose_exec_register_asset(p_path,p_kind,null,null,'Source: '||coalesce(i.tag_source,'not recorded')||'. Permission: '||i.permission||'. '||case when conv then 'JPEG copy of' else 'Unchanged copy of' end||' private library image '||i.id||', SHA-256 '||i.sha256||'.');
- insert into public.rose_private_image_references(image_id,asset_id,kind,file_path,converted,permission,created_by) values(i.id,asset,p_kind,p_path,conv,i.permission,u) returning * into r;
+ -- Waits for a deletion of this file that is already running.
+ perform 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=p_path
+  and case when conv then o.metadata->>'mimetype'='image/jpeg' else o.metadata->>'mimetype'=i.media_type and o.metadata->>'size'=i.byte_size::text end for share;
+ if not found then raise exception 'The private copy does not match this original'; end if;
+ asset:=public.rose_exec_register_asset(p_path,p_kind,null,null,'Private library reference '||number||'. Its source and permission are recorded in the Private Image Library.');
+ insert into public.rose_private_image_references(id,image_id,asset_id,kind,file_path,converted,permission,created_by) values(number,i.id,asset,p_kind,p_path,conv,i.permission,u) returning * into r;
+ delete from public.rose_private_image_copies c where c.path=p_path;
  if i.status='pending' then update public.rose_private_images x set status='accepted',review_note='Chosen as a private '||p_kind||' reference',updated_at=now() where x.id=i.id; end if;
  return r.id;
+end $$;
+
+-- Lists a reference made earlier in Creative Production under the photo it shows, so that it can be removed with
+-- rose_private_image_reference_remove. The page has compared the bytes; the database compares size and type.
+create function public.rose_private_image_reference_link(p_image uuid,p_asset uuid) returns uuid language plpgsql security definer set search_path='' as $$
+declare u uuid:=public.rose_private_image_admin(); i public.rose_private_images; a public.rose_exec_assets; found_id uuid;
+begin
+ select * into i from public.rose_private_images x where x.id=p_image and x.status not in ('uploading','deleting') for update;
+ if not found then raise exception 'Image not found'; end if;
+ select r.id into found_id from public.rose_private_image_references r where r.asset_id=p_asset and r.image_id=p_image; if found then return found_id; end if;
+ select x.* into a from public.rose_exec_assets x join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=x.object_path
+  where x.id=p_asset and x.kind in ('likeness','pose') and o.metadata->>'size'=i.byte_size::text and o.metadata->>'mimetype'=i.media_type;
+ if not found then raise exception 'This reference does not match this photo'; end if;
+ insert into public.rose_private_image_references(image_id,asset_id,kind,file_path,converted,permission,linked,created_by) values(i.id,a.id,a.kind,a.object_path,false,'Made in Creative Production. See its note there.',true,u) returning id into found_id;
+ return found_id;
 end $$;
 
 -- p_live must name every live campaign that uses the reference, as shown to the administrator. If another one has
@@ -200,7 +282,7 @@ end $$;
 -- Returns the files still to delete through Storage and how many photos are unfinished. Call it again after deleting
 -- them. Repeating it is safe, and photos that are already gone are ignored.
 create function public.rose_private_image_delete(p_ids uuid[],p_preview_only boolean) returns jsonb language plpgsql security definer set search_path='' as $$
-declare u uuid:=public.rose_private_image_admin(); n integer; files jsonb; gone uuid[]; hashes text[];
+declare u uuid:=public.rose_private_image_admin(); n integer; files jsonb; gone uuid[]; hashes text[]; imports uuid[];
 begin
  if coalesce(cardinality(p_ids),0) not between 1 and 500 or p_preview_only is null then raise exception 'Choose 1 to 500 images'; end if;
  perform 1 from public.rose_private_images i where i.id=any(p_ids) order by i.id for update;
@@ -212,33 +294,41 @@ begin
   select count(distinct r.image_id) into n from public.rose_private_image_references r where r.image_id=any(p_ids) and r.removed_at is null;
   if n>0 then raise exception '% in this selection % in use as a reference. Remove the reference first, under "References made here"',n||case n when 1 then ' photo' else ' photos' end,case n when 1 then 'is' else 'are' end; end if;
   insert into public.rose_private_image_deletions(sha256,deleted_by) select i.sha256,u from public.rose_private_images i where i.id=any(p_ids) and i.status<>'deleting' on conflict do nothing;
+  delete from public.rose_private_image_history h where h.image_id=any(p_ids);
   update public.rose_private_images i set status='deleting',store='none',stored_bytes=0,batch_note=null,review_note=null,subject=null,permission=null,tag_source=null,look=null,pose=null,setting=null,intended_use=null,
    tagged_by=null,tagged_at=null,updated_at=now() where i.id=any(p_ids) and i.status<>'deleting';
  end if;
  select array_agg(i.sha256) into hashes from public.rose_private_images i where i.id=any(p_ids);
- -- A removed reference may have left its copy behind. That is a file of this photo too.
+ -- A removed reference, or one that was never saved, may have left its full copy behind. That is a file of this photo too.
  with f as (select i.id,'rose-private-originals' as bucket,p.path from public.rose_private_image_stored_files(hashes) p join public.rose_private_images i on i.sha256=p.sha256
    union select r.image_id,'rose-executive-assets',r.file_path from public.rose_private_image_references r join public.rose_private_images i on i.id=r.image_id and i.status='deleting'
-    where r.image_id=any(p_ids) and exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=r.file_path))
+    where r.image_id=any(p_ids) and exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=r.file_path)
+   union select c.image_id,'rose-executive-assets',c.path from public.rose_private_image_copies c join public.rose_private_images i on i.id=c.image_id and i.status='deleting'
+    where c.image_id=any(p_ids) and exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=c.path))
  select coalesce(jsonb_agg(jsonb_build_object('bucket',f.bucket,'path',f.path) order by f.path),'[]'),count(distinct f.id),
   (select array_agg(i.id) from public.rose_private_images i where i.id=any(p_ids) and i.status='deleting' and i.id not in (select g.id from f g)) into files,n,gone from f;
  if gone is not null then
-  select array_agg(i.sha256) into hashes from public.rose_private_images i where i.id=any(gone);
+  select array_agg(i.sha256),array_agg(distinct i.batch_id) into hashes,imports from public.rose_private_images i where i.id=any(gone);
   update public.rose_private_image_batches b set deleted=b.deleted+(select count(*) from public.rose_private_images i where i.id=any(gone) and i.batch_id=b.id),
    duplicates=(select coalesce(jsonb_agg(case when e->>'sha256'=any(hashes) then '{"name":"Deleted photo"}'::jsonb else e end order by k),'[]') from jsonb_array_elements(b.duplicates) with ordinality d(e,k))
    where b.id in (select i.batch_id from public.rose_private_images i where i.id=any(gone)) or exists(select 1 from jsonb_array_elements(b.duplicates) e where e->>'sha256'=any(hashes));
-  -- Finished artwork points to the asset record of a removed reference, so that row stays, without its source text.
-  update public.rose_exec_assets a set source_note='Deleted from the Private Image Library, with its source and permission text.' where a.id in (select r.asset_id from public.rose_private_image_references r where r.image_id=any(gone));
+  -- Finished artwork points to the asset record of a removed reference, so that row stays. Its note holds only a number,
+  -- except for one made in Creative Production.
+  update public.rose_exec_assets a set source_note='Photo deleted from the Private Image Library.' where a.id in (select r.asset_id from public.rose_private_image_references r where r.image_id=any(gone) and r.linked);
+  update public.rose_private_image_copies c set image_id=null where c.image_id=any(gone);
   delete from public.rose_private_image_references r where r.image_id=any(gone);
   delete from public.rose_private_images i where i.id=any(gone);
+  -- When nothing of an import is left, the names of its other files go too.
+  update public.rose_private_image_batches b set names_removed=true,duplicates=public.rose_private_image_names_off(b.duplicates),aside=public.rose_private_image_names_off(b.aside)
+   where b.id=any(imports) and not exists(select 1 from public.rose_private_images i where i.batch_id=b.id);
  end if;
  return jsonb_build_object('files',files,'left',n);
 end $$;
 
 do $$ declare f record; begin
- for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('rose_private_image_tag','rose_private_image_reference_uses','rose_private_image_browse','rose_private_image_overview','rose_private_image_promote','rose_private_image_reference_remove','rose_private_image_delete') loop
+ for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('rose_private_image_tag','rose_private_image_reference_uses','rose_private_image_browse','rose_private_image_overview','rose_private_image_promote','rose_private_image_reference_remove','rose_private_image_reference_ready','rose_private_image_reference_link','rose_private_image_copy_plan','rose_private_image_delete') loop
   execute format('revoke all on function %s from public,anon,authenticated,service_role',f.sig);
-  if f.sig::text !~ 'reference_uses' then execute format('grant execute on function %s to authenticated',f.sig); end if;
+  if f.sig::text !~ 'reference_(uses|ready)' then execute format('grant execute on function %s to authenticated',f.sig); end if;
  end loop;
 end $$;
 notify pgrst,'reload schema';
