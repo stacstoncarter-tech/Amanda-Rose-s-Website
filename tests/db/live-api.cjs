@@ -49,7 +49,8 @@ function create(db){
      await as(db,who,`insert into storage.objects(bucket_id,name,metadata) values(${lit(bucket)},${lit(path)},${lit({eTag:'"'+crypto.createHash('md5').update(bytes).digest('hex')+'"',size:bytes.length,mimetype:req.headers()['content-type']})}::jsonb)`);api.files.set(bucket+'/'+path,bytes);return [{Key:path}]}
     if(method==='DELETE'){const n=await as(db,who,`with d as (delete from storage.objects where ${at} returning 1) select count(*) from d`);if(n!=='1')return [{message:'Object not found',statusCode:'404'},400];api.files.delete(bucket+'/'+path);return [{message:'Successfully deleted'}]}
     const found=await (access==='public'?sql(db,`select o.metadata->>'mimetype' from storage.objects o join storage.buckets b on b.id=bucket_id and b.public where ${at}`):as(db,who,`select metadata->>'mimetype' from storage.objects where ${at}`)),bytes=api.files.get(bucket+'/'+path);
-    return found&&bytes?{status:200,headers:cors,contentType:found,body:bytes}:[{message:'Object not found',statusCode:'404'},400]}
+    const range=/^bytes=0-(\d+)$/.exec(req.headers().range||''),part=range&&bytes?.subarray(0,Number(range[1])+1);
+    return found&&bytes?{status:part?206:200,headers:cors,contentType:found,body:part||bytes}:[{message:'Object not found',statusCode:'404'},400]}
    throw Error('Not translated: '+method+' '+p);
   })();
    if(fault==='lost')return route.abort('failed');

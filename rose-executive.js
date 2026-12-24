@@ -6,7 +6,7 @@ let token='', data=blank(), loading=false, searchRevision=0, searchTimer, artwor
 const text=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value==null?'':String(value);if(cls)n.className=cls;return n};
 const pill=(value,good=false,warn=false)=>text('span',value,'pill'+(good?' good':warn?' warning':''));
 const date=value=>value?new Date(value).toLocaleString():'Not run yet';
-const say=(message)=>{$('status').textContent=links.hide(message||'')};
+const say=(message,link)=>{$('status').textContent=links.hide(message||'');if(link)$('status').append(' ',link)};
 // The page belongs to one administrator (owner). Every lock starts a new epoch: running requests are aborted,
 // late replies are ignored and actions already submitted never continue under a later sign-in.
 let epoch=0,live=new AbortController(),owner='',account='',signOutMark=session.mark(),refused=false;
@@ -36,13 +36,14 @@ async function gateStatus(ids){if(!ids.length)return {gates:new Map(),gateError:
 // Files and publications an administrator should deal with. Null: website publishing is not installed or not answering.
 async function publicProblems(){try{return await rpc('release_problems')}catch(e){if(e.stopped)throw e;return null}}
 const releaseArtwork=()=>{artworkUrls.forEach(u=>URL.revokeObjectURL(u));artworkUrls=[]};
-const privateArtwork=path=>call('/storage/v1/object/authenticated/rose-executive-assets/'+path.split('/').map(encodeURIComponent).join('/'),{},r=>{if(!r.ok)throw Error('Private artwork could not be loaded ('+r.status+')');return r.blob()});
+const privateArtwork=(path,headers={})=>call('/storage/v1/object/authenticated/rose-executive-assets/'+path.split('/').map(encodeURIComponent).join('/'),{headers},r=>{if(!r.ok)throw Error('Private artwork could not be loaded ('+r.status+')');return r.blob()});
 async function artwork(path){await verified();const blob=await privateArtwork(path);const url=URL.createObjectURL(blob);artworkUrls.push(url);return {url,blob}}
 const publicFile='/storage/v1/object/rose-campaign-public/';
 // Storage reports some errors as HTTP 400 with the real status in the body.
 const storageReply=async r=>{const d=await r.json().catch(()=>null);return {ok:r.ok,status:Number(d?.statusCode)||r.status,message:d?.message||'storage error '+r.status,duplicate:!r.ok&&(d?.error==='Duplicate'||r.status===409||String(d?.statusCode)==='409')}};
 async function extras(blob){const {type,found}=window.RoseImageMetadata.inspect(await blob.arrayBuffer());return {type,found}}
-const extrasText=found=>'This file contains '+found.join(', ')+'. It cannot be made public, because that could reveal private details. Export a clean copy without metadata, import it in Creative Production, and review it again. The reviewed file is never altered here.';
+const extrasText='This picture carries hidden details that could reveal private information, so it cannot be made public. Make a clean copy of it, then review that copy. Your answers are kept.';
+const studio=(label,campaign,at='campaign')=>{const a=text('a',label);a.href='executive-creative.html#'+at+'='+campaign;return a},cleanLink=campaign=>studio('Make a clean copy',campaign,'artwork');
 // Returns how many files remain. Storage answers "not found" both for a missing file and for a refused
 // deletion, so the database's own list decides.
 async function removeAll(paths){
@@ -52,20 +53,22 @@ async function removeAll(paths){
 }
 const cached='Copies already loaded by browsers or the delivery network can last about five more minutes.';
 // Artwork may have been saved before Creative Production checked it, or another way, so it is compared again here.
-async function isReference(path,blob){
- const [art]=await request('rose_exec_assets?select=*&kind=eq.campaign_image&object_path=eq.'+encodeURIComponent(path)),none=art.people==='none';
+async function isReference(art,blob){
+ const none=art.people==='none';
  // Without a person there is no likeness of its own, so every saved reference is known instead.
  const saved=await request('rose_exec_assets?select=object_path&kind='+(none?'in.(likeness,pose)&limit=1000':'eq.likeness&id=eq.'+encodeURIComponent(art.reference_id)));
- return window.RoseReferenceCheck.matches(blob,none?saved.map(a=>a.object_path):saved[0].object_path,{read:privateArtwork,
+ return window.RoseReferenceCheck.matches(blob,none?saved.map(a=>a.object_path):saved[0].object_path,{read:path=>privateArtwork(path),head:path=>privateArtwork(path,{Range:'bytes=0-262143'}),progress:(n,all)=>{if(all>3)say('Comparing with your private photos: '+n+' of '+all+'…')},
   list:body=>call('/storage/v1/object/list/rose-executive-assets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},r=>{if(!r.ok)throw Error('File list unavailable');return r.json()})});
 }
 // Reserve a name, upload the reviewed bytes, then let the database compare both files and publish. Every
 // step can be repeated: a retry continues the same reservation and never overwrites a file.
 async function publishCampaign(id,fingerprint,path){
  const mine=epoch,blob=await privateArtwork(path),{type,found}=await extras(blob);alive(mine);
- if(found.length)throw Error('Not published. '+extrasText(found));
- let same;try{same=await isReference(path,blob)}catch(e){alive(mine);throw Error('Not published. The artwork could not be compared with the private reference photos, so nothing was made public. Try again.')}
- alive(mine);if(same)throw Error('Not published. The artwork is identical to a private reference photo. Reject this campaign, then import the finished artwork in Creative Production.');
+ if(found.length)throw Object.assign(Error('Not published. '+extrasText),{link:cleanLink(id)});
+ let same,art;try{[art]=await request('rose_exec_assets?select=*&kind=eq.campaign_image&object_path=eq.'+encodeURIComponent(path));same=await isReference(art,blob)}catch(e){alive(mine);throw Error('Not published. The artwork could not be compared with the private reference photos, so nothing was made public. Try again.')}
+ alive(mine);if(same)throw Error('Not published. The artwork is the same picture as a private reference photo. Reject this campaign, then import the finished artwork in Creative Production.')
+ // Removing hidden data must never turn a picture that said it was AI into a photo.
+ if(window.RoseImagePrepare.saysAI(art.source_note)&&art.image_type!=='ai')throw Object.assign(Error('Not published. The file of this artwork said it was made or changed with AI, but it is recorded as something else. Correct the image type, then review it again.'),{link:studio('Correct it in Creative Production',id,'artwork')});
  const plan=await rpc('release_prepare',{p_campaign:id,p_fingerprint:fingerprint});
  if(plan.state!=='live'){
   if(plan.source_path!==path||plan.size!==blob.size||plan.mimetype!==type)throw Error('Not published. The stored file does not match the reviewed artwork; refresh and review it again.');
@@ -135,10 +138,10 @@ function gatePanel(c){
  // Approval and release are different: only the live releasable flag means the product is public now.
  if(g.ready===true)box.append(document.createTextNode(' '),g.releasable===true?pill('Releasable now',true):pill('Not releasable: '+((g.release_blockers||[]).map(b=>holds[b]||b).join(', ')||'not confirmed'),false,true));
  if(g.missing?.length){const ul=document.createElement('ul');g.missing.forEach(m=>{const why=stepOf[m]?explain(c,stepOf[m]):null;ul.append(text('li',(needs[m]||m)+(why&&why.state!=='done'?'. '+why.text:'')))});box.append(text('p','Still needed:','muted'),ul);
-  if(g.missing.some(m=>stepOf[m])){const link=text('a','Open Creative Production');link.href='executive-creative.html';box.append(link)}}
+  if(g.missing.some(m=>stepOf[m]))box.append(studio('Open Creative Production',c.id))}
  if(g.missing?.some(m=>m==='product'||m==='campaign')){
   const again=text('div','','reassign'),b=text('button','Assign to executive again'),p=text('p',(g.missing.includes('campaign')?'This campaign was closed.':'The product changed after this campaign was prepared.')+' Assign it again to use the current product details. The previous artwork and ShopMy evidence will not carry over: add both again in ');
-  const link=text('a','Creative Production');link.href='executive-creative.html';p.append(link,document.createTextNode(', then complete a new review.'));b.type='button';
+  p.append(studio('Creative Production',c.id),document.createTextNode(', then complete a new review.'));b.type='button';
   b.onclick=()=>perform(async()=>{await rpc('enqueue',{p_product:c.product_id});await rpc('tick');say('Assigned again. Now add the artwork and ShopMy evidence in Creative Production.')});
   again.append(p,b);box.append(again)}
  if(g.review)box.append(text('p','Last review: '+g.review.decision+' · '+date(g.review.created_at)+(g.review.matches?'':' · no longer matches')+' · '+links.hide(g.review.evidence),'muted'));
@@ -147,8 +150,8 @@ function gatePanel(c){
  const made=Object.hasOwn(imageTypes,v.image_type||'')?imageTypes[v.image_type]:null,d=document.createElement('details');d.append(text('summary','Review exact campaign evidence'),field('Product',v.name),field('Retailer link (unchanged)',v.retailer_url,true),field('ShopMy link',v.affiliate_url,true),field('Caption',v.caption),field('People',next.people[v.people]?next.people[v.people]+'.':'Not recorded, so the likeness reference applies'),field('Image type',made?made.is+'.':'Not recorded'),field('Label visitors will see',made?.seen));
  const form=text('form','','review'),load=text('button','Load private artwork','secondary'),img=document.createElement('img');load.type='button';img.alt='Private campaign artwork under review';img.hidden=true;
  const approve=text('button','Approve campaign'),reject=text('button','Reject','secondary');approve.type=reject.type='button';approve.disabled=true;
- const warning=text('p','','note');load.onclick=async()=>{load.disabled=true;try{const {url,blob}=await artwork(v.artwork_path);img.src=url;await img.decode();img.hidden=false;approve.disabled=false;try{const {found}=await extras(blob);warning.textContent=found.length?extrasText(found):''}catch(e){warning.textContent='This file cannot be published: '+e.message}}catch(e){load.disabled=false;await report(e)}};
- form.append(load,img,warning,text('p','The artwork must not be the private reference photo. Publishing refuses an exact copy, but not one that was cropped, resized or exported again, so compare them yourself.'));const boxes={};
+ const warning=text('p','','note');load.onclick=async()=>{load.disabled=true;try{const {url,blob}=await artwork(v.artwork_path);img.src=url;await img.decode();img.hidden=false;try{const {found}=await extras(blob);if(found.length)warning.replaceChildren(extrasText+' ',cleanLink(c.id));else approve.disabled=false}catch(e){warning.textContent='This file cannot be published: '+e.message}}catch(e){load.disabled=false;await report(e)}};
+ form.append(load,img,warning,text('p','The artwork must not be the private reference photo. Publishing refuses the same picture, but not one that was cropped or edited, so compare them yourself.'));const boxes={};
  // Which questions apply depends on who is shown. Artwork without that answer keeps the earlier five.
  const asked=Object.entries(checks).filter(([k])=>k==='people_shown'?!!v.people:k!=='authorized_likeness'||v.people!=='none');
  for(const [k,label] of asked){const l=text('label','','exec-check'),i=document.createElement('input');i.type='checkbox';i.name=k;boxes[k]=i;l.append(i,document.createTextNode(k==='image_type'?label+': '+(made?made.is:'not recorded'):k==='people_shown'?label+': '+(next.people[v.people]||'not recorded'):label));form.append(l)}
@@ -163,7 +166,7 @@ function gatePanel(c){
 }
 function lock(){
  epoch++;live.abort();live=new AbortController();loading=false;refused=false;token='';searchRevision++;clearTimeout(searchTimer);
- releaseArtwork();data=blank();
+ releaseArtwork();window.RoseReferenceCheck.forget();data=blank();
  $('public-section').hidden=true;$('website-status').textContent='Checking';$('website-status').className='pill';for(const id of ['campaigns','agents','events','product','public-files'])$(id).replaceChildren();
  for(const id of ['count-campaigns','count-agents','count-done','count-blocked'])$(id).textContent='—';
  for(const id of ['mission','limits','last-tick'])$(id).textContent='';
@@ -191,7 +194,7 @@ async function verified(){
 async function report(e){
  if(e.stopped)return;
  if(e.other)await load().catch(()=>{});
- say(e.message);
+ say(e.message,e.link);
 }
 async function enter(){let ok;do ok=await authorize();while(ok===null);if(!ok)throw Error(locked())}
 async function load(){await refresh();await products()}
