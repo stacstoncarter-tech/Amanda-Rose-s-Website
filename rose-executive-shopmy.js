@@ -141,7 +141,7 @@ function create(host){
   if(now.product?.source_updated_at!==shown.revision)throw again('The product changed after this link was shown. Look at it again.');
   if(now.saved?.url!==data.saved?.url||now.saved?.recorded_at!==data.saved?.recorded_at)throw again('Another administrator saved a ShopMy link for this product in the meantime. Look at it first.');
   const l=shown.at&&earlier(now).links.find(x=>x.url===shown.url);
-  if(shown.at&&!l||!same(describe(now,shown.url,l||{}),shown))throw again('Something about this link changed after it was shown. Read the card again.');
+  if(shown.at&&!l||!same(describe(now,shown.url,l||(shown.kept?{kept:true}:{})),shown))throw again('Something about this link changed after it was shown. Read the card again.');
   if((queue||[]).some(g=>g.campaign_id===shown.campaign&&g.publication?.state==='live')&&!window.confirm('This takes a published campaign off the website: '+links.hide(now.product.name||'this campaign')+'.\n\nIt can be published again after a new review. Continue?'))throw Error('Nothing was changed.');
   const evidence=note(shown);links.refuse(evidence);
   await host.recordEvidence('attach_affiliate',{p_campaign:shown.campaign,p_url:shown.url,p_evidence:evidence},'affiliate',o=>o.url===shown.url&&o.evidence===evidence);
