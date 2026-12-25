@@ -26,8 +26,9 @@ const variant=(png,text)=>{
  const w=png.readUInt32BE(16),h=png.readUInt32BE(20),raw=Buffer.alloc((w+1)*h),hash=[0,1].flatMap(n=>[...crypto.createHash('sha256').update(n+text).digest()]).slice(0,48);
  for(let y=0;y<h;y++)for(let x=0;x<w;x++)raw[y*(w+1)+1+x]=Math.min(3,x*4/w|0)+4*Math.min(3,y*4/h|0);
  const size=png.subarray(16,24);return Buffer.concat([png.subarray(0,8),chunk('IHDR',size,[8,3,0,0,0]),chunk('PLTE',hash),chunk('IDAT',zlib.deflateSync(raw)),...Array(text.length).fill(chunk('IDAT')),chunk('IEND')])};
+// Closing the tab while it still leaves about:blank could wait forever in CI, so the address comes first and the close has a limit.
 // The ShopMy step as a person does it: enter the link, open it from the card, then answer.
-const openShopmy=async page=>{const [tab]=await Promise.all([page.waitForEvent('popup'),page.click('#shopmy-open')]);await tab.waitForLoadState();const url=tab.url();await tab.close();return url};
+const openShopmy=async page=>{const [tab]=await Promise.all([page.waitForEvent('popup'),page.click('#shopmy-open')]);await tab.waitForURL(url=>url.href!=='about:blank');const url=tab.url();let timer;await Promise.race([tab.close(),new Promise((_,no)=>{timer=setTimeout(()=>no(Error('The ShopMy tab did not close within 15 s')),15000)})]).finally(()=>clearTimeout(timer));return url};
 const enterShopmy=async(page,url)=>{await page.fill('#affiliate-url',url);await page.click('#affiliate-form button');await page.locator('#affiliate-form ~ #shopmy-card #shopmy-open').waitFor()};
 const saveShopmy=async(page,url)=>{await enterShopmy(page,url);await openShopmy(page);await page.click('#shopmy-yes')};
 module.exports={openShopmy,enterShopmy,saveShopmy,variant,launch,offlineArgs,isApi,fileList,assetRows,noPeople};
