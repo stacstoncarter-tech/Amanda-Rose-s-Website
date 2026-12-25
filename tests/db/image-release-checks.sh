@@ -20,6 +20,11 @@ see "alter policy rose_image_worker_read on storage.objects using(bucket_id='ros
 see "create or replace function rose_image_object_allowed(p_name text,p_write boolean) returns boolean language sql stable security definer as 'select true'" 'a changed file test'
 see 'grant execute on function rose_image_wake() to authenticated; alter function rose_image_wake() security definer' 'an internal function opened to signed-in people'
 see 'revoke execute on function rose_image_object_allowed(text,boolean) from authenticated' 'the file test can no longer be called'
+for t in tasks reviews releases; do see "drop trigger rose_image_step on rose_exec_$t" "a missing check on $t"; done
+see 'drop function rose_image_wake()' 'a missing wake-up function'
+see 'drop function rose_image_worker_copy(text,text)' 'a missing helper'
+see 'alter function rose_image_wake() owner to rose_test_storage' 'a queue function with another owner'
+see 'grant execute on function rose_image_worker_copy(text,text) to anon' 'a helper opened to visitors'
 see 'create policy rose_image_worker_more on storage.objects for delete to authenticated using(true)' 'an extra file rule'
 editor "$d" $UQ; same 'passes after an unused rollback' "$(overall "$d" $PEOPLEPOST)" PASS
 see "create policy rose_image_worker_read on storage.objects for select to authenticated using(bucket_id='rose-executive-assets')" 'a file rule left behind without the queue'

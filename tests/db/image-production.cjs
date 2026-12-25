@@ -48,7 +48,7 @@ const status=()=>Object.fromEntries(own(fs.readFileSync(path.join(root,'database
  assert.equal(own('select public.rose_image_wake()'),'idle');const outlook=JSON.parse(step('permissions').split('\n').pop());assert.equal(outlook.allowed,true,JSON.stringify(outlook));assert.equal(outlook.subject,'no_person');
  pass('steps D and E: the Executive worker prepares the campaign by itself; permissions are given with the runbook’s words');
 
- const request=step('request').split('\n');assert.equal(request.pop(),'called');assert.equal(await deliver(),'202 started');assert.match(step('result'),/^succeeded\|\|1\|110\|ai\|\|f\|0\|An AI draft is waiting\. Look at it, record who is shown/);
+ const request=step('request').split('\n');assert.equal(request.pop(),'called');assert.equal(await deliver(),'202 started');assert.match(step('result'),/^succeeded\|\|1\|110\|ai\|\|f\|0\|An AI draft is waiting\. Look at the picture and say who is shown/);
  assert.equal(cloud.state.calls.length,1);assert.equal(cloud.state.calls[0].images.length,1);assert.equal(hooks.signedOut,1);
  const kept=JSON.parse(db(`select row_to_json(x) from (select a.object_path,o.metadata->>'size' as size from rose_exec_assets a join storage.objects o on o.name=a.object_path where a.campaign_id='${campaign}') x`));assert.equal(files.get(kept.object_path).length,+kept.size);
  assert.equal(db(`select o.status||'/'||(select count(*) from rose_public_catalog where id=o.id)||'/'||(select count(*) from rose_exec_releases where campaign_id='${campaign}') from shopping_offers o where id='${offer}'`),'draft/0/0');

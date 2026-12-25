@@ -327,7 +327,10 @@ exp(needs,kind,key,val) as (values -- what the files in database/ create after t
  -- The optional image queue: expected exactly while it is applied (its rollback drops this index).
   ('public.rose_image_jobs_ready_idx','rule','storage.objects: rose_image_worker_insert','insert for authenticated with check ((bucket_id = ''rose-executive-assets''::text) AND CASE WHEN <administrator> THEN false ELSE rose_image_object_allowed(name, true) END)'),
   ('public.rose_image_jobs_ready_idx','rule','storage.objects: rose_image_worker_read','read for authenticated using ((bucket_id = ''rose-executive-assets''::text) AND CASE WHEN <administrator> THEN false ELSE rose_image_object_allowed(name, false) END)'),
-  ('public.rose_image_jobs_ready_idx','trigger','public.rose_exec_assets: rose_image_asset_source','CREATE TRIGGER rose_image_asset_source BEFORE INSERT OR UPDATE ON public.rose_exec_assets FOR EACH ROW EXECUTE FUNCTION rose_image_asset_guard() [function in public]')
+  ('public.rose_image_jobs_ready_idx','trigger','public.rose_exec_assets: rose_image_asset_source','CREATE TRIGGER rose_image_asset_source BEFORE INSERT OR UPDATE ON public.rose_exec_assets FOR EACH ROW EXECUTE FUNCTION rose_image_asset_guard() [function in public]'),
+  ('public.rose_image_jobs_ready_idx','trigger','public.rose_exec_releases: rose_image_step','CREATE TRIGGER rose_image_step BEFORE INSERT OR UPDATE ON public.rose_exec_releases FOR EACH ROW WHEN ((new.state <> ''down''::text)) EXECUTE FUNCTION rose_image_step_guard() [function in public]'),
+  ('public.rose_image_jobs_ready_idx','trigger','public.rose_exec_reviews: rose_image_step','CREATE TRIGGER rose_image_step BEFORE INSERT ON public.rose_exec_reviews FOR EACH ROW WHEN ((new.decision = ''approved''::text)) EXECUTE FUNCTION rose_image_step_guard() [function in public]'),
+  ('public.rose_image_jobs_ready_idx','trigger','public.rose_exec_tasks: rose_image_step','CREATE TRIGGER rose_image_step BEFORE INSERT OR UPDATE ON public.rose_exec_tasks FOR EACH ROW WHEN (((new.kind = ''image''::text) AND (new.status = ''done''::text))) EXECUTE FUNCTION rose_image_step_guard() [function in public]')
 ),
 rel as materialized (select c.oid,c.relkind::text as kind,c.relrowsecurity as rls,c.relforcerowsecurity as forced,c.relacl,c.relowner,c.reloptions,s.nspname||'.'||c.relname as name,
   case when s.nspname='storage' then 'storage' when c.relname in ('shopping_offers','shop_admins') then 'shop' else 'rose' end as grp
@@ -407,14 +410,14 @@ opsfn(sig,want,acl) as (values -- other functions the files in database/ create:
   ('rose_ops.review(text,integer,boolean,text)','ef4116a1367a4b8defe705403cd8c439','nnn'),
   ('rose_ops.submit(text,text,text,integer,text,text[])','dae0d448cd0ce6af52dfb3c384dd0ab6','nnn'),
   ('rose_image_admin()','9ab6a45c353ab3b826b9925ebd4785ca','nnn'),
-  ('rose_image_asset_guard()','9841cc0792b4f47f7e8a47cb704ca845','nnn'),
+  ('rose_image_asset_guard()','7d4eef098a03879580f59f941a745804','nnn'),
   ('rose_image_assign()','654656d88a99ed37cdb711d913a9944a','nnn'),
   ('rose_image_audit_guard()','0d9f7122f0e5db36dc981685bae796fb','nnn'),
   ('rose_image_authorize_reference(text,uuid,text,uuid,jsonb,text)','d8b3a9e066d0365289114c825ce745d2','nyn'),
   ('rose_image_brand_key(text)','880707a768af46bd0c5f7667c31e0327','nnn'),
   ('rose_image_cancel(uuid)','e9723651e25fbed391f8b107416fcd61','nyn'),
   ('rose_image_claim(text[],integer)','f18037f1e417eda2a417d561a3ad2a5d','nyn'),
-  ('rose_image_complete(uuid,text,jsonb)','4675ba2761acf1562b1b07988e8fcafb','nyn'),
+  ('rose_image_complete(uuid,text,jsonb)','bd22e17c2855dc6e7ca3b79bf9d8d605','nyn'),
   ('rose_image_create(uuid,text,text,text,uuid,bigint)','7b0e8ef64bb0d5c257df3f868e4a8ce4','nnn'),
   ('rose_image_current(rose_image_jobs)','7c7c072fd6ea4b4bdb82262ece961042','nnn'),
   ('rose_image_day(timestamp with time zone)','7d80a8c3d3cd6ef18420e666d6c3fb84','nnn'),
@@ -444,6 +447,7 @@ opsfn(sig,want,acl) as (values -- other functions the files in database/ create:
   ('rose_image_set_brand_rule(text,text,boolean,boolean,text,boolean)','8e30cd69b6a2828178a00b43b084fddb','nyn'),
   ('rose_image_shared_suffix(text)','318c55342887d412c789c5dcf98180fb','nnn'),
   ('rose_image_spend(uuid,text)','3f68b95a652d004b652c1bd7072fa864','nyn'),
+  ('rose_image_step_guard()','4c26f3787f7bd387accb4aab47cae98d','nnn'),
   ('rose_image_wake()','e6ed901b42e362c04f49b8df84a30e1d','nnn'),
   ('rose_image_withdraw_reference(uuid)','10077a8005646272ffd737388a8e0aa3','nyn'),
   ('rose_image_worker()','5d0e56da188a20dea6cd4d41db234e8d','nnn'),
@@ -537,6 +541,8 @@ checks(n,item,result,detail) as (
    select sig,acl,concat((select case when has_function_privilege(oid,o,'execute') then 'y' else 'n' end from pg_roles where rolname='anon'),(select case when has_function_privilege(oid,o,'execute') then 'y' else 'n' end from pg_roles where rolname='authenticated'),(select case when has_function_privilege(oid,o,'execute') then 'y' else 'n' end from pg_roles where rolname='service_role')) got
    from (select sig,acl,to_regprocedure('public.'||sig) o from fn) y where o is not null) z where got<>acl
  union all select 5,'Function owner',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Owned by an account that cannot bypass row security: '||left(string_agg(have.oid::regprocedure::text,', '),300),'Every owner bypasses row security') from have join pg_roles r on r.oid=proowner where not (rolsuper or rolbypassrls)
+ union all select 6,'Functions of the optional image queue',case when to_regclass('public.rose_image_jobs_ready_idx') is null or count(*)=0 then 'PASS' else 'STOP' end,case when to_regclass('public.rose_image_jobs_ready_idx') is null then 'The queue is not applied' else coalesce('Missing, changed, callable by others or with another owner: '||left(string_agg(w.sig,', '),400),'All as installed') end
+  from opsfn w left join pg_proc p on p.oid=to_regprocedure('public.'||w.sig) left join cand on cand.oid=p.oid left join pg_roles r on r.oid=p.proowner where w.sig like 'rose\_image\_%' and (cand.oid is null or md5(regexp_replace(cand.def,'\s','','g'))<>w.want or cand.acl<>w.acl or not (r.rolsuper or r.rolbypassrls))
  union all select 11,'Public campaign bucket',case when v='ok' then 'PASS' else 'STOP' end,case v when 'ok' then 'Public, images only, 10 MB at most' else coalesce(v,'Missing') end from val where k='public bucket'
  union all select 12,'Private artwork bucket is private',case when v='false' then 'PASS' else 'STOP' end,case v when 'false' then 'Yes' when 'true' then 'It is PUBLIC' else 'Bucket rose-executive-assets not found' end from val where k='private bucket'
  union all select 13,'No approval without a valid review',case when v='0' then 'PASS' else case when (select v from val where k='paused')='false' and v is not null then 'WAIT' else 'STOP' end end,coalesce(v||' campaign(s) marked ready or reviewed without a current approval. The worker corrects changed evidence on its next run','The approval check is missing') from val where k='false ready'

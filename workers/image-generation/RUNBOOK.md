@@ -210,7 +210,7 @@ Expect `succeeded`, no code, 1 attempt, 110 neurons, `ai`, `people` empty, not a
 ## G. Checks after the first image
 
 - [ ] The owner opens the picture in Creative Production. It is labelled AI, and people are "not recorded"
-- [ ] It cannot be attached yet. **If anyone is shown, stop here:** leave it unattached and do not use it
+- [ ] It cannot be attached yet, and the page says "Look at the picture and say who is shown". Linking a likeness reference does not replace that answer. **If anyone is shown, stop here:** leave it unattached and do not use it
 - [ ] If nobody is shown: under "People", choose "No person is shown" and save the correction. Then open it again, look closely and attach it. Compare every detail with the reference picture
 - [ ] It still needs the combined review. Do not approve this made-up product
 - [ ] The product is still a draft, and nothing was published
@@ -272,7 +272,7 @@ Order: this queue first, always. Only then, if needed at all, `executive_artwork
 3. Run `database/executive_artwork_people_verify.sql`: `PASS`.
 4. Delete the function and its six secrets, the two Vault secrets, the worker account and the Cloudflare token.
 
-Drafts stay, attached or not, typed AI. Live campaigns are not touched. The queue can be applied again later.
+Drafts stay, attached or not, and typed AI. But the database then no longer enforces two rules for them: an administrator could change the type, or link a likeness reference instead of saying who is shown. The pages still ask for both. Answer or leave unattached every waiting draft before a rollback. Live campaigns are not touched. The queue can be applied again later.
 
 ## Replacing a secret
 

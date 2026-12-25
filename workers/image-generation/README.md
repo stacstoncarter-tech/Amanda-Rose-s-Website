@@ -8,7 +8,7 @@ An optional program that makes AI campaign drafts by itself, for a person to rev
 2. The image worker asks for work over HTTPS. The database turns each open image task into one request, if the standing permissions allow it, using the campaign's product details and the authorized reference images.
 3. The worker reduces the references below 512 pixels, has the cost counted, and makes one call. The picture is decoded in full and stored as a private PNG. Damaged, flat, oversized or wrong-sized files, and files with content credentials, are refused.
 4. The picture is added to its campaign as a **draft** of image type **AI**. That type cannot be changed. Who is shown stays empty, because no code here can see that, and the image task stays open.
-5. A person looks at it in Creative Production, records who is shown, attaches it and gives the combined review. Only then can it be published. If the request was made without a person, the picture cannot be recorded as showing Amanda; if somebody is shown, it cannot be used.
+5. A person looks at it in Creative Production, says who is shown (a likeness reference does not replace that answer), attaches it and gives the combined review. Only then can it be published. If the request was made without a person, the picture cannot be recorded as showing Amanda; if somebody is shown, it cannot be used.
 
 A changed product, withdrawn permission or changed brand rule cancels the request. A failed or cancelled request is not repeated by itself; an administrator can ask again with `rose_image_request`. Artwork that a person attached is never touched, and a new draft never attaches itself.
 
@@ -33,7 +33,7 @@ A changed product, withdrawn permission or changed brand rule cancels the reques
 ## What only a person can catch
 
 - **A private photo stored elsewhere.** The check covers the private bucket `rose-executive-assets` only: every file in its `references/` folder, and every file recorded as a likeness in `rose_exec_assets`, in whatever folder of that bucket. It does not look at unrecorded files in `campaigns/`, `generation-references/`, `generation-tests/` or other folders, at other buckets, or at photos that were never uploaded.
-- **A changed copy.** The database refuses an exact copy of a private photo as a product picture, and an exact copy of a worker image as a photo, layout or likeness. A copy that was cropped, resized, edited or saved again is a different file, and nothing here recognises it. That covers both a private photo offered as a product picture and an AI image relabelled as a photo.
+- **A changed copy.** The database refuses an exact copy of a private photo as a product picture, and an exact copy of a worker image as a photo, layout or likeness. A copy that was cropped, resized, edited or saved again is a different file, and the database does not recognise it. The administrator pages compare what pictures look like: they still find a smaller, turned or resaved copy of a worker image and record it as AI, but not a cropped or recoloured one. If the person answers there that the two pictures are different, that answer is recorded and believed. That covers both a private photo offered as a product picture and an AI image relabelled as a photo.
 - **A person in the result.** The no-person rule is an instruction to the model, not a guarantee. A shop text that mentions people is left out of the request, and one that names Amanda stops it; the lists of words are short and English only.
 - **A wrong brand on the product.** Rules use the brand saved with the product. If that is wrong, the wrong brand's rule applies. Check it before authorizing the product's picture.
 - **The product itself.** Compare every detail with the real one.
@@ -130,7 +130,8 @@ The queue adds two file rules and one trigger to tables the release uses. If the
 
 - Its file rules answer "no" after at most 0.2 seconds a file, so the worker loses access and nobody gains any. Administrators are recognised first and never wait for the queue.
 - Its trigger lets a person's own photos and artwork through. A worker's image is recognised by its path alone, stays typed AI and cannot be added by hand.
-- **What is missed meanwhile:** an exact copy of a worker's image, saved by hand under a new name and typed as a photo or saved as a reference. Row "No copy of a worker picture has another type" of the status check reports it once the queue can be read again.
+- A worker's draft still needs the answer who is shown before a likeness reference can be linked, because its path alone identifies it.
+- **What is missed meanwhile:** an exact copy of a worker's image, saved by hand under a new name and typed as a photo or saved as a reference. Row "No copy of a worker picture has another type" of the status check reports it once the queue can be read again. If such a copy has a reference but no answer who is shown, it can be attached only while the fault lasts; afterwards every further step (attaching, approving, preparing, publishing) refuses it until someone answers.
 - **Not covered:** someone taking away the right to *call* `rose_image_object_allowed`. PostgreSQL then refuses every read of private files. The release check file reports it; `image_generation_queue_rollback.sql` or applying the queue again repairs it.
 
 `bash tests/db/image-faults.sh` tries each fault in the database and on the real administrator pages.

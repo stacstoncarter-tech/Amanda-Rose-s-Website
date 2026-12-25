@@ -4,7 +4,7 @@
 // artwork that was saved as AI before. Compares what the pictures look like, not their bytes: a copy without hidden data
 // or colour profile, turned upright, saved again or made smaller is still found. A cropped, edited or recoloured one is
 // not, so the reviewer remains the real safeguard. This runs in the browser; the database does not enforce it.
-const folder='references',page=1000,{views,alike,couldBe,size,saysAI,itself,differs,declaresAI,own}=window.RoseImagePrepare;
+const folder='references',page=1000,{views,alike,couldBe,size,saysAI,byWorker,machine,differs,declaresAI,own}=window.RoseImagePrepare;
 // Saved files never change, so each is loaded once. Only in memory, and emptied on every lock.
 const seen=new Map(),shapes=new Map();
 let round=0;
@@ -75,7 +75,7 @@ async function matches(blob,own,{list,...options}){
 }
 // Where is this picture saved as AI artwork, in any campaign? rows(offset) answers the artwork records, page by page; list
 // answers Storage's file list, which knows how large each file is. note: the private note of this picture's own record.
-// matches: {asset,blob,said,known}. said: the file itself said AI, otherwise a person did; those come first. known: a
+// matches: {asset,blob,said,known}. said: the file itself said AI or the image worker made it, otherwise a person did; those come first. known: a
 // person already compared this pair and found two different pictures. skipped: AI artwork whose file is damaged, not
 // complete or gone. It is reported instead of refused: one lost draft must not stop all work, and a person answers and
 // reviews as well.
@@ -89,7 +89,7 @@ async function savedAI(blob,{rows,list,except,note='',...options}){
  const at=path=>ai.find(a=>a.object_path===path),skipped=ai.filter(a=>!sizes.has(a.object_path)),known=differs(note);
  const hits=await find(blob,ai.filter(a=>sizes.has(a.object_path)).map(a=>({path:a.object_path,size:sizes.get(a.object_path)})),{...options,every:true,broken:e=>skipped.push(at(e.path))});
  const matches=[];
- for(const f of hits){const asset=at(f.path),file=await complete(f,options.read);matches.push({asset,blob:file,said:itself(asset.source_note)||await declaresAI(new Uint8Array(await file.arrayBuffer())),known:known.includes(asset.id.slice(0,8))})}
+ for(const f of hits){const asset=at(f.path),file=await complete(f,options.read);matches.push({asset,blob:file,said:machine(asset)||await declaresAI(new Uint8Array(await file.arrayBuffer())),known:known.includes(asset.id.slice(0,8))})}
  if(mine!==round)throw Error('Stopped');
  const rank=m=>m.said?0:saysAI(m.asset.source_note)?1:2;
  return {matches:matches.sort((a,b)=>rank(a)-rank(b)||ai.indexOf(a.asset)-ai.indexOf(b.asset)),skipped};
@@ -113,7 +113,7 @@ function ask(left,right,count){
 async function decide(matches,blob,{name,hide,until=()=>true}){
  const open=matches.filter(m=>!m.known),same=[],different=[];
  for(const [n,m] of open.entries()){
-  const answer=await ask({blob,label:'This picture',text:name},{blob:m.blob,label:'Saved as AI',text:hide(describe(m.asset))+'. '+(m.said?'Its file said it was made or changed with AI.':'A person said it was made or changed with AI.')},open.length>1?'Picture '+(n+1)+' of up to '+open.length+' to compare.':'');
+  const answer=await ask({blob,label:'This picture',text:name},{blob:m.blob,label:'Saved as AI',text:hide(describe(m.asset))+'. '+(byWorker(m.asset)?'It was made with AI by the image worker.':m.said?'Its file said it was made or changed with AI.':'A person said it was made or changed with AI.')},open.length>1?'Picture '+(n+1)+' of up to '+open.length+' to compare.':'');
   if(!answer)throw Object.assign(Error('No answer'),{unanswered:true});
   if(answer==='different'){different.push(m);continue}
   same.push(m);if(until(m))break;

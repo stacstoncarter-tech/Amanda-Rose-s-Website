@@ -545,13 +545,14 @@ declare j public.rose_image_jobs; o storage.objects; asset uuid; cid uuid; clean
  foreach k in array array['engine','model','licence','workflow_sha256','seed','sha256','md5','size','width','height','source_sha256','source_type','product_fingerprint'] loop clean:=clean||jsonb_build_object(k,p_result->>k); end loop;
  clean:=clean||jsonb_build_object('neurons',j.neurons_reserved);
  if j.engine->>'kind'<>'test' then
-  -- "people" stays empty: the request does not prove the result. Without that answer nothing can be approved.
+  -- "people" stays empty: the request does not prove the result. No likeness reference is linked either, also when one
+  -- was sent: artwork without both answers cannot be attached. rose_image_asset_guard keeps it so until a person answers.
   insert into public.rose_exec_assets(object_path,kind,campaign_id,source_revision,reference_id,source_note,created_by,image_type)
-   values(j.result_path,'campaign_image',j.campaign_id,(j.product->>'source_updated_at')::timestamptz,j.reference_id,
+   values(j.result_path,'campaign_image',j.campaign_id,(j.product->>'source_updated_at')::timestamptz,null,
     'AI-generated image from the image worker. Not reviewed by a person. '||case j.subject when 'no_person' then 'Requested without any person. Whether one is shown was not checked.' else 'Requested with the authorized likeness. Who is shown was not checked.' end
     ||' Engine: '||j.engine_id||'. Model: '||(j.engine->>'model')||'. Licence: '||(j.engine->>'licence')||'. Seed: '||j.seed||'. SHA-256: '||(p_result->>'sha256')||'. Request: '||j.id||'.',j.lease_worker,'ai') returning id into asset;
   -- Only the wording of an open task changes. Its status, artwork a person attached, and every approval stay as they are.
-  update public.rose_exec_tasks set reason='An AI draft is waiting. Look at it, record who is shown, then attach it or import other artwork',updated_at=clock_timestamp()
+  update public.rose_exec_tasks set reason='An AI draft is waiting. Look at the picture and say who is shown, then attach it or import other artwork',updated_at=clock_timestamp()
    where campaign_id=j.campaign_id and kind='image' and status in ('queued','blocked');
   insert into public.rose_exec_events(campaign_id,event,detail) values(j.campaign_id,'ai_image_draft_saved','AI-generated draft '||asset||' saved privately. Not looked at, attached, reviewed or published.');
  end if;
@@ -608,7 +609,7 @@ create or replace function public.rose_image_file_facts(p_path text,p_etag text,
  person:=exists(select 1 from public.rose_image_jobs j where j.subject='authorized_likeness' and j.asset_id is not null and j.result_md5=p_etag and j.result_size::text=p_size); end $$;
 -- Refuses test output as artwork, including a copy imported by hand; refuses a file a worker was given a path for
 -- unless it arrives through rose_image_complete; keeps every worker image, or exact copy of one, typed 'ai'; and
--- refuses one as a likeness, or as showing Amanda when it was made without her likeness. A copy that was
+-- refuses one as a likeness, with a likeness reference in place of the answer who is shown, or as showing Amanda when it was made without her likeness. A copy that was
 -- edited, resized or saved again is a different file: only the reviewer can catch that.
 -- When the queue cannot be read, a person's own photos and artwork are saved as if there were no queue. A row that
 -- says it comes from the worker, by its path or its note, is still held to 'ai' and cannot be added. An exact copy
@@ -618,7 +619,7 @@ declare etag text; bytes text; f record; moved boolean:=true; unread boolean:=fa
  marked boolean:=new.object_path ~ '^campaigns/[^/]+/[0-9a-f]{8}-[0-9a-f]{4}-8'; claims boolean:=marked or new.source_note like 'AI-generated image from the image worker.%'; begin
  if tg_op='UPDATE' then
   moved:=new.object_path is distinct from old.object_path;
-  if not moved and new.kind is not distinct from old.kind and new.image_type is not distinct from old.image_type and new.people is not distinct from old.people then return new; end if;
+  if not moved and new.kind is not distinct from old.kind and new.image_type is not distinct from old.image_type and new.people is not distinct from old.people and new.reference_id is not distinct from old.reference_id then return new; end if;
  end if;
  select btrim(o.metadata->>'eTag','"'),o.metadata->>'size' into etag,bytes from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=new.object_path;
  begin select * into strict f from public.rose_image_file_facts(new.object_path,etag,bytes);
@@ -632,9 +633,31 @@ declare etag text; bytes text; f record; moved boolean:=true; unread boolean:=fa
  if new.people='amanda' and (marked or f.issued or f.made) and not f.person then
   if unread then raise exception 'The image queue cannot be read now, so this answer was not saved. Try again later'; end if;
   raise exception 'This image was made with AI without any likeness of Amanda. If it shows a person, it cannot be used'; end if;
+ -- Older artwork may use a likeness reference in place of the answer who is shown. For these pictures only the answer
+ -- counts. Without both, every step of the release refuses them: attaching, approving, preparing and publishing.
+ if new.kind='campaign_image' and new.people is null and new.reference_id is not null and (marked or f.issued or f.made) then
+  raise exception 'This image was made with AI by the image worker. Look at the picture and say who is shown'; end if;
  return new; end $$;
 drop trigger if exists rose_image_asset_source on public.rose_exec_assets;
 create trigger rose_image_asset_source before insert or update on public.rose_exec_assets for each row execute function public.rose_image_asset_guard();
+-- The same rule once more where artwork is attached, approved, prepared and published. It matters for one case only: an
+-- exact copy that was saved by hand, with a reference and no answer, while the queue could not be read. If the queue
+-- cannot be read now either, the step goes on as if there were no queue.
+create or replace function public.rose_image_step_guard() returns trigger language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
+declare x public.rose_exec_assets; etag text; bytes text; f record; begin
+ if tg_table_name='rose_exec_tasks' then select a.* into x from public.rose_exec_assets a where a.id::text=to_jsonb(new)->'output'->>'asset_id';
+ else select a.* into x from public.rose_exec_tasks t join public.rose_exec_assets a on a.id::text=t.output->>'asset_id' where t.campaign_id=new.campaign_id and t.kind='image'; end if;
+ if x.id is null or x.people is not null then return new; end if;
+ select btrim(o.metadata->>'eTag','"'),o.metadata->>'size' into etag,bytes from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=x.object_path;
+ begin select * into strict f from public.rose_image_file_facts(x.object_path,etag,bytes); exception when others then return new; end;
+ if f.issued or f.made then raise exception 'This image was made with AI by the image worker. Look at the picture and say who is shown'; end if;
+ return new; end $$;
+drop trigger if exists rose_image_step on public.rose_exec_tasks;
+create trigger rose_image_step before insert or update on public.rose_exec_tasks for each row when (new.kind='image' and new.status='done') execute function public.rose_image_step_guard();
+drop trigger if exists rose_image_step on public.rose_exec_reviews;
+create trigger rose_image_step before insert on public.rose_exec_reviews for each row when (new.decision='approved') execute function public.rose_image_step_guard();
+drop trigger if exists rose_image_step on public.rose_exec_releases;
+create trigger rose_image_step before insert or update on public.rose_exec_releases for each row when (new.state<>'down') execute function public.rose_image_step_guard();
 
 do $$ declare f regprocedure; begin
  for f in select p.oid::regprocedure from pg_proc p where p.pronamespace='public'::regnamespace and p.proname like 'rose\_image\_%' loop
