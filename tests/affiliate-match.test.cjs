@@ -309,3 +309,57 @@ test('real capture tool output matches only when it identifies the variant',()=>
   assert.equal(status([run(base+'?variant=green',group)],[rec(record)]),'incomplete');
   assert.equal(status([run(base,group)],[rec(record)]),'incomplete');
 });
+
+/* Earlier links of one saved product, for the person who decides on the ShopMy step. */
+const {earlierLinks,saveable,sameLink,elsewhere}=require('../rose-affiliate-match.js');
+const product=(o={})=>({name:'Test Dress',url:PAGE+'?variant=1&utm_source=x',image:'https://shop.example.com/a.jpg',description:'Soft dress',category:'fashion',catalog:{brand:'Example Brand',imported_price:'10'},...o});
+const review=(o={})=>({url:'https://go.shopmy.us/p/a',decision:'approved',at:'2026-12-01T10:00:00Z',live:product(),...o});
+
+test('one earlier link of an unchanged product is offered; price, category and tracking do not count as changes',()=>{
+  const now=product({url:PAGE+'?utm_source=y&variant=1',category:'beauty',name:' Test  Dress ',catalog:{brand:'Example Brand',imported_price:'20',import_price_checked_at:'x'}});
+  assert.deepEqual(earlierLinks(now,[review()]),{status:'same',links:[{url:'https://go.shopmy.us/p/a',at:'2026-12-01T10:00:00Z',rejected:false,changed:[]}]});
+});
+test('any change that can mean another color or size makes it only a possible match, and names it',()=>{
+  for(const [o,word] of [[{url:PAGE+'?variant=2'},'shop address'],[{url:PAGE+'?variant=1#size=l'},'shop address'],[{name:'Test Dress Red'},'name'],[{image:'https://shop.example.com/b.jpg'},'picture'],[{description:'Soft red dress'},'description'],[{catalog:{brand:'Other'}},'brand'],[{catalog:{brand:'Example Brand',color:'Red'}},'color or size'],[{catalog:{brand:'Example Brand',Size:'L'}},'color or size']]){
+    const r=earlierLinks(product(o),[review()]);assert.equal(r.status,'possible',word);assert.deepEqual(r.links[0].changed,[word]);
+  }
+  assert.equal(earlierLinks(product(),[review({live:null})]).status,'possible');
+  assert.equal(earlierLinks(undefined,[review()]).status,'possible');
+});
+test('several different links are never reduced to one, whatever their order; the same link counts once',()=>{
+  const a=review(),b=review({url:'https://go.shopmy.us/p/b',at:'2026-12-05T10:00:00Z'}),again=review({at:'2026-11-01T10:00:00Z',live:product({name:'Old'})});
+  for(const list of [[a,b,again],[again,b,a],[b,again,a]]){const r=earlierLinks(product(),list);assert.equal(r.status,'several');assert.deepEqual(r.links.map(l=>[l.url.slice(-1),l.at,l.changed]),[['b',b.at,[]],['a',a.at,[]]])}
+  assert.equal(earlierLinks(product(),[a,review({url:a.url+'/'})]).status,'several');
+});
+test('only approvals offer a link, and a later rejection is mentioned',()=>{
+  const no=o=>review({decision:'rejected',...o});
+  assert.equal(earlierLinks(product(),[no()]).status,'none');
+  const r=earlierLinks(product(),[review(),no({at:'2026-12-09T10:00:00Z'})]);assert.equal(r.status,'possible');assert.equal(r.links[0].rejected,true);assert.equal(r.links[0].at,review().at);
+  assert.equal(earlierLinks(product(),[no({at:'2026-11-01T10:00:00Z'}),review()]).status,'same');
+  for(const list of [null,undefined,[],[review({url:'https://evil.example/shopmy.us/a'}),review({url:null})]])assert.equal(earlierLinks(product(),list).status,'none');
+});
+test('the rule for a pasted link is the database rule, wider than the strict one',()=>{
+  const rule=new RegExp(/'(\^https:[^']*shopmy[^']*)'/.exec(read('database/executive_artwork_people.sql'))[1].replaceAll('[^[:space:]]','\\S'),'i');
+  const wide=['https://shopmy.us/p/\u00e9','https://shopmy.us/a?x=%FF','https://shopmy.us/a\\b','https://go.shopmy.us/..'],strict=['https://shopmy.us/p/a','HTTPS://GO.shopmy.us/a#x'];
+  for(const u of wide){assert(saveable(u),u);assert(rule.test(u),u);assert.equal(affiliateUrl(u),'',u)}
+  for(const u of strict){assert(saveable(u)&&rule.test(u)&&affiliateUrl(u),u)}
+  for(const u of ['http://shopmy.us/a','https://shopmy.us','https://shopmy.us/','https://shopmy.us:443/a','https://shopmy.us.evil.example/a','https://u@shopmy.us/a','https://evil.example/shopmy.us/a','https://a.b.shopmy.us/a','https://shopmy.us/a b','https://shopmy.us/'+'a'.repeat(4096),'',null,7]){assert.equal(saveable(u),false,String(u));if(typeof u==='string'&&u.length<4096)assert.equal(rule.test(u),false,u)}
+});
+test('spellings of one link are the same link, other links are not; a named destination is compared',()=>{
+  const a='https://shopmy.us/p/a';
+  for(const b of [a,a+'/',a+'#x',a+'?utm_source=i','https://go.shopmy.us/p/a','https://shopmy.us/p/%61'])assert(sameLink(a,b),b);
+  for(const b of ['https://shopmy.us/p/A','https://shopmy.us/p/b',a+'?id=2','https://evil.example/p/a','',undefined])assert(!sameLink(a,b),String(b));
+  assert(!sameLink('not a link','other'));
+  const go='https://go.shopmy.us/r?url=';assert.equal(elsewhere(go+encodeURIComponent(PAGE+'?utm_source=x'),PAGE),false);assert.equal(elsewhere(go+encodeURIComponent('https://evil.example/'),PAGE),true);assert.equal(elsewhere(a,PAGE),false);
+});
+test('the saved note says only what happened and always passes the database rule for evidence',()=>{
+  const context=vm.createContext({window:{},document:{},URL,URLSearchParams});
+  for(const f of ['rose-executive-links.js','rose-executive-next.js','rose-product-import.js','rose-affiliate-match.js','rose-executive-shopmy.js'])vm.runInContext(read(f),context);
+  const {note,warnings}=context.window.RoseShopmyStep,item=o=>({at:'',kept:false,changed:[],rejected:false,saved:[],before:[],elsewhere:false,...o});
+  const pasted=note(item());assert.match(pasted,/^Pasted by an administrator\. The administrator opened the link from the page and then pressed/);assert.equal(warnings(item()).length,0);
+  assert.match(note(item({at:'2026-12-01T23:30:00Z'})),/^Offered by the page: approved earlier for this product, on 2026-12-01\. The administrator/);
+  const all=item({at:'2026-12-01T10:00:00Z',changed:['shop address'],rejected:true,saved:Array.from({length:9},(_,i)=>'“'+'n'.repeat(60)+i+'”'),before:['“Old”'],elsewhere:true}),text=note(all);
+  assert.equal(warnings(all).length,5);for(const w of warnings(all))assert(text.includes(w),w);assert(text.length<1500);assert.match(text,/ and 6 more/);assert.match(text,/right color and size\?$/);
+  for(const t of [pasted,text])assert(context.window.RoseCampaignNext.readable(t)&&!context.window.RoseAlbumLinks.has(t));
+  assert.doesNotMatch(text,/verified|checked by/i);
+});

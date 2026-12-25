@@ -163,5 +163,38 @@ function createIndex(captures,links){
     }
   };
 }
-const api={createIndex,productUrl,affiliateUrl};scope.RoseAffiliateMatch=api;if(typeof module!=='undefined')module.exports=api;
+
+/* Earlier links of ONE saved product, for a person to decide on. Unlike createIndex this never answers
+   "matched": it only says how sure the page can be and what has to be checked. */
+// The database rule for a ShopMy link. Wider than affiliateUrl, because a pasted link only has to pass this.
+const saveable=value=>typeof value==='string'&&value.length<=4096&&/^https:\/\/([a-z0-9-]+\.)?shopmy\.us\/\S+$/i.test(value);
+// Two spellings of one link count as the same link when looking for other products that use it.
+const sameLink=(a,b)=>a===b||claimKey(a)!==''&&claimKey(a)===claimKey(b);
+const elsewhere=(url,page)=>{try{return leadsElsewhere(url,productUrl(page))}catch{return true}};
+const plainText=v=>String(v??'').normalize('NFC').replace(/\s+/g,' ').trim();
+/* Which saved details differ, in plain words. Price, category and dates say nothing about color or size. */
+function changes(now,then){
+  const a=now||{},b=then||{},out=[],page=o=>productUrl(o.url)||plainText(o.url);
+  if(page(a)!==page(b))out.push('shop address');
+  for(const [k,word] of [['name','name'],['image','picture'],['description','description']])if(plainText(a[k])!==plainText(b[k]))out.push(word);
+  const ca=a.catalog||{},cb=b.catalog||{};
+  if(plainText(ca.brand)!==plainText(cb.brand))out.push('brand');
+  if([...new Set([...Object.keys(ca),...Object.keys(cb)])].some(k=>/colou?r|size|variant/i.test(k)&&text(ca[k]??null)!==text(cb[k]??null)))out.push('color or size');
+  return out;
+}
+/* reviews: every combined review of this product's campaign, {url,decision,at,live}, newest first or not.
+   status: 'same' (one link, nothing changed), 'possible' (one link, something to check), 'several', 'none'. */
+function earlierLinks(product,reviews){
+  const byLink=new Map();
+  for(const v of [...(reviews||[])].sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))){
+    if(!saveable(v.url))continue;
+    const seen=byLink.get(v.url);
+    // Only an approval offers a link. A rejection after it is told to the person.
+    if(!seen)byLink.set(v.url,v.decision==='approved'?{url:v.url,at:v.at,rejected:false,changed:changes(product,v.live)}:{url:v.url,rejected:true});
+    else if(!seen.at&&v.decision==='approved')Object.assign(seen,{at:v.at,changed:changes(product,v.live)});
+  }
+  const links=[...byLink.values()].filter(l=>l.at);
+  return {links,status:!links.length?'none':links.length>1?'several':links[0].changed.length||links[0].rejected?'possible':'same'};
+}
+const api={createIndex,productUrl,affiliateUrl,saveable,sameLink,elsewhere,earlierLinks};scope.RoseAffiliateMatch=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
