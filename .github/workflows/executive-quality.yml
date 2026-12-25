@@ -18,6 +18,11 @@ on:
       - 'database/executive_publication*.sql'
       - 'product.html'
       - 'rose-shopping.js'
+      - 'rose-campaign-image.js'
+      - 'rose-shopping-highlights.css'
+      - 'index.html'
+      - 'shop.html'
+      - 'tests/storefront-*'
       - 'rose-supabase.js'
       - 'rose-map.css'
       - 'rose-image-metadata.js'
@@ -46,6 +51,11 @@ on:
       - 'database/executive_publication*.sql'
       - 'product.html'
       - 'rose-shopping.js'
+      - 'rose-campaign-image.js'
+      - 'rose-shopping-highlights.css'
+      - 'index.html'
+      - 'shop.html'
+      - 'tests/storefront-*'
       - 'rose-supabase.js'
       - 'rose-map.css'
       - 'rose-image-metadata.js'
@@ -81,5 +91,6 @@ jobs:
       - run: node tests/executive-links-browser.cjs
       - run: node tests/executive-single-reference-browser.cjs
       - run: node tests/executive-publish-browser.cjs
+      - run: node tests/storefront-campaign-browser.cjs
       - run: node tests/executive-image-type-browser.cjs
       - run: node tests/executive-layout-browser.cjs
