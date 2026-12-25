@@ -57,13 +57,15 @@ function create(host){
  }
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),done=d=>!!d.saved&&next.readable(d.saved.evidence);
  const earlier=d=>{const found=match.earlierLinks(d.product,d.own);return {...found,links:found.links.filter(l=>!links.has(l.url)&&!(done(d)&&d.saved.url===l.url))}};
+ // Another link on the card always has to be opened first.
+ const put=wanted=>{item=wanted;opened=false;leaving=null};
  const pasted=()=>!!item&&!item.at&&!item.kept;
- function take(wanted){if(!same(wanted,item)){item=wanted;opened=false;leaving=null}draw()}
+ function take(wanted){if(!same(wanted,item))put(wanted);draw()}
  // Keeps the card, and that its link was opened, as long as nothing on it changed.
  function settle(){
   if(!item)return;
   const l=item.at&&earlier(data).links.find(x=>x.url===item.url);
-  if(!data.product||item.campaign!==data.campaign||item.at&&!l||done(data)&&data.saved.url===item.url)item=null;else take(describe(data,item.url,l||(item.kept?{kept:true}:{})));
+  if(!data.product||item.campaign!==data.campaign||item.at&&!l||done(data)&&data.saved.url===item.url)put(null);else take(describe(data,item.url,l||(item.kept?{kept:true}:{})));
  }
  function draw(){
   const focus=document.activeElement,held=(card.contains(focus)||offer.contains(focus))&&(focus.id||'shopmy-title');
@@ -79,8 +81,8 @@ function create(host){
   }else{
    const found=earlier(data);
    // One earlier link goes straight to the card. Several are shown, and none is chosen for the person.
-   if(data.saved?.url&&!links.has(data.saved.url)&&match.saveable(data.saved.url)){const p=el('p','Saved without a usable note, so it does not count yet: ');p.append(el('strong',data.saved.url));offer.append(p);if(!item)item=describe(data,data.saved.url,{kept:true})}
-   if(found.links.length===1&&!item)item=describe(data,found.links[0].url,found.links[0]);
+   if(data.saved?.url&&!links.has(data.saved.url)&&match.saveable(data.saved.url)){const p=el('p','Saved without a usable note, so it does not count yet: ');p.append(el('strong',data.saved.url));offer.append(p);if(!item)put(describe(data,data.saved.url,{kept:true}))}
+   if(found.links.length===1&&!item)put(describe(data,found.links[0].url,found.links[0]));
    if(!found.links.length&&!item?.kept)offer.append(el('p',NONE));
    if(found.links.length>1){
     offer.append(el('p',NONE+' Or choose one of the '+found.links.length+' earlier links of this product:'));
@@ -122,12 +124,12 @@ function create(host){
   if(done(data)&&data.saved.url===url)throw Error('This link is already saved for this product. There is nothing to do.');
   take(describe(data,url,{}));
  }
- const look=()=>{try{waiting=false;paste();tell(NEXT(item))}catch(e){if(pasted()){item=null;draw()}tell(e.message)}};
+ const look=()=>{try{waiting=false;paste();tell(NEXT(item))}catch(e){if(pasted()){put(null);draw()}tell(e.message)}};
  form.onsubmit=e=>{e.preventDefault();look()};
  // Pasting needs no extra press. While typing by hand nothing is judged, but a card for other text goes away.
  input.addEventListener('paste',()=>setTimeout(()=>{if(input.value.trim())look()}));
- input.addEventListener('input',()=>{if(pasted()&&input.value.trim()!==item.url){item=null;if(data)draw()}});
- form.addEventListener('reset',()=>{if(pasted()){item=null;opened=false;if(data)draw()}});
+ input.addEventListener('input',()=>{if(pasted()&&input.value.trim()!==item.url){put(null);if(data)draw()}});
+ form.addEventListener('reset',()=>{if(pasted()){put(null);if(data)draw()}});
 
  const decide=shown=>host.perform(async()=>{
   if(item!==shown||!opened||host.chosen()?.id!==shown.campaign)throw Error('Open the link first');
@@ -148,14 +150,14 @@ function create(host){
  },anchor());
  async function show(c){
   const mine=++run;
-  if(!c||data&&data.campaign!==c.id){data=null;item=null;opened=waiting=false;draw()}
+  if(!c||data&&data.campaign!==c.id){data=null;put(null);waiting=false;draw()}
   if(!c)return;
   if(!data)offer.replaceChildren(el('p','Looking for an earlier link of this product…','muted'));
   let found;try{found=await load(c)}catch(e){if(e.stopped)return;found={campaign:c.id,failed:true}}
   if(mine!==run)return;
-  data=found;if(data.failed)item=null;else settle();draw();if(waiting)look();
+  data=found;if(data.failed)put(null);else settle();draw();if(waiting)look();
  }
- return {show,clear(){run++;data=null;item=null;opened=waiting=false;leaving=null;draw()}};
+ return {show,clear(){run++;data=null;put(null);waiting=false;draw()}};
 }
 window.RoseShopmyStep=Object.freeze({create,note,warnings});
 })();
