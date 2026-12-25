@@ -613,7 +613,9 @@ create or replace function public.rose_image_file_facts(p_path text,p_etag text,
 -- edited, resized or saved again is a different file: only the reviewer can catch that.
 -- When the queue cannot be read, a person's own photos and artwork are saved as if there were no queue. A row that
 -- says it comes from the worker, by its path or its note, is still held to 'ai' and cannot be added. An exact copy
--- saved by hand under a new name goes unnoticed at that moment; image_generation_status.sql reports it afterwards.
+-- saved by hand under a new name goes unnoticed at that moment. Once the queue can be read again,
+-- image_generation_status.sql reports such a copy when it is not typed 'ai' or nobody has said who is shown, and
+-- rose_image_step_guard refuses it. Neither looks again at a copy typed 'ai' that was recorded as showing Amanda.
 create or replace function public.rose_image_asset_guard() returns trigger language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
 declare etag text; bytes text; f record; moved boolean:=true; unread boolean:=false;
  marked boolean:=new.object_path ~ '^campaigns/[^/]+/[0-9a-f]{8}-[0-9a-f]{4}-8'; claims boolean:=marked or new.source_note like 'AI-generated image from the image worker.%'; begin
@@ -641,16 +643,19 @@ declare etag text; bytes text; f record; moved boolean:=true; unread boolean:=fa
 drop trigger if exists rose_image_asset_source on public.rose_exec_assets;
 create trigger rose_image_asset_source before insert or update on public.rose_exec_assets for each row execute function public.rose_image_asset_guard();
 -- The same rule once more where artwork is attached, approved, prepared and published. It matters for one case only: an
--- exact copy that was saved by hand, with a reference and no answer, while the queue could not be read. If the queue
--- cannot be read now either, the step goes on as if there were no queue.
+-- exact copy that was saved by hand while the queue could not be read, or before it was applied again, with another
+-- type than 'ai' or without an answer. Correcting the record is the way out, and taking down is never refused. If the
+-- queue cannot be read now either, the step goes on as if there were no queue.
 create or replace function public.rose_image_step_guard() returns trigger language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
-declare x public.rose_exec_assets; etag text; bytes text; f record; begin
+declare x public.rose_exec_assets; etag text; bytes text; f record; typed boolean; begin
  if tg_table_name='rose_exec_tasks' then select a.* into x from public.rose_exec_assets a where a.id::text=to_jsonb(new)->'output'->>'asset_id';
  else select a.* into x from public.rose_exec_tasks t join public.rose_exec_assets a on a.id::text=t.output->>'asset_id' where t.campaign_id=new.campaign_id and t.kind='image'; end if;
- if x.id is null or x.people is not null then return new; end if;
+ typed:=x.image_type is not distinct from 'ai';
+ if x.id is null or (typed and x.people is not null) then return new; end if;
  select btrim(o.metadata->>'eTag','"'),o.metadata->>'size' into etag,bytes from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=x.object_path;
  begin select * into strict f from public.rose_image_file_facts(x.object_path,etag,bytes); exception when others then return new; end;
- if f.issued or f.made then raise exception 'This image was made with AI by the image worker. Look at the picture and say who is shown'; end if;
+ if f.issued or f.made then raise exception 'This image was made with AI by the image worker. %',case when typed then 'Look at the picture and say who is shown'
+  when x.people is null then 'Correct its type to AI and say who is shown' else 'Correct its type to AI' end; end if;
  return new; end $$;
 drop trigger if exists rose_image_step on public.rose_exec_tasks;
 create trigger rose_image_step before insert or update on public.rose_exec_tasks for each row when (new.kind='image' and new.status='done') execute function public.rose_image_step_guard();

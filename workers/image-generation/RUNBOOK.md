@@ -272,7 +272,7 @@ Order: this queue first, always. Only then, if needed at all, `executive_artwork
 3. Run `database/executive_artwork_people_verify.sql`: `PASS`.
 4. Delete the function and its six secrets, the two Vault secrets, the worker account and the Cloudflare token.
 
-Drafts stay, attached or not, and typed AI. But the database then no longer enforces two rules for them: an administrator could change the type, or link a likeness reference instead of saying who is shown. The pages still ask for both. Answer or leave unattached every waiting draft before a rollback. Live campaigns are not touched. The queue can be applied again later.
+Drafts stay, attached or not, and typed AI. But the database then no longer enforces two rules for them: an administrator could change the type, or link a likeness reference instead of saying who is shown. The pages still ask for both. Answer or leave unattached every waiting draft before a rollback. Live campaigns are not touched. The queue can be applied again later; then run the status file, which reports copies saved in between with another type or without an answer.
 
 ## Replacing a secret
 

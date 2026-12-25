@@ -447,7 +447,7 @@ opsfn(sig,want,acl) as (values -- other functions the files in database/ create:
   ('rose_image_set_brand_rule(text,text,boolean,boolean,text,boolean)','8e30cd69b6a2828178a00b43b084fddb','nyn'),
   ('rose_image_shared_suffix(text)','318c55342887d412c789c5dcf98180fb','nnn'),
   ('rose_image_spend(uuid,text)','3f68b95a652d004b652c1bd7072fa864','nyn'),
-  ('rose_image_step_guard()','4c26f3787f7bd387accb4aab47cae98d','nnn'),
+  ('rose_image_step_guard()','b444a1e33b5617ace431416aa60dc564','nnn'),
   ('rose_image_wake()','e6ed901b42e362c04f49b8df84a30e1d','nnn'),
   ('rose_image_withdraw_reference(uuid)','10077a8005646272ffd737388a8e0aa3','nyn'),
   ('rose_image_worker()','5d0e56da188a20dea6cd4d41db234e8d','nnn'),
