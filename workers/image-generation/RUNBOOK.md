@@ -67,7 +67,7 @@ If `pg_net` is false, turning it on is part of approval A.
 1. Take a backup and restore it somewhere, as in `EXECUTIVE_PUBLICATION_RUNBOOK.md`.
 2. Run `database/executive_artwork_people_verify.sql` with the confirmed codes. It must say `PASS`. Save the `RECORD` rows.
 3. Run `database/image_generation_queue.sql`, the whole file at once. It waits at most three seconds for a lock; if it says so, run it again.
-4. Run the verify file **from the same commit** again. It must still say `PASS`: that version knows the queue. The version released with the artwork update does not know the queue: it shows two `STOP` rows, "triggers" and "No unsafe rule …", and 40 `REVIEW` rows for the queue's functions. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
+4. Run the verify file **from the same commit** again. It must still say `PASS`: that version knows the queue. The version released with the artwork update does not know the queue: it shows two `STOP` rows, "triggers" and "No unsafe rule …", and 41 `REVIEW` rows for the queue's functions. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
 5. Run `database/image_generation_status.sql`. Expect `LOOK` for one reason only: no worker account yet. The engine is off.
 
 Two files check different things. Neither replaces the other, and an error message instead of a table counts as `STOP`:
