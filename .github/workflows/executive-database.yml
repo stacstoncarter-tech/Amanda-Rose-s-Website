@@ -1,10 +1,10 @@
 name: Executive database checks
 on:
   pull_request:
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'rose-campaign-image.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
   push:
     branches: [main]
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'rose-campaign-image.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
 permissions:
   contents: read
 jobs:
