@@ -39,7 +39,7 @@ async function open(browser,name,width,state={}){
   if(p.endsWith('/rose_offer_catalog'))return ok([]);
   if(p.endsWith('/rose_exec_campaigns'))return ok([{id:cid,product_id:user,product:s.product,status:'blocked',created_at:rev}]);
   if(p.endsWith('/rose_exec_tasks'))return ok([task('creative','done',{shots:['Full look']}),task('copy','done',{caption:'QA caption'}),task('affiliate','done',{url:'https://go.shopmy.us/p/TEST-FIXTURE',...s.output}),task('image','blocked')]);
-  if(p.endsWith('/rose_exec_assets')){const old=noPeople(new URL(req.url()));if(old)return ok(old,400)}if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
+  if(p.endsWith('/rose_exec_assets')){const old=noPeople(new URL(req.url()));if(old)return ok(old,400)}if(p.endsWith('/rose_exec_assets')){const path=new URL(req.url()).searchParams.get('object_path');return ok(path?[{id:'art',kind:'campaign_image',source_note:'Synthetic imported artwork',object_path:path.slice(3)}]:s.assets)}
   if(p.endsWith('/rose_exec_release_problems'))return ok({files:[],next:null});
   if(p.endsWith('/rose_exec_publication_queue'))return ok([{campaign_id:cid,ready:false,approved:false,state:'review_required',missing:[],fingerprint:fp,review:s.review||null,preview:{product_id:user,name:'QA Blazer Dress',retailer_url:'https://example.com/test',affiliate_url:'https://go.shopmy.us/p/TEST-FIXTURE',caption:'QA caption',image_type:'ai',artwork_path:'campaigns/'+cid+'/art.png'}}]);
   return ok({message:'Unexpected mocked request '+p},404);
@@ -95,7 +95,7 @@ async function creative(browser,width){
 }
 async function command(browser,width){
  const t=await open(browser,'executive.html',width),{page}=t;await page.locator('summary',{hasText:'Register specialist'}).click();
- const form=page.locator('form.review'),review=async()=>{if(!await form.isVisible())await page.locator('summary',{hasText:'Review exact'}).click()},fill=async text=>{await review();if(!await form.locator('img').isVisible()){await form.getByRole('button',{name:'Load private artwork'}).click();await form.locator('img').waitFor()}for(const c of await form.locator('input[type=checkbox]').all())await c.check();await form.locator('textarea').fill(text)};
+ const form=page.locator('form.review'),review=async()=>{if(!await form.isVisible())await page.locator('summary',{hasText:'Review exact'}).click()},fill=async text=>{await review();if(!await form.locator('img').isVisible()){const load=form.getByRole('button',{name:'Load the picture'});if(await load.isVisible())await load.click();await form.locator('img').waitFor()}for(const c of await form.locator('input[type=checkbox]').all())await c.check();await form.locator('textarea').fill(text)};
  for(const [kind,link] of Object.entries(links)){
   const text='Synthetic note with '+link+' in it';
   for(const [field,title,mission] of [['specialist title',link.slice(0,100),'Synthetic mission'],['specialist mission','Synthetic title',text]]){await page.locator('#agent-id').fill('qa-agent');await page.locator('#agent-title').fill(title);await page.locator('#agent-mission').fill(mission);await t.refused(field,kind,()=>page.locator('#register button').click())}

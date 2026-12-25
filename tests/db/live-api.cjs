@@ -19,14 +19,16 @@ function where(q){return [...q].filter(([k])=>!['select','order','limit','offset
 function create(db){
  const api={db,who:'one',files:new Map(),fail:{},log:[],types:new Map(),sql:text=>sql(db,text),as:(who,text)=>as(db,who,text)};
  const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'*'};
- // Resolves when the page has had no request for a moment.
- api.open=0;api.idle=async()=>{for(let calm=0;calm<4;){await new Promise(r=>setTimeout(r,50));calm=api.open?0:calm+1}};
- api.handle=async route=>{api.open++;try{return await api.answer(route)}finally{api.open--}};
+ // Resolves when no page has a request open for a moment. The pages count it themselves: on a slow machine a request
+ // arrives here late, and a page that is still refreshing its lists ignores the next press.
+ const contexts=new Set(),calm=()=>new Promise(done=>{let n=0;const t=setInterval(()=>{n=window.openRequests?0:n+1;if(n>=4){clearInterval(t);done()}},50)});
+ api.idle=async()=>{for(const c of contexts)for(const p of c.pages())await p.evaluate(calm).catch(e=>{if(!/closed|navigation|context was destroyed/i.test(e.message))throw e})};
+ api.handle=async route=>{await new Promise(r=>setTimeout(r,process.env.LAG||0));return api.answer(route)};
  api.answer=async route=>{
   const req=route.request(),url=new URL(req.url()),p=decodeURIComponent(url.pathname),method=req.method(),who=req.headers().authorization?.startsWith('Bearer session-')?req.headers().authorization.slice(15):null;
   const send=(v,status=200,headers={})=>route.fulfill({status,headers:{...cors,...headers},contentType:'application/json',body:JSON.stringify(v??null)});
   if(method==='OPTIONS')return route.fulfill({status:200,headers:cors});
-  const name=p.split('/').pop(),key=p.includes('/storage/')?method:name;api.log.push(method+' '+p);const fault=api.fail[key]?.shift();if(fault==='offline')return route.abort('failed');if(fault==='error')return send({message:'Synthetic server error'},500);
+  const name=p.split('/').pop(),key=p.includes('/object/list/')?'list':p.includes('/storage/')?method:name;api.log.push(method+' '+p);const fault=api.fail[key]?.shift();if(fault==='offline')return route.abort('failed');if(fault==='error')return send({message:'Synthetic server error'},500);
   try{const answer=await (async()=>{
    if(p==='/auth/v1/user')return who?[{id:ADMINS[who],email:who+'@example.test'}]:[{message:'no'},401];
    if(p.startsWith('/auth/'))return [{}];
@@ -49,7 +51,8 @@ function create(db){
      await as(db,who,`insert into storage.objects(bucket_id,name,metadata) values(${lit(bucket)},${lit(path)},${lit({eTag:'"'+crypto.createHash('md5').update(bytes).digest('hex')+'"',size:bytes.length,mimetype:req.headers()['content-type']})}::jsonb)`);api.files.set(bucket+'/'+path,bytes);return [{Key:path}]}
     if(method==='DELETE'){const n=await as(db,who,`with d as (delete from storage.objects where ${at} returning 1) select count(*) from d`);if(n!=='1')return [{message:'Object not found',statusCode:'404'},400];api.files.delete(bucket+'/'+path);return [{message:'Successfully deleted'}]}
     const found=await (access==='public'?sql(db,`select o.metadata->>'mimetype' from storage.objects o join storage.buckets b on b.id=bucket_id and b.public where ${at}`):as(db,who,`select metadata->>'mimetype' from storage.objects where ${at}`)),bytes=api.files.get(bucket+'/'+path);
-    return found&&bytes?{status:200,headers:cors,contentType:found,body:bytes}:[{message:'Object not found',statusCode:'404'},400]}
+    const range=/^bytes=0-(\d+)$/.exec(req.headers().range||''),part=range&&bytes?.subarray(0,Number(range[1])+1);
+    return found&&bytes?{status:part?206:200,headers:cors,contentType:found,body:part||bytes}:[{message:'Object not found',statusCode:'404'},400]}
    throw Error('Not translated: '+method+' '+p);
   })();
    if(fault==='lost')return route.abort('failed');
@@ -59,6 +62,8 @@ function create(db){
  // A context that is already signed in as api.who.
  api.context=async(browser,options={})=>{const context=await browser.newContext(options),who=options.who||api.who;
   await context.addInitScript(who=>{if(!sessionStorage.getItem('started')){sessionStorage.setItem('started','1');localStorage.setItem('rose_admin_session_v1',JSON.stringify({access_token:'session-'+who,refresh_token:'r',expires_at:Date.now()+3600000,lifetime:3600000,saved_at:Date.now(),email:who+'@example.test'}))}},who);
+  await context.addInitScript(()=>{const real=window.fetch;window.openRequests=0;window.fetch=async(...a)=>{window.openRequests++;const end=()=>{window.openRequests--};try{const r=await real(...a);r.clone().arrayBuffer().then(end,end);return r}catch(e){end();throw e}}});
+  contexts.add(context);context.on('close',()=>contexts.delete(context));
   await context.route(isApi,route=>api.handle(route));return context};
  return api;
 }

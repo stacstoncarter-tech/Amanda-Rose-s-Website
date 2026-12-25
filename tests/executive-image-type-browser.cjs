@@ -1,7 +1,7 @@
 // One image of each type from import to the public product page: Creative Production, the combined review in
 // Executive Command Center, Publish, then a visitor. The stateful stand-in follows the rules of the database
 // file, which tests/executive-image-type.sql tests for real. Synthetic images only.
-const {launch,isApi,fileList,assetRows,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {variant,launch,isApi,fileList,assetRows,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const PID='123e4567-e89b-12d3-a456-426614174000',CID='123e4567-e89b-12d3-a456-426614174001',REV='2026-12-20T12:00:00Z',LINK='https://go.shopmy.us/p/TEST-FIXTURE',NOTE='Synthetic note for the image type test',LIKE='references/likeness.png';
@@ -11,7 +11,7 @@ const types={photo:{is:/Real photo\. No part was made or changed with AI/,label:
  ai:{is:/AI-generated or AI-edited, in whole or in part/,label:'AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.',alt:'AI-generated illustration for QA Dress'}};
 let browser,base,png;
 async function world(width){
- const context=await browser.newContext({viewport:{width,height:900}}),b={assets:[{id:'like',kind:'likeness',object_path:LIKE,source_note:'Synthetic likeness authorization',created_at:REV}],files:new Map([[LIKE,Buffer.from('another photo')]]),image:null,review:null,live:null,times:0,anonymous:[]};
+ const context=await browser.newContext({viewport:{width,height:900}}),b={assets:[{id:'like',kind:'likeness',object_path:LIKE,source_note:'Synthetic likeness authorization',created_at:REV}],files:new Map([[LIKE,variant(png,'another photo')]]),image:null,review:null,live:null,times:0,anonymous:[]};
  const art=()=>b.assets.find(a=>a.id===b.image?.asset_id),fp=()=>art()?.image_type?require('node:crypto').createHash('sha256').update(JSON.stringify([b.image,art()])).digest('hex'):null;
  const ready=()=>!!fp()&&b.review?.fingerprint===fp(),isLive=()=>ready()&&b.live?.fingerprint===fp();
  const gate=()=>({campaign_id:CID,ready:ready(),approved:ready(),releasable:ready(),release_blockers:ready()?[]:['not_ready'],state:ready()?'ready':fp()?'review_required':'incomplete',fingerprint:fp(),missing:!b.image?['image']:fp()?[]:['image_type'],review:null,
@@ -45,12 +45,13 @@ async function world(width){
  return Object.assign(b,{context,errors,go,says,fits,shot:(page,name)=>process.env.SHOT_DIR?page.screenshot({path:path.join(process.env.SHOT_DIR,name+'-'+width+'.png'),fullPage:true}):null});
 }
 async function attach(b,page){
- await page.locator('#artwork button').first().click();await page.locator('#attach-form').waitFor();await page.fill('#image-evidence',NOTE);await page.check('#image-confirm');await page.click('#attach-form button');await b.says(page,'Reviewed image attached');
+ // Straight after an import the picture is already open.
+ if(!await page.locator('#attach-form').isVisible())await page.locator('#artwork button').first().click();await page.locator('#attach-form').waitFor();await page.fill('#image-evidence',NOTE);await page.check('#image-confirm');await page.click('#attach-form button');await b.says(page,'Reviewed image attached');
 }
 async function review(b,type){
  const page=await b.go('executive.html');await page.locator('summary',{hasText:'Review exact'}).click();const form=page.locator('form.review'),gate=page.locator('.gate'),box=form.locator('input[name=image_type]');
  assert.match(await gate.innerText(),types[type].is);assert((await gate.innerText()).includes('Label visitors will see: '+types[type].label));assert.match(await form.innerText(),RegExp('The image type is correct: '+types[type].is.source));assert.equal(await box.isChecked(),false);
- await form.getByRole('button',{name:'Load private artwork'}).click();await form.locator('img').waitFor();await form.locator('textarea').fill(NOTE);
+ await form.locator('img').waitFor();await form.locator('textarea').fill(NOTE);
  for(const c of await form.locator('input[type=checkbox]').all())await c.check();
  await box.uncheck();await form.getByRole('button',{name:'Approve campaign'}).click();await b.says(page,'Confirm every check before approving');assert.equal(b.sent,undefined);
  await box.check();await b.fits(page);await b.shot(page,'type-review-'+type);await form.getByRole('button',{name:'Approve campaign'}).click();await b.says(page,'Campaign approved. Nothing was published.');
@@ -70,7 +71,7 @@ async function journey(width,type){
  await page.click('#image-form button');await b.says(page,'Image stored privately.');assert.equal(b.assets.at(-1).image_type,type);assert.equal(await page.locator('#image-type input:checked').count(),0,'the last choice stays selected for the next image');
  await attach(b,page);await shown(b,null);await review(b,type);await shown(b,type);
  // Corrected while live: the campaign disappears at once and returns only after a new review and Publish.
- const other=type==='ai'?'photo':'ai';await page.bringToFront();await page.click('#refresh');await b.says(page,'Done.');await page.locator('#artwork button').first().click();await page.locator('#type-form').waitFor();assert.match(await page.locator('#type-form').innerText(),/cancels the approval and takes a published campaign off/);
+ const other=type==='ai'?'photo':'ai';await page.bringToFront();await page.click('#refresh');await b.says(page,'Done.');await page.locator('#artwork button').first().click();await page.locator('#fix summary').click();await page.locator('#type-form').waitFor();assert.match(await page.locator('#type-form').innerText(),/cancels the approval and takes a published campaign off/);
  await page.check('#type-form [value='+other+']');await b.shot(page,'type-correct-'+type);await page.click('#type-form button');await b.says(page,'Image type recorded');await shown(b,null);
  assert.equal(b.review,null);await attach(b,page);await shown(b,null);b.sent=undefined;await review(b,other);await shown(b,other);
  assert.deepEqual(b.errors,[]);await b.context.close();console.log('PASS '+width+'px '+type+': import, review, publish and label; corrected to '+other+' while live, hidden until reviewed and published again');

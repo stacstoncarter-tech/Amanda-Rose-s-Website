@@ -44,12 +44,12 @@ const widths=[320,375,390,414,768,1024,1440];
 
   let page=await open('executive-creative.html');await page.locator('#references article').first().waitFor();await measure(page,'Creative Production');
   await page.selectOption('#campaign',id(1));if(await page.locator('#people').count())await page.locator('#people [value=amanda]').evaluate(press);await page.setInputFiles('#image-file',{name:long+'.png',mimeType:'image/png',buffer:png});await page.setInputFiles('#reference-file',{name:long+'.png',mimeType:'image/png',buffer:variant(png,'x')});
-  await page.selectOption('#likeness',{index:1});await page.fill('#image-note',note('Typed'));await page.fill('#affiliate-url',link);await page.locator('#artwork button').first().evaluate(press);await page.locator('#type-form').waitFor();await page.waitForFunction(()=>document.querySelector('#preview').naturalWidth);await measure(page,'Creative Production, artwork open');
+  await page.selectOption('#likeness',{index:1});await page.fill('#image-note',note('Typed'));await page.fill('#affiliate-url',link);await page.locator('#artwork button').first().evaluate(press);await page.locator('#attach-form').waitFor();await page.waitForFunction(()=>document.querySelector('#preview').naturalWidth);await page.locator('#fix').evaluate(d=>{d.open=true});await measure(page,'Creative Production, artwork open');
   await page.locator('#references button').first().evaluate(press);await page.waitForFunction(()=>document.querySelector('#attach-form').hidden&&document.querySelector('#preview').naturalWidth);await measure(page,'Creative Production, reference open');
   await page.locator('#logout').evaluate(press);await page.locator('#auth').waitFor();await page.evaluate(()=>{document.querySelector('#password-access').open=true});await measure(page,'Creative Production, sign-in');await page.close();
 
   page=await open('executive.html');await page.locator('#campaigns article').first().waitFor();await measure(page,'Command Center');
-  await page.evaluate(()=>{for(const d of document.querySelectorAll('details'))d.open=true});await page.getByRole('button',{name:'Load private artwork'}).evaluate(press);await page.locator('.gate img').waitFor();await page.locator('.review textarea').fill(note('Typed'));await measure(page,'Command Center, all open');
+  await page.evaluate(()=>{for(const d of document.querySelectorAll('details'))d.open=true});await page.getByRole('button',{name:'Load the picture'}).evaluate(press);await page.locator('.gate img').waitFor();await page.locator('.review textarea').fill(note('Typed'));await measure(page,'Command Center, all open');
   await page.locator('#logout').evaluate(press);await page.locator('#auth').waitFor();await measure(page,'Command Center, sign-in');await page.close();
 
   page=await open('offer-editor.html');await page.locator('.offer').first().waitFor();await measure(page,'Shop Manager');

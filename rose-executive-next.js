@@ -27,7 +27,7 @@ function explain(kind,{campaign:c,tasks,assets,gate}){
  const ok=k=>{const e=explain(k,{campaign:c,tasks,assets,gate});return e.state==='done'};
  if(kind==='creative'||kind==='copy')return done?say('done',''):say('waiting','Waiting for the scheduled worker to draft the '+(kind==='copy'?'caption':'creative brief')+', usually within five minutes.');
  if(kind==='affiliate'){
-  if(!done)return say('todo','Record the verified ShopMy link under “ShopMy attribution” in Creative Production.');
+  if(!done)return say('todo','Save the ShopMy link under “ShopMy link” in Creative Production.');
   return readable(t.output?.evidence)?say('done',''):say('problem','The note saved with the ShopMy link is too short to count as evidence. Record the link again with a fuller note in Creative Production.');
  }
  if(kind==='image'){
