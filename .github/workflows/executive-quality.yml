@@ -21,7 +21,9 @@ on:
       - 'rose-supabase.js'
       - 'rose-map.css'
       - 'rose-image-metadata.js'
-      - 'tests/image-metadata.test.cjs'
+      - 'rose-image-prepare.js'
+      - 'tests/image-*'
+      - 'tests/fixtures/synthetic.avif'
       - 'tests/fixtures/product-page-47d59a8.html'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
@@ -47,7 +49,9 @@ on:
       - 'rose-supabase.js'
       - 'rose-map.css'
       - 'rose-image-metadata.js'
-      - 'tests/image-metadata.test.cjs'
+      - 'rose-image-prepare.js'
+      - 'tests/image-*'
+      - 'tests/fixtures/synthetic.avif'
       - 'tests/fixtures/product-page-47d59a8.html'
       - 'tests/executive-*'
       - '.github/workflows/executive-quality.yml'
@@ -56,7 +60,7 @@ permissions:
 jobs:
   executive-browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -70,6 +74,8 @@ jobs:
       - run: node tests/executive-mobile-browser.cjs
       - run: node tests/executive-session-browser.cjs
       - run: node --test tests/image-metadata.test.cjs
+      - run: node --test tests/image-prepare.test.cjs
+      - run: node tests/image-prepare-browser.cjs
       - run: node --test tests/executive-links.test.cjs
       - run: node --test tests/executive-reference.test.cjs
       - run: node tests/executive-links-browser.cjs

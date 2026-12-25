@@ -1,10 +1,10 @@
 name: Executive database checks
 on:
   pull_request:
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
   push:
     branches: [main]
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
 permissions:
   contents: read
 jobs:
@@ -57,7 +57,7 @@ jobs:
   # The real administrator pages on the real SQL, before and after the artwork update. Synthetic pictures only.
   artwork-pages:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     services:
       postgres:
         image: postgres:17

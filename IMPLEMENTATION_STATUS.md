@@ -599,3 +599,40 @@ Cause of "blocked", reproduced with the released pages and SQL and the live recu
 - VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not on a preview or a phone.
 - NOT TESTED: Safari and a real iPhone (WebKit is not installed here), hosted Supabase. Whether the answer about people is true: a person must check that.
 - Independent QA pending.
+
+## Clean copy of finished artwork — 2026-12-24 (branch claude/artwork-publication-derivative)
+
+Cause: the check before publishing was right that the files carried more than the picture, though its words are broader than what it can know (any editing block is called "IPTC or Photoshop"). Nothing on the site removed that data, so people had to export by hand, and an exporting program may write such data again. The check itself is unchanged and stays the last line. This is read from the source and reproduced with synthetic files; the files from the report were not inspected.
+
+- IMPLEMENTED: `rose-image-prepare.js` makes a clean, upright, full-size copy when finished artwork is chosen, and verifies it (nothing hidden, decodes, same size, looks the same). JPEG, PNG and WebP keep their picture data untouched unless they must be turned or are too large. Only the copy is saved; the person's file is not changed. The kinds of removed data, never values, follow the private source note. A file that says it was made or changed with AI can only be recorded as AI, also in later corrections, in a clean copy, and at publishing.
+- IMPLEMENTED: `rose-executive-reference.js` compares what pictures look like instead of their bytes, at import and at publishing, so a private photo is found without its hidden data, turned, resized or saved again. Any failure refuses.
+- IMPLEMENTED: "Make a clean copy" for artwork saved earlier, linked from the refusal in Command Center. The old record, file and answers stay; the copy must be looked at, attached and reviewed. Attaching other artwork to a live campaign names that campaign first. The free text when attaching is optional; the ticked statement is what is recorded. No SQL change.
+- TESTED locally, synthetic data, Chromium, PostgreSQL 16 with the Supabase stub: `tests/image-prepare.test.cjs`, `tests/image-prepare-browser.cjs`, `tests/db/artwork-clean.cjs` (real pages on real SQL, 390 and 1440 px, started by `tests/db/artwork-pages.sh`), and the existing suites with private photos that are now real, different pictures.
+- DEPLOYED: no.
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not on a preview or a phone.
+- NOT TESTED: Safari, a real iPhone, real HEIC files (an AVIF file stands in), partial downloads from hosted Storage (without them whole files are loaded).
+- LIMITS: this runs in the browser; the database does not enforce it. A cropped or edited private photo is not found, so the reviewer remains the real safeguard. No AI mark proves nothing, so the question stays. Compressed content credentials are removed but not read. HDR brightness data is lost. A very large sideways photo may be saved smaller where the browser limits drawing. Reference photos are still stored exactly as chosen.
+
+### After the first QA round — 2026-12-24
+
+- IMPLEMENTED: once the comparison has failed, found something or been stopped, nothing else starts and no progress replaces the message. A private photo whose file has another size than listed, or cannot be opened, is refused, named by its note and date, with a remedy that works; disabling it does not help.
+- IMPLEMENTED: new artwork is also compared with saved AI artwork of every campaign, at import, when an image type is corrected, and at publishing. A match is recorded as AI. When only a person had said so, correcting the first record frees the second. Damaged AI artwork is named, noted in the record and skipped, because one lost draft must not stop all work.
+- IMPLEMENTED: only digital source types, generator settings and names in fields that programs fill in fix the answer to AI. A name elsewhere only selects it. Content credentials without a readable answer are mentioned and nothing is selected. More generators are known (Gemini, Grok, Ideogram, Leonardo, FLUX, "Edited with Google AI", "AI-generated").
+- IMPLEMENTED: a private photo is also found after its colour profile was lost. Pictures whose camera data announces another display size are prepared. Data behind the end of a colour profile is removed.
+- FOUND AND FIXED: the browser sometimes declines to decode a good large picture (`decode()` on GitHub's Chromium, 19 megapixels). The page then made a needlessly small copy or called the picture damaged. It now checks such a picture a second way. A picture that is drawn empty is an error, never "another picture".
+- FOUND AND FIXED: when a chosen picture was ready, the answers below its note moved by about one row, so a tap at that moment could choose another answer. They cannot be pressed until the picture is ready.
+- IMPLEMENTED: plainer words for the ShopMy link; corrections are folded below "Attach"; the review picture loads when the review is opened, and Approve stays off until it is shown.
+- TESTED locally as above, with a test for each item, at 390 and 1440 px.
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 px with synthetic pictures. Not on a preview or a phone.
+- LIMITS: the comparison with AI artwork finds the same picture, not a cropped or edited one. A real photo that differs from its AI-edited version only in tiny details is treated as the same picture and recorded as AI.
+
+### After the second QA round — 2026-12-24
+
+- FOUND AND FIXED: two records of the same picture that were AI only because people said so refused each other's correction for ever. FOUND AND FIXED: a real photo could be locked as AI because of the file of a different, similar picture.
+- IMPLEMENTED: when artwork looks like saved AI artwork, a person sees both pictures side by side and answers "Same picture" or "Different pictures", at import, in corrections and at publishing. "Different" keeps the own answer, is written into the private note with the record it was compared with, ends an approval, is shown in the combined review, and is not asked again for that pair. "Same" as a file that said AI stays AI. "Same" where only people said AI corrects all these records after one question that names live campaigns. No answer changes nothing. Private photos have no such way out.
+- IMPLEMENTED: a saved AI file whose size differs from Storage's list, or that is not in the list, counts as unreadable. A failed second look at a picture is an error, never "another picture". Publishing asks about AI artwork that could not be compared before anything is public.
+- TESTED locally, synthetic data, Chromium, PostgreSQL 16 with the Supabase stub: both ways into the deadlock, two administrators, lost replies, with and without the artwork database update, on the real pages and real SQL at 390 and 1440 px (`tests/db/artwork-clean.cjs`), and the existing suites.
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. Not on a preview or a phone.
+- LIMITS: without `database/executive_artwork_people.sql` a saved note cannot be changed, so "Different pictures" can only be recorded at import; the page says so. Records of one picture are corrected one after another, not in one database step; if it stops halfway, it says where, and saving again finishes it.
+- KNOWN, not changed in this round: the list of generator names is not complete, so other AI programs may go unnoticed; pictures whose camera data announces a display size with another shape may not be compared well; about 100 saved pictures of the same shape make the comparison slow.
+- Independent QA pending.
