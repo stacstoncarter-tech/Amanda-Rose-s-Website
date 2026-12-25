@@ -36,6 +36,16 @@ echo "begin; select pg_temp.review('$c','rejected'); select pg_sleep(1); commit;
 echo "$go('$r','$f');" | api=1 s >"$out"; wait
 check 'a rejection committed first stops the publication' "$(grep -c 'cannot be published now' "$out")/$(echo "$public('$c'))::text,'hidden');" | s)" 1/hidden
 
+art="(select (output->>'asset_id')::uuid from public.rose_exec_tasks where campaign_id"; c=$(campaign type); r=$(plan "$c"); f=$(echo "select pg_temp.fp('$c');" | s)
+echo "begin; select public.rose_exec_set_image_type($art='$c' and kind='image'),'photo'); select pg_sleep(1); commit;" | api=1 s >/dev/null & held
+echo "$go('$r','$f');" | api=1 who=two s >"$out"; wait
+check 'an image type corrected first stops the publication' "$(grep -c 'changed since\|cannot be published now' "$out")/$(echo "$public('$c'))::text,'hidden');" | s)" 1/hidden
+
+c=$(campaign typelate); r=$(plan "$c"); f=$(echo "select pg_temp.fp('$c');" | s)
+echo "begin; $go('$r','$f'); select pg_sleep(1); commit;" | api=1 s >/dev/null & held
+echo "select public.rose_exec_set_image_type($art='$c' and kind='image'),'photo');" | api=1 who=two s >/dev/null; wait
+check 'an image type corrected during publication is not public afterwards' "$(echo "select pg_temp.site('$c');$public('$c'))::text,'hidden');" | s | paste -sd/)" lapsed/hidden
+
 c=$(campaign down); r=$(plan "$c"); f=$(echo "select pg_temp.fp('$c');" | s)
 echo "begin; select public.rose_exec_release_takedown('$r'); select pg_sleep(1); commit;" | api=1 s >/dev/null & held
 echo "$go('$r','$f');" | api=1 who=two s >"$out"; wait

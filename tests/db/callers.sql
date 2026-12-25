@@ -9,7 +9,7 @@ create function public.rose_qa_tick() returns jsonb language sql security define
 create function public.rose_qa_calls(p_who text) returns void language plpgsql security invoker as $$ declare q text; r text; c uuid:=(select f.c from fx f); begin
  foreach q in array array['select public.rose_exec_tick()->>''status''',format('select public.rose_exec_publication_status(%L)->>''ready''',c),format('select public.rose_exec_publication_queue(array[%L]::uuid[])->0->>''ready''',c),
   'select public.rose_qa_tick()->>''status''',format('select public.rose_exec_publication_state(%L)->>''ready''',c),
-  format('select public.rose_exec_review_campaign(%L,(select ''x''),''approved'',''{"product_accuracy":true,"authorized_likeness":true,"claims_and_disclosure":true,"affiliate_attribution":true}'',''Synthetic automated approval attempt'')::text',c),
+  format('select public.rose_exec_review_campaign(%L,(select ''x''),''approved'',''{"product_accuracy":true,"authorized_likeness":true,"image_type":true,"claims_and_disclosure":true,"affiliate_attribution":true}'',''Synthetic automated approval attempt'')::text',c),
   'with n as (insert into public.rose_exec_campaigns(product_id,product,status) values(gen_random_uuid(),''{}'',''ready'') returning 1) select count(*)::text from n'] loop
   begin execute q into r; exception when others then r:=sqlstate; end;
   insert into seen values(p_who,(regexp_match(q,'(rose_[a-z_]+)'))[1],r); end loop; end $$;

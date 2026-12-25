@@ -1,7 +1,8 @@
 // Browser suites must never reach production. Pages get a non-existent API host, because requests that
 // outlive a closed tab (such as sign-out) bypass mocks and some environments override proxy flags.
 // Any request a test did not mock is recorded and fails the run when the browser closes.
-const {chromium}=require('playwright'),fs=require('node:fs'),path=require('node:path');
+const {chromium}=require('playwright'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),zlib=require('node:zlib');
+const {chunk}=require('./image-fixtures.cjs');
 const apiHost='https://project.supabase.invalid',isApi=url=>/\.supabase\.(co|invalid)$/.test(url.hostname);
 const config=fs.readFileSync(path.join(__dirname,'..','rose-supabase.js'),'utf8').replace(/https:\/\/[a-z0-9]+\.supabase\.co/,apiHost);
 if(!config.includes(apiHost))throw Error('Could not replace the production API host');
@@ -14,4 +15,15 @@ async function launch(options={}){
  browser.close=async()=>{await close();if(unmocked.length)throw Error('Unmocked Supabase requests: '+[...new Set(unmocked)].join(', '))};
  return browser;
 }
-module.exports={launch,offlineArgs,isApi};
+// Storage's file list for references/, from [[path, bytes]], and the REST filters the pages use on asset rows.
+const fileList=files=>[...files].filter(([path])=>path.startsWith('references/')).map(([path,bytes])=>({name:path.slice(11),id:'object-'+path,metadata:{size:bytes.length,mimetype:'image/png'}}));
+// The released database, without database/executive_artwork_people.sql, has no column that says who is shown.
+const noPeople=url=>url.pathname.endsWith('/rose_exec_assets')&&url.searchParams.get('select')==='people'?{code:'42703',message:'column rose_exec_assets.people does not exist'}:null;
+const assetRows=(rows,url)=>rows.filter(row=>['id','kind','object_path'].every(k=>{const v=url.searchParams.get(k);return !v?.startsWith('eq.')||row[k]===v.slice(3)}));
+// A clean PNG of the same width and height as png, showing 16 fields in colours derived from the text. Other texts give
+// clearly different pictures; texts of equal length give files of equal size.
+const variant=(png,text)=>{
+ const w=png.readUInt32BE(16),h=png.readUInt32BE(20),raw=Buffer.alloc((w+1)*h),hash=[0,1].flatMap(n=>[...crypto.createHash('sha256').update(n+text).digest()]).slice(0,48);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)raw[y*(w+1)+1+x]=Math.min(3,x*4/w|0)+4*Math.min(3,y*4/h|0);
+ const size=png.subarray(16,24);return Buffer.concat([png.subarray(0,8),chunk('IHDR',size,[8,3,0,0,0]),chunk('PLTE',hash),chunk('IDAT',zlib.deflateSync(raw)),...Array(text.length).fill(chunk('IDAT')),chunk('IEND')])};
+module.exports={variant,launch,offlineArgs,isApi,fileList,assetRows,noPeople};

@@ -27,6 +27,8 @@ owner -f database/executive_publication_release.sql
 [ "$(q -c "select count(*) from pg_proc where pronamespace='public'::regnamespace and proname like 'rose_%' and proowner='postgres'::regrole")" = 0 ] || { echo 'FAIL something was installed by a superuser'; exit 1; }
 echo 'PASS release installs and reapplies as a non-superuser owner'
 runtest tests/executive-publication-release.sql
+runtest tests/executive-single-reference.sql
+runtest tests/executive-image-type.sql
 runtest tests/executive-publication-gate.sql
 runtest tests/executive-publication-hardening.sql
 bash tests/db/release-concurrency.sh "$db"
