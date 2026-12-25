@@ -19,13 +19,19 @@ if [ "${1:-}" = --rebuild ]; then # after an intended change to a migration file
  su_ "$old" -c "select $def from pg_proc p where oid=to_regprocedure('auth.uid()')" >"$tmp/uid"
  fns "$want" >"$tmp/fn-pre"; fns "proname ~ '^rose_' and not ($want)" >"$tmp/fn-cat"; inv >"$tmp/before" || exit 1
  su_ "$old" -c "select format('  (%L,%L,%L)',p.oid::regprocedure::text,$def,(select string_agg(case when has_function_privilege(r,p.oid,'execute') then 'y' else 'n' end,'' order by o) from unnest(array['anon','authenticated','service_role']) with ordinality u(r,o))) from pg_proc p join pg_namespace s on s.oid=p.pronamespace where p.prokind<>'a' and nspname not in ('pg_catalog','information_schema','auth','storage','rehearsal','cron') and p.proname !~ '^rose_' or nspname='rose_ops' order by p.oid::regprocedure::text collate \"C\"" >"$tmp/fn-ops"
- own "$old" -f $GATE; own "$old" -f $REL; fns "$want" >"$tmp/fn-post"; inv >"$tmp/after"; own "$old" -f $UNREL; own "$old" -f $UNGATE; inv >"$tmp/reverted"
+ own "$old" -f $GATE; own "$old" -f $REL; fns "$want" >"$tmp/fn-post"; inv >"$tmp/after"
+ own "$old" -f $UNREL; own "$old" -f $UNGATE; inv >"$tmp/reverted"
  # Kept after a rollback: allowed before this release only when the history tables exist (the image type with the reviews).
  sed 's/^[^\t]*\t/  (null,/;s/$/)/' "$tmp/before" >"$tmp/exp-pre"; sed 's/^[^\t]*\t/  (null,/;s/$/)/' "$tmp/after" >"$tmp/exp-post"
  grep -vxFf "$tmp/before" "$tmp/reverted" | sed -E "s/^[^\t]*rose_exec_assets[^\t]*image_type[^\t]*\t/  ('public.rose_exec_reviews',/;s/^[^\t]*(rose_exec_(reviews|releases))[^\t]*\t/  ('public.\1',/;s/\$/)/" >>"$tmp/exp-pre"
  grep -v "^  (\(null\|'public\)" "$tmp/exp-pre" && { echo 'A rollback leaves something unexpected'; exit 1; }
  # The later file for product-only artwork, applied to the release, and what its rollback leaves behind.
- own "$old" -f $GATE; own "$old" -f $REL; own "$old" -f $PEOPLE; fns "$want" >"$tmp/fn-people"; inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/' >"$tmp/exp-people"
+ own "$old" -f $GATE; own "$old" -f $REL; own "$old" -f $PEOPLE; fns "$want" >"$tmp/fn-people"; inv >"$tmp/people"; sed 's/^[^\t]*\t/  (null,/;s/$/)/' "$tmp/people" >"$tmp/exp-people"
+ # The optional image queue: its objects on the release's own tables, and its functions, for the last check file only.
+ own "$old" -f database/image_generation_queue.sql; inv >"$tmp/queue"; grep -vxFf "$tmp/people" "$tmp/queue" | sed "s/^[^\t]*\t/  ('public.rose_image_jobs_ready_idx',/;s/\$/)/" >"$tmp/exp-queue"
+ grep -vxFf "$tmp/queue" "$tmp/people" && { echo 'The image queue changes something of the release'; exit 1; }
+ su_ "$old" -c "select format('  (%L,%L,%L)',p.oid::regprocedure::text,$def,(select string_agg(case when has_function_privilege(r,p.oid,'execute') then 'y' else 'n' end,'' order by o) from unnest(array['anon','authenticated','service_role']) with ordinality u(r,o))) from pg_proc p where p.pronamespace='public'::regnamespace and proname like 'rose\_image\_%' order by p.oid::regprocedure::text collate \"C\"" >"$tmp/fn-queue"
+ own "$old" -f database/image_generation_queue_rollback.sql
  own "$old" -f $UNPEOPLE; inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/' | grep -vxFf "$tmp/exp-post" | sed "s/^  (null,/  ('public.kept_by_rollback',/" >"$tmp/exp-kept"
  grep "rose_exec_assets_check" "$tmp/exp-post" | sed "s/^  (null,/  ('public.kept_by_rollback',/;s/')\$/ NOT VALID')/" >>"$tmp/exp-kept"
  python3 tests/db/check-files.py "$tmp" && wc -l $PRE $POST $PEOPLEPRE $PEOPLEPOST; exit; fi

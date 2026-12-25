@@ -156,7 +156,7 @@ function assetCard(a){
  if(art){
   if(typeWords(a.image_type))line('Image type: '+typeWords(a.image_type));else line('Image type not recorded. View the image to record it.','pill warning');
   const r=assets.find(x=>x.id===a.reference_id);
-  if(people)line('People: '+(next.people[a.people]||'not recorded, so a likeness reference is required')+(a.people==='none'?'.':'. Likeness reference: '+(r?links.hide(r.source_note).slice(0,60)+(r.disabled_at?' (disabled for new use)':''):'none linked')+'.'));
+  if(people)line('People: '+(next.people[a.people]||(clean.byWorker(a)?'not recorded':'not recorded, so a likeness reference is required'))+(a.people==='none'||!a.people&&clean.byWorker(a)?'.':'. Likeness reference: '+(r?links.hide(r.source_note).slice(0,60)+(r.disabled_at?' (disabled for new use)':''):'none linked')+'.'));
  }else if(a.disabled_at)line('Disabled for new use','pill warning');
  const b=el('button','View private image','secondary');b.type='button';b.onclick=()=>perform(()=>openAsset(a),b,false);row.append(b);return row;
 }
@@ -258,7 +258,7 @@ async function mayBe(type,a,blob){
  const mine=epoch,found=await sameAI(blob,{except:a.id,note:a.source_note,bad:reason=>Error('Not saved: '+reason)});alive(mine);
  const {same,different}=await decide(found.matches,blob,nameOf(a),m=>m.said,reason=>Error('Not saved: '+reason));alive(mine);
  const firm=same.find(m=>m.said);
- if(firm)throw Error('Not saved. It is the same picture as '+nameOf(firm.asset)+', and that file said it was made or changed with AI. So this one can only be recorded as AI.');
+ if(firm)throw Error('Not saved. It is the same picture as '+nameOf(firm.asset)+(clean.byWorker(firm.asset)?', which the image worker made with AI. So':', and that file said it was made or changed with AI. So')+' this one can only be recorded as AI.');
  const group=same.map(m=>m.asset),repeats=x=>clean.saysAI(x.source_note)&&!clean.itself(x.source_note);
  // A record that repeats what another file said is freed only by telling it apart from such a picture.
  if([a,...group].some(repeats)&&!different.some(saidAI)&&!found.matches.some(m=>m.known&&saidAI(m))){
@@ -312,7 +312,7 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
  if(kind==='campaign_image'){
   // Only a clean copy is ever stored as artwork. The chosen file stays as it is.
   const said=await prepared(file).catch(e=>{alive(mine);throw bad(e.message)});alive(mine);
-  const firm=said.ai||clean.itself(from?.source_note),ai=firm||clean.saysAI(from?.source_note);
+  const firm=said.ai||clean.machine(from),ai=firm||clean.saysAI(from?.source_note);
   if(ai&&type!=='ai'){if(!from){if($('image-file').files[0]===file)onlyAI('image-type',true);throw bad(AI_ONLY+' That is now selected. Press “Save artwork” again if it is right.')}type='ai';done+=' It is recorded as AI, because the file says so.'}
   const removed=[...said.removed],changes=[...said.changes];file=said.file;line={removed,changes,ai:firm,twin:ai&&!firm?'said':'',of:from?.id,word:said.word,credentials:said.credentials,different:clean.differs(from?.source_note)};
  }
@@ -397,7 +397,7 @@ async function recordEvidence(name,body,kind,confirmed){
 const privateFile=(path,range)=>request('/storage/v1/object/authenticated/'+bucket+'/'+pathFor(path),'GET',undefined,undefined,range);
 // What would stop this picture from being published, in plain words, and whether its file says it was made with AI.
 async function condition(a,blob){
- const ai=clean.itself(a.source_note)||await clean.declaresAI(new Uint8Array(await blob.arrayBuffer())).catch(()=>false);
+ const ai=clean.machine(a)||await clean.declaresAI(new Uint8Array(await blob.arrayBuffer())).catch(()=>false);
  try{return {ai,problem:window.RoseImageMetadata.inspect(await blob.arrayBuffer()).found.length?'This picture carries hidden details, so it cannot be published. Make a clean copy: your answers are kept, and this picture stays saved.'+(ai&&a.image_type!=='ai'?' The file says it was made or changed with AI, so the copy is recorded as AI.':''):''}}
  catch{return {ai,damaged:true,problem:'The stored picture is damaged, so it cannot be published. Import it again.'}}
 }
@@ -450,6 +450,8 @@ async function correct(a,blob){
  if(a.kind==='campaign_image'){
   const type=picked('type-fix'),shown=picked('people-fix'),reference=shown==='none'?null:$('likeness-fix').value||null;
   if(view?.ai&&type!=='ai')throw Error(AI_ONLY);
+  // The database refuses anything else for a picture of the image worker until this is answered.
+  if(!shown&&clean.byWorker(a))throw Error(next.askPeople);
   if(shown&&shown!==a.people)change.people=shown;
   if(reference!==(a.reference_id||null)&&shown!=='none')change.reference=reference;
   if(change.people==='amanda'&&!reference)throw Error('Amanda is shown, so choose the authorized likeness reference');

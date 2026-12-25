@@ -323,7 +323,14 @@ exp(needs,kind,key,val) as (values -- what the files in database/ create after t
   (null,'trigger','public.rose_exec_tasks: rose_exec_demote_campaign','CREATE TRIGGER rose_exec_demote_campaign AFTER INSERT OR DELETE OR UPDATE ON public.rose_exec_tasks FOR EACH ROW EXECUTE FUNCTION rose_exec_demote_campaign() [function in public]'),
   (null,'trigger','public.rose_exec_tasks: rose_exec_guard_task','CREATE TRIGGER rose_exec_guard_task BEFORE INSERT OR DELETE OR UPDATE ON public.rose_exec_tasks FOR EACH ROW EXECUTE FUNCTION rose_exec_guard_task() [function in public]'),
   (null,'view','public.rose_offer_catalog',' SELECT id, name, category, url, image, code, description, featured, status, expires, created_at, updated_at, brand_logo, promo_genre, publish_at, unpublish_at, catalog, rose_catalog_meta(id, catalog) AS effective_catalog, catalog_brand_name AS brand_name, catalog_brand_slug AS brand_slug, COALESCE(NULLIF((rose_catalog_meta(id, catalog) ->> ''department''::text), ''''::text), CASE WHEN (category = ANY (ARRAY[''lifestyle''::text, ''wellness''::text])) THEN ''home''::text ELSE category END) AS department_id, COALESCE((rose_catalog_meta(id, catalog) ->> ''shopping_category''::text), ''''::text) AS category_id, rose_catalog_slug((rose_catalog_meta(id, catalog) ->> ''subcategory''::text)) AS subcategory_slug, COALESCE((rose_catalog_meta(id, catalog) -> ''collections''::text), ''[]''::jsonb) AS collection_ids, COALESCE((rose_catalog_meta(id, catalog) -> ''related_content_ids''::text), ''[]''::jsonb) AS content_ids, COALESCE((rose_catalog_meta(id, catalog) ->> ''deal_type''::text), ''''::text) AS deal_kind, (featured OR (COALESCE((rose_catalog_meta(id, catalog) -> ''collections''::text), ''[]''::jsonb) ? ''favorites''::text)) AS in_favorites, ((COALESCE((rose_catalog_meta(id, catalog) -> ''collections''::text), ''[]''::jsonb) ? ''shop-my-videos''::text) OR (jsonb_array_length(COALESCE((rose_catalog_meta(id, catalog) -> ''related_content_ids''::text), ''[]''::jsonb)) > 0)) AS in_videos, catalog_search_document AS search_document FROM shopping_offers o; options security_invoker=true'),
-  (null,'view','public.rose_public_catalog',' SELECT id, name, category, url, image, code, description, featured, status, expires, created_at, updated_at, brand_logo, promo_genre, publish_at, unpublish_at, catalog, effective_catalog, brand_name, brand_slug, department_id, category_id, subcategory_slug, collection_ids, content_ids, deal_kind, in_favorites, in_videos, search_document FROM rose_offer_catalog WHERE ((status = ''published''::text) AND ((publish_at IS NULL) OR (publish_at <= now())) AND ((unpublish_at IS NULL) OR (unpublish_at > now())) AND ((expires IS NULL) OR (expires >= CURRENT_DATE)) AND (length(name) > 0) AND (url ~* ''^https?://''::text)); options security_invoker=true')
+  (null,'view','public.rose_public_catalog',' SELECT id, name, category, url, image, code, description, featured, status, expires, created_at, updated_at, brand_logo, promo_genre, publish_at, unpublish_at, catalog, effective_catalog, brand_name, brand_slug, department_id, category_id, subcategory_slug, collection_ids, content_ids, deal_kind, in_favorites, in_videos, search_document FROM rose_offer_catalog WHERE ((status = ''published''::text) AND ((publish_at IS NULL) OR (publish_at <= now())) AND ((unpublish_at IS NULL) OR (unpublish_at > now())) AND ((expires IS NULL) OR (expires >= CURRENT_DATE)) AND (length(name) > 0) AND (url ~* ''^https?://''::text)); options security_invoker=true'),
+ -- The optional image queue: expected exactly while it is applied (its rollback drops this index).
+  ('public.rose_image_jobs_ready_idx','rule','storage.objects: rose_image_worker_insert','insert for authenticated with check ((bucket_id = ''rose-executive-assets''::text) AND CASE WHEN <administrator> THEN false ELSE rose_image_object_allowed(name, true) END)'),
+  ('public.rose_image_jobs_ready_idx','rule','storage.objects: rose_image_worker_read','read for authenticated using ((bucket_id = ''rose-executive-assets''::text) AND CASE WHEN <administrator> THEN false ELSE rose_image_object_allowed(name, false) END)'),
+  ('public.rose_image_jobs_ready_idx','trigger','public.rose_exec_assets: rose_image_asset_source','CREATE TRIGGER rose_image_asset_source BEFORE INSERT OR UPDATE ON public.rose_exec_assets FOR EACH ROW EXECUTE FUNCTION rose_image_asset_guard() [function in public]'),
+  ('public.rose_image_jobs_ready_idx','trigger','public.rose_exec_releases: rose_image_step','CREATE TRIGGER rose_image_step BEFORE INSERT OR UPDATE ON public.rose_exec_releases FOR EACH ROW WHEN ((new.state <> ''down''::text)) EXECUTE FUNCTION rose_image_step_guard() [function in public]'),
+  ('public.rose_image_jobs_ready_idx','trigger','public.rose_exec_reviews: rose_image_step','CREATE TRIGGER rose_image_step BEFORE INSERT ON public.rose_exec_reviews FOR EACH ROW WHEN ((new.decision = ''approved''::text)) EXECUTE FUNCTION rose_image_step_guard() [function in public]'),
+  ('public.rose_image_jobs_ready_idx','trigger','public.rose_exec_tasks: rose_image_step','CREATE TRIGGER rose_image_step BEFORE INSERT OR UPDATE ON public.rose_exec_tasks FOR EACH ROW WHEN (((new.kind = ''image''::text) AND (new.status = ''done''::text))) EXECUTE FUNCTION rose_image_step_guard() [function in public]')
 ),
 rel as materialized (select c.oid,c.relkind::text as kind,c.relrowsecurity as rls,c.relforcerowsecurity as forced,c.relacl,c.relowner,c.reloptions,s.nspname||'.'||c.relname as name,
   case when s.nspname='storage' then 'storage' when c.relname in ('shopping_offers','shop_admins') then 'shop' else 'rose' end as grp
@@ -401,7 +408,50 @@ opsfn(sig,want,acl) as (values -- other functions the files in database/ create:
   ('rose_ops.claim_scoped(text,text)','56431bb67b3e57ea35f54fec281f1cb3','nnn'),
   ('rose_ops.finish(uuid,uuid,text,text,text,text,text)','d349d8414ebc23b7e311eb05244e4403','nnn'),
   ('rose_ops.review(text,integer,boolean,text)','ef4116a1367a4b8defe705403cd8c439','nnn'),
-  ('rose_ops.submit(text,text,text,integer,text,text[])','dae0d448cd0ce6af52dfb3c384dd0ab6','nnn')
+  ('rose_ops.submit(text,text,text,integer,text,text[])','dae0d448cd0ce6af52dfb3c384dd0ab6','nnn'),
+  ('rose_image_admin()','9ab6a45c353ab3b826b9925ebd4785ca','nnn'),
+  ('rose_image_asset_guard()','7d4eef098a03879580f59f941a745804','nnn'),
+  ('rose_image_assign()','654656d88a99ed37cdb711d913a9944a','nnn'),
+  ('rose_image_audit_guard()','0d9f7122f0e5db36dc981685bae796fb','nnn'),
+  ('rose_image_authorize_reference(text,uuid,text,uuid,jsonb,text)','d8b3a9e066d0365289114c825ce745d2','nyn'),
+  ('rose_image_brand_key(text)','880707a768af46bd0c5f7667c31e0327','nnn'),
+  ('rose_image_cancel(uuid)','e9723651e25fbed391f8b107416fcd61','nyn'),
+  ('rose_image_claim(text[],integer)','f18037f1e417eda2a417d561a3ad2a5d','nyn'),
+  ('rose_image_complete(uuid,text,jsonb)','bd22e17c2855dc6e7ca3b79bf9d8d605','nyn'),
+  ('rose_image_create(uuid,text,text,text,uuid,bigint)','7b0e8ef64bb0d5c257df3f868e4a8ce4','nnn'),
+  ('rose_image_current(rose_image_jobs)','7c7c072fd6ea4b4bdb82262ece961042','nnn'),
+  ('rose_image_day(timestamp with time zone)','7d80a8c3d3cd6ef18420e666d6c3fb84','nnn'),
+  ('rose_image_defer(rose_image_jobs,text,timestamp with time zone)','bf6121a6a69b65064111500bd6e04673','nnn'),
+  ('rose_image_end_attempt(rose_image_jobs,text,boolean)','ebd09ea0aad0573e01adcca85111307a','nnn'),
+  ('rose_image_fail(uuid,text,text)','26dd96d4ba74a2dcaac1b56555c96b87','nyn'),
+  ('rose_image_file_facts(text,text,text)','36d65a42057ef70f82e3b0b2666e8eef','nnn'),
+  ('rose_image_forwards(text)','78d09f70aec0d884360aff07f482b54e','nnn'),
+  ('rose_image_heartbeat(uuid,text,integer)','57cd766b21784476fb0017a330aabca6','nyn'),
+  ('rose_image_held(uuid,text)','7a511c2c5b0a9e67a466fc8ad141f0f1','nnn'),
+  ('rose_image_host_key(text)','cccdf2908d24e1c3eaf0fd133f7d9787','nnn'),
+  ('rose_image_host_matches(text,text)','8026b8ae3ab401bb93ed520b119a66b7','nnn'),
+  ('rose_image_leftovers()','5ec7740bb15550558ac43a295b9ff9cc','nyn'),
+  ('rose_image_link_service(text)','d9bb6e29c4d33c42776b5ad351f4949f','nnn'),
+  ('rose_image_log(rose_image_jobs,text,jsonb)','4bff6828df6d54609159e1919446b617','nnn'),
+  ('rose_image_maker(uuid,jsonb)','866fa22b79600f0b139131a07742314b','nnn'),
+  ('rose_image_mark_stale(rose_image_jobs)','41dddb01602b6998e287fbfa95bdc759','nnn'),
+  ('rose_image_next_day(timestamp with time zone)','f4eb021ac7a5613830b2169daa36039f','nnn'),
+  ('rose_image_object_allowed(text,boolean)','5655c61bce54f53807bbbce767f4c4c7','nyn'),
+  ('rose_image_outlook(uuid)','cea7513c338586928a3b33f765bfcec5','nyn'),
+  ('rose_image_plan(uuid,text)','31f82f8e54142483d19400404bc184fb','nnn'),
+  ('rose_image_private_copy(text,text,text)','0c56b09c7e66c4eabcb7f5f602535dca','nnn'),
+  ('rose_image_recover()','368d98d61f3fcb5f5a189a40f986490e','nnn'),
+  ('rose_image_reference_ok(rose_image_references)','a874edd1190307f44e03e8945160e6c3','nnn'),
+  ('rose_image_release(rose_image_jobs,text,text,timestamp with time zone,integer)','c33ca921b7a8e65cf6228bdddb3273a5','nnn'),
+  ('rose_image_request(text,uuid,bigint,text)','733f74b43c87fcb0c549ed421a66a375','nyn'),
+  ('rose_image_set_brand_rule(text,text,boolean,boolean,text,boolean)','8e30cd69b6a2828178a00b43b084fddb','nyn'),
+  ('rose_image_shared_suffix(text)','318c55342887d412c789c5dcf98180fb','nnn'),
+  ('rose_image_spend(uuid,text)','3f68b95a652d004b652c1bd7072fa864','nyn'),
+  ('rose_image_step_guard()','b444a1e33b5617ace431416aa60dc564','nnn'),
+  ('rose_image_wake()','e6ed901b42e362c04f49b8df84a30e1d','nnn'),
+  ('rose_image_withdraw_reference(uuid)','10077a8005646272ffd737388a8e0aa3','nyn'),
+  ('rose_image_worker()','5d0e56da188a20dea6cd4d41db234e8d','nnn'),
+  ('rose_image_worker_copy(text,text)','bd43fd9a77791a13d8d78d65ccc06081','nnn')
 ),
 -- Views and functions outside this release that can reach these tables, followed through each other.
 cand as materialized (select 'f'||p.oid as id,p.oid,p.oid::regprocedure::text as sig,p.proname::text as nm,p.prosecdef as owner_rights,p.proowner::regrole::text as own,pg_get_functiondef(p.oid) as def,concat((select case when has_function_privilege(oid,p.oid,'execute') then 'y' else 'n' end from pg_roles where rolname='anon'),(select case when has_function_privilege(oid,p.oid,'execute') then 'y' else 'n' end from pg_roles where rolname='authenticated'),(select case when has_function_privilege(oid,p.oid,'execute') then 'y' else 'n' end from pg_roles where rolname='service_role')) as acl,md5(regexp_replace(p.prosrc,'\s','','g')||'|'||p.prosecdef||'|'||p.provolatile::text||'|'||coalesce(array_to_string(p.proconfig,','),'')) as got,
@@ -491,6 +541,8 @@ checks(n,item,result,detail) as (
    select sig,acl,concat((select case when has_function_privilege(oid,o,'execute') then 'y' else 'n' end from pg_roles where rolname='anon'),(select case when has_function_privilege(oid,o,'execute') then 'y' else 'n' end from pg_roles where rolname='authenticated'),(select case when has_function_privilege(oid,o,'execute') then 'y' else 'n' end from pg_roles where rolname='service_role')) got
    from (select sig,acl,to_regprocedure('public.'||sig) o from fn) y where o is not null) z where got<>acl
  union all select 5,'Function owner',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Owned by an account that cannot bypass row security: '||left(string_agg(have.oid::regprocedure::text,', '),300),'Every owner bypasses row security') from have join pg_roles r on r.oid=proowner where not (rolsuper or rolbypassrls)
+ union all select 6,'Functions of the optional image queue',case when to_regclass('public.rose_image_jobs_ready_idx') is null or count(*)=0 then 'PASS' else 'STOP' end,case when to_regclass('public.rose_image_jobs_ready_idx') is null then 'The queue is not applied' else coalesce('Missing, changed, callable by others or with another owner: '||left(string_agg(w.sig,', '),400),'All as installed') end
+  from opsfn w left join pg_proc p on p.oid=to_regprocedure('public.'||w.sig) left join cand on cand.oid=p.oid left join pg_roles r on r.oid=p.proowner where w.sig like 'rose\_image\_%' and (cand.oid is null or md5(regexp_replace(cand.def,'\s','','g'))<>w.want or cand.acl<>w.acl or not (r.rolsuper or r.rolbypassrls))
  union all select 11,'Public campaign bucket',case when v='ok' then 'PASS' else 'STOP' end,case v when 'ok' then 'Public, images only, 10 MB at most' else coalesce(v,'Missing') end from val where k='public bucket'
  union all select 12,'Private artwork bucket is private',case when v='false' then 'PASS' else 'STOP' end,case v when 'false' then 'Yes' when 'true' then 'It is PUBLIC' else 'Bucket rose-executive-assets not found' end from val where k='private bucket'
  union all select 13,'No approval without a valid review',case when v='0' then 'PASS' else case when (select v from val where k='paused')='false' and v is not null then 'WAIT' else 'STOP' end end,coalesce(v||' campaign(s) marked ready or reviewed without a current approval. The worker corrects changed evidence on its next run','The approval check is missing') from val where k='false ready'

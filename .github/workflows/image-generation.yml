@@ -1,0 +1,61 @@
+name: Image worker checks
+on:
+  pull_request:
+    paths: ['workers/**', 'database/image_generation_*.sql', 'database/executive_*.sql', 'tests/image-worker*', 'tests/db/**', 'tests/fixtures/comfyui-workflow.json', 'tests/fixtures/synthetic-gradient.jpg', 'rose-image-metadata.js', 'rose-executive*.js', 'rose-admin-session.js', 'executive*.html', 'tests/executive-browser-support.cjs', '.github/workflows/image-generation.yml']
+permissions:
+  contents: read
+jobs:
+  image-worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # The worker needs Node 22.2 or later.
+      - run: node -e "if(!require('zlib').crc32)process.exit(1)" || { sudo npm install -g n@10 && sudo n 22; }
+      - run: node --test tests/image-worker.test.cjs
+      # Local Supabase stub and a stand-in engine only; no hosted project, model or secret is used.
+      - run: bash tests/db/image-generation.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      # The live script with a stand-in for the provider, and its limits. No real call is possible here.
+      - run: bash tests/db/image-live-limits.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      - run: bash tests/db/image-status.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      # A broken or locked queue must not stop anything else, in the database and on the real pages.
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - run: bash tests/db/image-faults.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      - run: bash tests/db/image-release-checks.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      # The runbook's own SQL and the packed Edge Function, over the released database files with live data.
+      - run: npm install --no-save --no-audit --no-fund deno@2.9.10 && DENO="$PWD/node_modules/.bin/deno" bash tests/db/image-production.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres

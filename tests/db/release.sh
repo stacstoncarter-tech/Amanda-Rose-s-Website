@@ -19,6 +19,9 @@ q -f tests/db/release-roles.sql
 for f in admin_catalog scalable_catalog scalable_catalog_readonly; do owner -f "database/$f.sql"; done
 owner -1 -f database/catalog_stored_search.sql
 for f in executive_agent executive_agent_assets executive_agent_mobile_capture executive_publication_gate; do owner -f "database/$f.sql"; done
+# Statistics collected while these tables are nearly empty make lookups 15 times slower and the hardening test take
+# minutes (as in artwork-people.sh). The tests' own time limits stay as they are.
+q -c "do \$\$ declare t text; begin foreach t in array array['campaigns','tasks','assets','reviews','events'] loop execute format('alter table public.rose_exec_%I set (autovacuum_enabled=false)',t); end loop; end \$\$; alter table public.shopping_offers set (autovacuum_enabled=false)"
 gated=$(shape)
 owner -f database/executive_publication_release.sql
 released=$(shape)

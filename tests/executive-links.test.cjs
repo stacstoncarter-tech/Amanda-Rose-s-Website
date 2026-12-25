@@ -26,6 +26,6 @@ test('hiding replaces the whole text, at any depth, and leaves everything else a
  const out=JSON.stringify(hide({a:['ok',{b:'see https://photos.app.goo.gl/SECRET now'}],'https://db.tt/SECRET':1}));assert(!out.includes('SECRET'));assert(out.includes('ok'));
 });
 test('long text is checked quickly',()=>{
- for(const part of ['a','a.','a@','icloud.','icloud.com ','%25','/',' ','sharedalbum '])for(const text of [part.repeat(20000)]){const start=Date.now();has(text);assert(Date.now()-start<1500,JSON.stringify(part)+' took '+(Date.now()-start)+' ms')}
+ for(const part of ['a','a.','a@','icloud.','icloud.com ','a@icloud.com ','%25','/',' ','sharedalbum '])for(const text of [part.repeat(20000)]){const start=Date.now();has(text);assert(Date.now()-start<1500,JSON.stringify(part)+' took '+(Date.now()-start)+' ms')}
 });
 test('older Safari can load the file',()=>assert(!/\(\?<[=!]/.test(source)));

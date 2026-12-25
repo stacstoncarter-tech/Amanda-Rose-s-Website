@@ -327,6 +327,9 @@ function amend(text,{words=own(text),different=[],drop=false}={}){
  return words+end;
 }
 const saysAI=text=>[AI,TWIN_SAID].some(t=>added(text).includes(t)),itself=text=>added(text).includes(AI),copyOf=(text,id)=>added(text).includes('[Clean copy of '+id.slice(0,8)+'.');
-const api=Object.freeze({strip,size,declaresAI,marks,prepare,picture,views,alike,couldBe,note,own,added,saysAI,itself,differs,amend,copyOf});
+// Artwork that a machine made or a file declared: no answer of a person can change that. The image worker's files carry
+// no such line; they are known by the path that only the worker is given (database/image_generation_queue.sql).
+const byWorker=a=>/^campaigns\/[^/]+\/[0-9a-f]{8}-[0-9a-f]{4}-8/.test(a?.object_path||''),machine=a=>byWorker(a)||itself(a?.source_note);
+const api=Object.freeze({strip,size,declaresAI,marks,prepare,picture,views,alike,couldBe,note,own,added,saysAI,itself,byWorker,machine,differs,amend,copyOf});
 scope.RoseImagePrepare=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);
