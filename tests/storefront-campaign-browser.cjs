@@ -10,9 +10,10 @@ let browser,base,retail,art,passed=0;const pass=t=>{passed++;console.log('PASS '
 const same=(d,p,m)=>{let i=0;while(d[i]===p[i]&&i<d.length)i++;assert(d===p,(m||'')+' differs: '+d.slice(Math.max(0,i-60),i+120)+' ||| '+p.slice(Math.max(0,i-60),i+120))};
 const shot=(page,name)=>process.env.SHOT_DIR?page.screenshot({path:path.join(process.env.SHOT_DIR,name+'.png')}):null;
 // answers: product number -> answer, 'hang', 'error', 'offline'; files: 'ok','gone','hold'
-async function open(width,file,{answers={},files='ok',count=3,script=true,wait=true}={}){
- const context=await browser.newContext({viewport:{width,height:900}}),s={answers,files,asked:[],now:0,most:0,held:[],errors:[],art:0,delay:0};
+async function open(width,file,{answers={},files='ok',count=3,script=true,wait=true,delay=0,main=null}={}){
+ const context=await browser.newContext({viewport:{width,height:900}}),s={answers,files,asked:[],now:0,most:0,held:[],errors:[],art:0,delay};
  await context.route(u=>!u.href.startsWith(base),r=>r.abort());
+ if(main)await context.route('**/rose-shopping.js',r=>r.fulfill({contentType:'text/javascript',body:main}));
  if(!script)await context.route('**/rose-campaign-image.js',r=>r.abort());
  await context.route('https://retailer.example/**',r=>r.fulfill({contentType:'image/png',body:retail}));
  await context.route(isApi,async route=>{
@@ -83,10 +84,50 @@ async function detail(width){
  s=await open(width,file,{answers:{2:answer('photo')}});await s.page.locator('.map-tile[href*="0002"]').scrollIntoViewIfNeeded();await s.page.locator('.map-tile[href*="0002"] .campaign-image').waitFor();await s.close();
  pass(width+'px product page: retailer picture first, then the campaign picture in the same place with the retailer picture below; slow, broken or ended campaigns give the ordinary page');
 }
+const MAIN=process.env.MAIN_SHOPPING&&fs.readFileSync(process.env.MAIN_SHOPPING,'utf8');
+const BUTTON='.map-product .map-button.primary';
+const state=s=>s.page.evaluate(q=>{const b=document.querySelector(q),r=b.getBoundingClientRect(),f=document.querySelector('.map-campaign figure img');return {href:b.href,top:Math.round(r.top+scrollY),note:!!document.querySelector('#shop-disclosure'),label:document.querySelector('.map-campaign:not(.is-loading) figcaption')?.textContent||'',art:!!f&&/rose-campaign-public/.test(f.src)&&f.naturalWidth>0}},BUTTON);
+const whole=(v,on,m)=>assert.deepEqual([v.href,v.note,v.label,v.art],on?[answer().shop_url,true,LABEL.ai,true]:[product(1).url,false,'',false],m);
+// Every state the page is ever in, recorded in the page itself: link and disclosure, picture and label.
+const watch=s=>s.page.evaluate(q=>{window.mixed=[];new MutationObserver(()=>{const b=document.querySelector(q);if(!b)return;const link=b.href.includes('shopmy'),note=!!document.querySelector('#shop-disclosure'),label=!!document.querySelector('.map-campaign:not(.is-loading) figcaption'),art=!!document.querySelector('.map-campaign figure img[src*="rose-campaign-public"]');if(new Set([link,note,label,art]).size>1)window.mixed.push([link,note,label,art])}).observe(document.querySelector('#shopping-app'),{subtree:true,childList:true,attributes:true})},BUTTON);
+async function late(width){
+ const file='product.html?id='+pid(1),change=s=>s.page.waitForFunction(q=>document.querySelector(q)?.href.includes('shopmy'),BUTTON,{timeout:9000}),ready=s=>s.page.locator(BUTTON).waitFor(),times=[];
+ for(const delay of [500,2500,3800]){
+  let s=await open(width,file,{answers:{1:answer()},delay,wait:false});await ready(s);const early=await state(s);
+  if(delay>500){whole(early,false,'ordinary page first');await watch(s);await s.page.waitForFunction(()=>document.querySelector('.map-product>img').naturalWidth>0);const at=await state(s);await s.page.locator(BUTTON).evaluate(n=>n.focus({preventScroll:true}));await change(s);const v=await state(s);whole(v,true,'late '+delay);if(await s.page.evaluate(q=>document.querySelector(q).nextElementSibling?.id==='shop-disclosure',BUTTON))assert.equal(v.top,at.top,'button moved');else assert(at.top>900,'button moved on screen');assert.deepEqual(await s.page.evaluate(()=>window.mixed),[]);assert(await s.page.evaluate(q=>document.activeElement===document.querySelector(q),BUTTON));assert(await s.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   const fit=await s.page.evaluate(()=>{const b=document.querySelector('.map-campaign').getBoundingClientRect(),c=document.querySelector('.map-campaign figcaption').getBoundingClientRect(),i=document.querySelector('.map-campaign figure img').getBoundingClientRect();return [c.bottom<=b.bottom+1,i.bottom<=c.top+1,i.height>=100]});assert.deepEqual(fit,[true,true,true]);await shot(s.page,'late-'+delay+'-'+width)}
+  await s.page.locator('.map-campaign:not(.is-loading)').waitFor();whole(await state(s),true);times.push(delay);
+  s.answers[1]=null;s.delay=0;await s.back();await s.page.locator('.map-campaign').waitFor({state:'detached'});whole(await state(s),false);await s.close();
+  if(MAIN){s=await open(width,file,{answers:{1:answer()},delay,wait:false,main:MAIN});await ready(s);await s.page.waitForFunction(()=>document.querySelector('.map-campaign figure img')?.naturalWidth>0);whole(await state(s),true,'main '+delay);await s.close()}
+ }
+ let s=await open(width,file,{answers:{1:'hang'},wait:false});await ready(s);await watch(s);const plain=await s.page.locator('#shopping-app').innerHTML();await s.page.waitForTimeout(5000);whole(await state(s),false);assert(!(await s.page.locator('#shopping-app').innerHTML()).includes('campaign'));assert(!plain.includes('campaign'));await s.close();
+ pass(width+'px product page: answers after 0.5, 2.5 and 3.8 s all end with picture, label, ShopMy link and disclosure together'+(MAIN?', as on main':'')+'; none keeps the ordinary page');
+
+ // Pressed when the answer arrives: nothing changes until well after the finger is lifted.
+ s=await open(width,file,{answers:{1:answer()},delay:2200,wait:false});await ready(s);await s.page.waitForFunction(()=>document.querySelector('.map-product>img').naturalWidth>0);
+ await s.page.locator(BUTTON).scrollIntoViewIfNeeded();const box=await s.page.locator(BUTTON).boundingBox();await s.page.evaluate(q=>document.querySelector(q).addEventListener('click',e=>{e.preventDefault();window.went=e.currentTarget.href}),BUTTON);
+ await s.page.mouse.move(box.x+20,box.y+15);await s.page.mouse.down();await s.page.waitForTimeout(3500);assert(s.art>0,'the answer has arrived');whole(await state(s),false,'changed during a press');assert.deepEqual(await s.page.locator(BUTTON).boundingBox(),box);
+ await s.page.mouse.up();assert.equal(await s.page.evaluate(()=>window.went),product(1).url,'the press goes where it started');await change(s);whole(await state(s),true);assert.deepEqual(await s.page.locator(BUTTON).boundingBox(),box,'button moved on screen');await s.close();
+ pass(width+'px product page: the button neither moves nor changes its target during a press');
+
+ // Broken picture: ordinary page, link and disclosure go too (as on main). Hanging picture: link and disclosure stay (as on main).
+ for(const main of [null,...(MAIN?[MAIN]:[])])for(const delay of [0,2500]){
+  s=await open(width,file,{answers:{1:answer()},files:'gone',delay,wait:false,main});await ready(s);for(let i=0;i<100&&!s.art;i++)await s.page.waitForTimeout(50);await s.page.waitForTimeout(900);whole(await state(s),false,'broken '+delay);await s.close();
+  s=await open(width,file,{answers:{1:answer()},files:'hold',delay,wait:false,main});await change(s);let v=await state(s);assert(v.note&&!v.art);if(!main){assert.equal(v.label,'');assert(await s.page.locator('.map-product img').first().isVisible());for(const go of s.held)await go();await s.page.waitForFunction(()=>document.querySelector('.map-campaign:not(.is-loading) figcaption'));whole(await state(s),true,'picture follows')}await s.close();
+ }
+ s=await open(width,file,{answers:{1:answer()},files:'hold',delay:2500,wait:false});await change(s);s.files='gone';for(const go of s.held)await go();await s.page.waitForFunction(()=>!document.querySelector('#shop-disclosure'));whole(await state(s),false);await s.close();
+ pass(width+'px product page: a broken picture gives the ordinary page; a hanging one keeps link and disclosure with the retailer picture');
+
+ // A card that is searched away and comes back.
+ s=await open(width,'shop.html',{answers:{1:answer()}});const bring=async()=>{await s.page.getByRole('searchbox').fill('x'+Math.random());await s.page.waitForTimeout(400);await s.page.waitForFunction(()=>!document.querySelector('.map-grid[aria-busy]'));await s.page.locator(view['shop.html'][0]).first().scrollIntoViewIfNeeded();await quiet(s)},ones=()=>s.asked.filter(n=>n===1).length;
+ await s.page.locator(view['shop.html'][0]).first().scrollIntoViewIfNeeded();await s.page.locator('.campaign-image').waitFor();s.answers[1]=null;await bring();assert.equal(ones(),1,'a fresh answer is reused');assert.equal(await s.page.locator('.campaign-image').count(),1);
+ await s.page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+61000});await bring();assert.equal(ones(),2);assert.equal(await s.page.locator('.campaign-image').count(),0,'an ended campaign came back');await s.close();
+ pass(width+'px shop: a card that comes back after more than a minute is asked about again');
+}
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port+'/';browser=await launch();
  const p=await browser.newPage(),paint=async(w,h,a,b,t)=>Buffer.from((await p.evaluate(([w,h,a,b,t])=>{const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle=a;x.fillRect(0,0,w,h);x.fillStyle=b;x.fillRect(w*.2,h*.2,w*.6,h*.6);x.fillStyle='#fff';x.font=w/9+'px Arial';x.fillText(t,w*.24,h*.5);return c.toDataURL()},[w,h,a,b,t])).split(',')[1],'base64');
  retail=await paint(600,600,'#dde4ee','#456','RETAILER');art=await paint(800,1000,'#f3dbe5','#a32b4d','CAMPAIGN');await p.close();
- for(const width of (process.env.WIDTHS||"390,1440").split(",").map(Number)){for(const file of Object.keys(view))await cards(width,file);await many(width);await detail(width)}
+ for(const width of (process.env.WIDTHS||"390,1440").split(",").map(Number)){for(const file of Object.keys(view))await cards(width,file);await many(width);await detail(width);await late(width)}
  console.log(passed+' storefront campaign checks passed');
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{await browser?.close();server.close()});

@@ -3,7 +3,7 @@
 // means "no campaign", and the shopper then sees the retailer picture exactly as without this file.
 (()=>{
 'use strict';
-const TIMEOUT=4000,PARALLEL=3,NEAR='300px';
+const TIMEOUT=4000,PARALLEL=3,NEAR='300px',FRESH=60000;
 // How the image was made, as recorded and reviewed by administrators. An answer with any other type, or none,
 // shows no campaign: a wrong label is worse than the ordinary picture.
 const types=new Map([
@@ -19,13 +19,14 @@ async function ask(id){
   return /^[0-9a-f]{64}\.(png|jpeg|webp)$/.test(c.artwork)&&/^https:\/\/([a-z0-9-]+\.)?shopmy\.us\/\S+$/i.test(c.shop_url)&&to.protocol==='https:'&&/^([a-z0-9-]+\.)?shopmy\.us$/.test(to.host)&&!to.username&&types.has(c.image_type)?{artwork:c.artwork,shop_url:c.shop_url,image_type:c.image_type}:null;
  }catch{return null}finally{clearTimeout(timer)}
 }
-// One question per product per page view; recheck() asks again, but never twice at the same moment.
+// An answer counts for a minute, so a card that comes back later is asked about again. recheck() always asks,
+// but there is never more than one question per product at the same moment.
 const answers=new Map(),asking=new Map();
 function recheck(id){
- if(!asking.has(id)){const answer=ask(id).finally(()=>asking.delete(id));asking.set(id,answer);answers.set(id,answer)}
+ if(!asking.has(id)){const answer=ask(id).finally(()=>asking.delete(id));asking.set(id,answer);answers.set(id,{answer,at:Date.now()})}
  return asking.get(id);
 }
-const find=id=>answers.get(id)||recheck(id);
+const find=id=>{const known=answers.get(id);return known&&Date.now()-known.at<FRESH?known.answer:recheck(id)};
 // The loaded picture, or null. It is only put on the page once it is complete.
 const load=(c,name)=>new Promise(done=>{const img=new Image();img.alt=types.get(c.image_type).alt+name;img.onload=()=>done(img);img.onerror=()=>done(null);img.src=src(c)});
 
