@@ -19,6 +19,7 @@ async function admin(browser,width,s,who){
   if(method==='OPTIONS')return ok(null);assert.equal(req.headers().authorization,'Bearer '+who);
   if(p==='/auth/v1/user')return ok({id:who,email:who+'@example.com'});
   if(p.endsWith('/shop_admins'))return ok([{user_id:who}]);
+  if(p.endsWith('/rose_exec_reviews'))return ok([]);
   if(p.endsWith('/rose_exec_campaigns'))return ok([first,second].map((id,i)=>({id,product:{name:'QA product '+(i+1),url:'https://example.com/'+i,source_updated_at:s.revision[id]},status:'blocked'})));
   if(p.endsWith('/rose_exec_tasks'))return ok([first,second].flatMap(id=>['creative','image'].map(kind=>({campaign_id:id,kind,status:'blocked',reason:''}))));
   if(p.endsWith('/rose_exec_publication_queue'))return ok([]);

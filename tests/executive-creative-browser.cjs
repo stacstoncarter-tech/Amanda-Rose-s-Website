@@ -1,4 +1,4 @@
-const {launch,fileList,variant,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {saveShopmy,launch,fileList,variant,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/executive-creative.html';const browser=await launch();try{
@@ -18,6 +18,7 @@ for(const width of [390,1440]){
   if(p==='/auth/v1/user')return ok({id});
   if(p==='/auth/v1/logout')return ok({});
   if(p.endsWith('/shop_admins'))return ok([{user_id:id}]);
+  if(p.endsWith('/rose_exec_reviews'))return ok([]);
   if(p.endsWith('/rose_exec_campaigns'))return ok(campaigns);
   if(p.endsWith('/rose_exec_tasks')){const kind=new URL(req.url()).searchParams.get('kind');return ok(tasks.filter(t=>!kind||'eq.'+t.kind===kind))}
   if(p.endsWith('/rose_exec_publication_queue')){assert.deepEqual(req.postDataJSON(),{p_campaigns:[cid]});return ok([{campaign_id:cid,ready:false,approved:false,state:'incomplete',missing:[]}])}
@@ -82,10 +83,10 @@ for(const width of [390,1440]){
  assert.equal(await page.locator('#artwork article').getByText('Reviewed and attached').count(),1);await page.locator('#artwork button').click();await page.locator('#viewer').waitFor();assert.equal(await page.locator('#attach-form').isVisible(),false);
  const kept=assets[1].source_revision;assets[1].source_revision='2026-12-19T12:00:00Z';await page.locator('#refresh').click();await page.getByText('Stale product revision').waitFor();await page.locator('#artwork button').click();await page.locator('#viewer').waitFor();assert.equal(await page.locator('#attach-form').isVisible(),false);assets[1].source_revision=kept;await page.locator('#refresh').click();await page.getByText('Reviewed and attached').waitFor();
  if(process.env.SHOT_DIR)await page.screenshot({path:path.join(process.env.SHOT_DIR,'creative-'+width+'.png'),fullPage:true});
- for(const [url,note] of [['https://go.shopmy.us/p/TEST-FIXTURE','Synthetic record https://share.icloud.com/photos/BEARERFAKE'],['https://go.shopmy.us/p/x?u=https://www.icloud.com/sharedalbum/BEARERFAKE','Synthetic account attribution review only']]){
-  await page.locator('#affiliate-url').fill(url);await page.locator('#affiliate-note').fill(note);await page.locator('#affiliate-confirm').check();await page.evaluate(()=>document.querySelector('#status').textContent='');await page.locator('#affiliate-form button').click();await status('Remove the private photo link');
+ for(const url of ['https://share.icloud.com/photos/BEARERFAKE','https://go.shopmy.us/p/x?u=https://www.icloud.com/sharedalbum/BEARERFAKE']){
+  await page.locator('#affiliate-url').fill(url);await page.evaluate(()=>document.querySelector('#status').textContent='');await page.locator('#affiliate-form button').click();await status('Remove the private photo link');
  }
- await page.locator('#affiliate-url').fill('https://go.shopmy.us/p/TEST-FIXTURE');await page.locator('#affiliate-note').fill('Synthetic account attribution review only');await page.locator('#affiliate-confirm').check();await page.locator('#affiliate-form button').click();await page.waitForFunction(()=>document.querySelector('#brief').textContent.includes('ShopMy: done'));
+ await saveShopmy(page,'https://go.shopmy.us/p/TEST-FIXTURE');await page.waitForFunction(()=>document.querySelector('#brief').textContent.includes('ShopMy: done'));
  const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#packet').click()]);assert.equal(download.suggestedFilename(),'campaign-'+cid+'.json');
  assert.deepEqual(calls,['binary-upload','binary-upload','attach-image','attach-affiliate']);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);assert.deepEqual(errors,[]);

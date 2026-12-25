@@ -622,3 +622,45 @@ Cause: the check before publishing was right that the files carried more than th
 - LIMITS: without `database/executive_artwork_people.sql` a saved note cannot be changed, so "Different pictures" can only be recorded at import; the page says so. Records of one picture are corrected one after another, not in one database step; if it stops halfway, it says where, and saving again finishes it.
 - KNOWN, not changed in this round: the list of generator names is not complete, so other AI programs may go unnoticed; pictures whose camera data announces a display size with another shape may not be compared well; about 100 saved pictures of the same shape make the comparison slow.
 - Independent QA pending.
+
+## Standalone affiliate matching logic (2026-12-22)
+
+Command `AR-AFFILIATE-MATCH-1222-12`. Branch `claude/affiliate-matching`, on top of `2e793bd`. It includes draft PR #30 (`5300fb4`) and the fixes from an independent review of it.
+
+- **IMPLEMENTED:** `rose-affiliate-match.js`, two-way matching between captured products and recorded ShopMy links. A match needs the same product page, brand, name and variant, plus usable provenance on the link record. Anything missing, ambiguous or conflicting returns a reason and no link. It stores nothing. Since 2026-12-25 Creative Production loads the file for earlier links (see the ShopMy section of that date); the strict two-way index itself is not connected.
+- **TESTED:** `node --test tests/affiliate-match.test.cjs`, 30 of 30 pass with synthetic data only. The existing `site-map-checks.yml` workflow also runs it, through `tests/*.test.cjs`.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable, nothing is visible.
+- **NOT TESTED:** real captures, real ShopMy links or a ShopMy account, and a real browser (script loading was checked in a Node sandbox only).
+
+A match means that someone recorded evidence for the link. It does not mean that the link was opened, works or earns commission.
+
+Limits:
+
+- The variant must be stated, selected by `?variant=` in the page address, or replaced by `single_variant: true`. Both sides must state it the same way. The importer emits neither field, so its captures match only on pages with a `?variant=` value.
+- Unknown address parameters and fragments are kept because they may select a variant. A retailer's own referral parameter, such as `affiliate=`, must therefore be the same on both sides.
+- Names and brands of 100 characters or more are refused, because the capture tool cuts them there.
+- A ShopMy storefront or collection link cannot be told apart from a product link by its address. The person recording it has to check that.
+
+Integration point: `RoseAffiliateMatch.createIndex(captures, links)`, then `linkFor(capture)` or `productFor(link)`. Load `rose-product-import.js` first. A later connection needs:
+
+1. A variant field in the capture and in the saved product, or an administrator's confirmation that there is only one variant.
+2. Stored link records with `affiliate_url`, `product_url`, `name`, `brand`, `variant` and `provenance` (`source`, `recorded_by`, `recorded_at`, `evidence`). The current affiliate task stores only the link, evidence, time and method.
+3. The complete set of products and link records on every build. A partial set can hide a conflict.
+4. A person's confirmation before a matched link is submitted through the existing attribution step. The database rules still decide what is published.
+
+## ShopMy link offered and confirmed on one card (2026-12-25)
+
+Branch `claude/affiliate-matching`, with `main` at `1b8b6a1`. Pages only: no database change, and `rose_exec_attach_affiliate` is used as it is.
+
+- **IMPLEMENTED:** `rose-executive-shopmy.js`, the ShopMy step in Creative Production.
+  - It offers the link that an administrator approved earlier for the same product (from the combined reviews), with the date.
+  - If the shop address, name, picture, description, brand, color or size changed since, it says "Possible match" and names the changes. Price and category do not count.
+  - Several earlier links are listed and none is chosen. Without one: "We couldn't find one sure link. Paste it below."
+  - "Yes, this is the right product" works only after the link was opened from that card. It is the only confirmation. The page writes the note, which says only what happened. A pasted link uses the same card.
+  - A link that another product uses is named, also in another spelling. Before saving, everything is looked up again, so a change by someone else stops the save. A live campaign is named before it comes down.
+- **TESTED** (synthetic data, invented links, Chromium, PostgreSQL 16 with the Supabase stub): `tests/affiliate-match.test.cjs`, `tests/db/shopmy-pages.sh` (real pages on real SQL, 390 and 1440 px, two administrators, lost replies, blocked pop-ups) and the existing page suites, adapted to the new form.
+- **FOUND AND FIXED while testing:** a link offered after another card was closed could be confirmed without being opened; an old link saved without a usable note was offered but could not be confirmed.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** developer looked at local Chromium screenshots at 390 and 1440 px. Not on a preview or a phone.
+- **NOT TESTED:** Safari, a real iPhone, hosted Supabase, real ShopMy links. Independent QA pending.
+- **LIMITS:** the page cannot see what the opened link shows. A link that was saved but never approved in a combined review is not offered after the product changes. If two administrators save at the same moment, the last one wins, as before.
+- **OPEN:** importing a file from ShopMy, until its real column headings are known.

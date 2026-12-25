@@ -7,6 +7,8 @@ const {isApi}=require('../executive-browser-support.cjs');
 const ADMINS={one:'00000000-0000-4000-8000-00000000ad01',two:'00000000-0000-4000-8000-00000000ad02',stranger:'00000000-0000-4000-8000-00000000beef'};
 const lit=v=>v===null||v===undefined?'null':"'"+(typeof v==='object'?JSON.stringify(v):String(v)).replace(/'/g,"''")+"'";
 const word=w=>{if(!/^[a-z_][a-z0-9_]*$/.test(w))throw Error('Unexpected name '+w);return w};
+// A column, or part of a JSON column with a name of its own: name:column->key->>key
+const column=c=>{if(c==='*')return c;const [,name,col,keys]=/^(?:([a-z_]+):)?([a-z_][a-z0-9_]*)((?:->>?[a-z_]+)*)$/.exec(c)||[];if(!col||keys&&!name)throw Error('Unsupported column '+c);return col+keys.replace(/(->>?)([a-z_]+)/g,"$1'$2'")+(name?' as '+name:'')};
 if(!['127.0.0.1','localhost',undefined].includes(process.env.PGHOST))throw Error('Refusing a non-local database host');
 function sql(db,text){return new Promise((ok,bad)=>{
  const p=spawn('psql',['-X','-q','-At','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-d',db],{env:{...process.env,PGHOST:process.env.PGHOST||'127.0.0.1',PGUSER:'postgres',PGOPTIONS:'-c client_min_messages=warning'}});let out='',err='';
@@ -39,10 +41,10 @@ function create(db){
     const out=await as(db,who,`select ${fn.void?`public.${word(name)}(${args})::text`:`to_json(public.${word(name)}(${args}))`}`);return [fn.void||!out?null:JSON.parse(out)];
    }
    if(p.startsWith('/rest/v1/')){
-    const cols=(url.searchParams.get('select')||'*').split(',').map(c=>c==='*'?c:word(c)).join(),order=url.searchParams.get('order'),limit=Number(url.searchParams.get('limit')||1000);
+    const cols=(url.searchParams.get('select')||'*').split(',').map(column).join(),order=url.searchParams.get('order'),limit=Number(url.searchParams.get('limit')||1000),offset=Number(url.searchParams.get('offset')||0);
     if(method==='PATCH'){const b=req.postDataJSON();await as(db,who,`update public.${word(name)} set ${Object.entries(b).map(([k,v])=>word(k)+'='+lit(v)).join()} where ${where(url.searchParams)}`);return [[b]]}
     const sort=order?' order by '+order.split(',').map(o=>{const [c,d]=o.split('.');return word(c)+(d==='desc'?' desc':'')}).join():'';
-    const rows=JSON.parse(await as(db,who,`select coalesce(json_agg(x),'[]') from (select ${cols} from public.${word(name)} where ${where(url.searchParams)}${sort} limit ${limit}) x`));return [rows,200,{'content-range':`0-${rows.length}/${rows.length}`}];
+    const rows=JSON.parse(await as(db,who,`select coalesce(json_agg(x),'[]') from (select ${cols} from public.${word(name)} where ${where(url.searchParams)}${sort} limit ${limit} offset ${offset}) x`));return [rows,200,{'content-range':`0-${rows.length}/${rows.length}`}];
    }
    const object=/^\/storage\/v1\/object\/(?:(authenticated|public)\/)?([a-z-]+)\/(.+)$/.exec(p);
    if(p.startsWith('/storage/v1/object/list/')){const b=req.postDataJSON(),rows=JSON.parse(await as(db,who,`select coalesce(json_agg(x),'[]') from (select substr(name,${b.prefix.length+2}) as name,id,metadata from storage.objects where bucket_id=${lit(name)} and name like ${lit(b.prefix+'/%')} order by name limit ${Number(b.limit)} offset ${Number(b.offset)}) x`));return [rows]}
