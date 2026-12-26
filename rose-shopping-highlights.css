@@ -51,6 +51,12 @@ section.shopfirst { background: #fff; }
 .shopfirst .featured-deal { min-width: 0; border-radius: 25px; background: #fff; box-shadow: 0 6px 13px #00000029; overflow: hidden; border: 2px solid #f5f5f5; }
 .shopfirst .featured-deal .latest-art { height: clamp(190px, 21vw, 275px); padding: 0; overflow: hidden; background: #f6f1f1; }
 .shopfirst .featured-deal .latest-art img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 35%; }
+.shopfirst .latest-art .campaign-image { display: flex; flex-direction: column; height: 100%; margin: 0; }
+
+.shopfirst .latest-art .campaign-image img { position: static; flex: 1; min-height: 0; height: auto; object-fit: contain; }
+
+.shopfirst .latest-art .campaign-image figcaption { padding: 6px 10px; background: #fff; color: #444; font-size: 13px; line-height: 1.35; text-align: left; }
+
 .shopfirst .featured-deal > div:not(.latest-art) { padding: 14px 18px 20px; text-align: left; }
 .shopfirst .featured-deal strong { display: block; font-weight: 800; font-size: clamp(14px, 1.35vw, 18px); line-height: 1.25; color: #141414; }
 .shopfirst .featured-deal a { display: inline-block; margin-top: 10px; color: #b40865; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; font-size: 16px; }

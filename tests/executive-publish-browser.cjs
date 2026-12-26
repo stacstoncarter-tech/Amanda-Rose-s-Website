@@ -50,6 +50,7 @@ async function visitors(width){
  assert.deepEqual([await buy.getAttribute('href'),await buy.getAttribute('rel'),await buy.getAttribute('target'),await buy.textContent()],[LINK,'sponsored noopener noreferrer','_blank','Shop at QA Brand →']);
  assert.match(await page.locator('#shop-disclosure').textContent(),/Affiliate link: Amanda may earn a commission/);assert.equal(await buy.getAttribute('aria-describedby'),'shop-disclosure');
  const [note,button]=[await page.locator('#shop-disclosure').boundingBox(),await buy.boundingBox()];assert(button.y>note.y&&button.y-(note.y+note.height)<30,'disclosure is not next to the button');
+ await page.locator('.map-campaign:not(.is-loading)').waitFor();
  assert.match(await page.locator('.map-campaign figcaption').textContent(),/AI-generated image.*not a real photo of Amanda.*does not mean she has used/);
  assert.equal(await page.locator('.map-campaign figure img').evaluate(async i=>{await i.decode();return i.src}),'https://project.supabase.invalid/storage/v1/object/public/rose-campaign-public/'+good.artwork);
  assert.equal(await page.locator('.map-campaign>img').getAttribute('src'),product.image,'the retailer photo stays');
@@ -61,7 +62,7 @@ async function visitors(width){
  // A corrected type changes the label of an open page too; an unknown one ends the campaign.
  const show=()=>page.evaluate(()=>[document.querySelector('.map-campaign figcaption').textContent,document.querySelector('.map-campaign figure img').alt]);
  assert.deepEqual(await show(),['AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.','AI-generated illustration for QA Blazer Dress']);
- for(const [type,label,alt] of [['photo','Campaign photo.','Campaign photo for QA Blazer Dress'],['layout','Campaign image made from a photo.','Campaign image for QA Blazer Dress']]){v.state.answer={...good,image_type:type};await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.waitForFunction(l=>document.querySelector('.map-campaign figcaption')?.textContent===l,label);assert.deepEqual(await show(),[label,alt]);assert(!/\bAI\b|generated|Amanda|uses?\b|loves?/i.test(label+alt));assert.match(await page.locator('#shop-disclosure').textContent(),/^Affiliate link: Amanda may earn a commission if you buy through this button, at no additional cost to you\. It opens through ShopMy\.$/)}
+ for(const [type,label,alt] of [['photo','Campaign photo.','Campaign photo for QA Blazer Dress'],['layout','Campaign image made from a photo.','Campaign image for QA Blazer Dress']]){v.state.answer={...good,image_type:type};await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.waitForFunction(l=>document.querySelector('.map-campaign:not(.is-loading) figcaption')?.textContent===l,label);assert.deepEqual(await show(),[label,alt]);assert(!/\bAI\b|generated|Amanda|uses?\b|loves?/i.test(label+alt));assert.match(await page.locator('#shop-disclosure').textContent(),/^Affiliate link: Amanda may earn a commission if you buy through this button, at no additional cost to you\. It opens through ShopMy\.$/)}
  // The campaign ends while the page is open in the background.
  const back=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
  v.state.answer=null;await back();await page.locator('.map-campaign').waitFor({state:'detached'});await page.locator('#shopping-app .map-tile').first().waitFor();assert.equal(await dom(page),baseline);assert.deepEqual(v.errors,[]);await v.context.close();
@@ -71,7 +72,7 @@ async function visitors(width){
 async function elsewhere(){
  const context=await browser.newContext(),calls=[];await context.route(isApi,r=>{calls.push(new URL(r.request().url()).pathname);return r.fulfill({status:200,headers:cors,contentType:'application/json',body:'[]'})});
  for(const name of ['index.html','shop.html','brand.html?brand=qa','product.html?id=not-an-id']){const page=await context.newPage();await page.goto(base+name);await page.waitForTimeout(400);await page.close()}
- assert(calls.length>3);assert.deepEqual(calls.filter(c=>/campaign/.test(c)),[]);await context.close();pass('homepage, listings and invalid product addresses never ask for a campaign');
+ assert(calls.length>3);assert.deepEqual(calls.filter(c=>/campaign/.test(c)),[]);await context.close();pass('pages without products, and invalid product addresses, never ask for a campaign');
 }
 
 // ---------- Administrator ----------
