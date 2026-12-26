@@ -622,3 +622,23 @@ Cause: the check before publishing was right that the files carried more than th
 - LIMITS: without `database/executive_artwork_people.sql` a saved note cannot be changed, so "Different pictures" can only be recorded at import; the page says so. Records of one picture are corrected one after another, not in one database step; if it stops halfway, it says where, and saving again finishes it.
 - KNOWN, not changed in this round: the list of generator names is not complete, so other AI programs may go unnoticed; pictures whose camera data announces a display size with another shape may not be compared well; about 100 saved pictures of the same shape make the comparison slow.
 - Independent QA pending.
+
+## Campaign picture first on the storefront — 2026-12-25 (branch claude/storefront-campaign-image)
+
+- IMPLEMENTED: `rose-campaign-image.js` is the one place that asks `rose_public_campaign`, loads the picture and knows the labels. The homepage finds, all shop cards and the product page use it. The retailer picture shows at once; the campaign picture and its label take exactly its place only after the picture has loaded, and leave together. Card links are unchanged and carry no affiliate link. No SQL change; the saved retailer picture is never changed.
+- IMPLEMENTED: only cards near the screen are asked about, at most three at once, once per product per page view. A shown campaign is asked about again when the shopper comes back to the page. Any failure means the retailer picture.
+- IMPLEMENTED: product page: the campaign picture has a fixed 4:5 frame, so nothing moves; the retailer picture stands there until it has loaded and is then the second picture. A lookup that takes 1.5 seconds longer than the product itself shows the ordinary page first (before: up to 4 seconds without any page); see the follow-up below.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px: `tests/storefront-campaign-browser.cjs` and the existing browser and unit suites. Ordinary pages stay identical to the earlier fixture.
+- DEPLOYED: no.
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not with the real campaign, on a preview or a phone.
+- NOT TESTED: Safari, a real iPhone, hosted Supabase, screen reader software.
+- LIMITS: a page that stays open in front is not asked again until the shopper leaves and returns. Cards without a retailer picture stay without a picture. On cards the campaign picture is smaller than the retailer picture, because the label needs room. The full-size file is loaded for a card.
+- Independent QA pending.
+
+### After the first QA round — 2026-12-25
+
+- FOUND AND FIXED: a campaign answer that came more than 1.5 seconds after the product was ignored for that visit, so a slow phone lost the ShopMy link and disclosure. The lookup now has the same 4 seconds as before, and a late answer changes picture, label, link and disclosure in one step. The picture and label use the exact place of the retailer photo, which is then not shown a second time. The disclosure goes above the button when the button is still below the screen, otherwise directly under it, so the button never moves in view. Under the button it must be fully inside the visible part of the screen (toolbars and zoom counted); if not, the page stays the ordinary one until the shopper scrolls or the size changes and it fits. On a screen too small, or with text too large, for button and disclosure together, it stays ordinary. FOUND by QA and fixed: at 390x664 and similar sizes the ShopMy link could appear with its disclosure just below the screen. Nothing changes during a press or within 0.4 seconds of a press, key or scroll, nor while the button is above the screen.
+- As before this branch: a broken campaign picture gives the ordinary page with the retailer link and no disclosure; a picture that hangs keeps the ShopMy link and disclosure. Now the retailer photo is shown meanwhile. For a late answer the page waits up to 4 seconds for the picture first.
+- FOUND AND FIXED: a card that comes back after searching, filtering or paging is asked about again when its answer is older than a minute.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`; answers after 2.5 and 3.8 seconds also compared with the script of main (`MAIN_SHOPPING=<file>`, not part of the GitHub run).
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: as above.

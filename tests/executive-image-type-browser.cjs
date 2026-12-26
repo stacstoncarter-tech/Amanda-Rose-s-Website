@@ -60,7 +60,7 @@ async function review(b,type){
 async function shown(b,type){
  const page=await b.go('product.html?id='+PID),img=page.locator('.map-campaign figure img');await page.locator('.map-product h1').waitFor();
  if(!type){assert.equal(await page.locator('.map-campaign').count(),0);assert.equal(await page.locator('.map-button.primary').getAttribute('href'),product.url);await page.close();return}
- assert.equal(await page.locator('.map-campaign figcaption').textContent(),types[type].label);assert.equal(await img.getAttribute('alt'),types[type].alt);assert.equal(await page.locator('#shop-disclosure').textContent(),'Affiliate link: Amanda may earn a commission if you buy through this button, at no additional cost to you. It opens through ShopMy.');
+ await page.locator('.map-campaign:not(.is-loading)').waitFor();assert.equal(await page.locator('.map-campaign figcaption').textContent(),types[type].label);assert.equal(await img.getAttribute('alt'),types[type].alt);assert.equal(await page.locator('#shop-disclosure').textContent(),'Affiliate link: Amanda may earn a commission if you buy through this button, at no additional cost to you. It opens through ShopMy.');
  for(const [other,t] of Object.entries(types))if(other!==type)assert(!(await page.locator('#shopping-app').innerText()).includes(t.label),'also shows the label for '+other);
  assert.deepEqual(Object.keys(b.anonymous.at(-1)).sort(),['artwork','image_type','shop_url']);await b.fits(page);await b.shot(page,'type-product-'+type);await page.close();
 }
