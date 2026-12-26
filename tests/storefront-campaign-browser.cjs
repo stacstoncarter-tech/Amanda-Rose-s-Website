@@ -113,9 +113,9 @@ async function late(width){
  // Broken picture: ordinary page, link and disclosure go too (as on main). Hanging picture: link and disclosure stay (as on main).
  for(const main of [null,...(MAIN?[MAIN]:[])])for(const delay of [0,2500]){
   s=await open(width,file,{answers:{1:answer()},files:'gone',delay,wait:false,main});await ready(s);for(let i=0;i<100&&!s.art;i++)await s.page.waitForTimeout(50);await s.page.waitForTimeout(900);whole(await state(s),false,'broken '+delay);await s.close();
-  s=await open(width,file,{answers:{1:answer()},files:'hold',delay,wait:false,main});await change(s);let v=await state(s);assert(v.note&&!v.art);if(!main){assert.equal(v.label,'');assert(await s.page.locator('.map-product img').first().isVisible());for(const go of s.held)await go();await s.page.waitForFunction(()=>document.querySelector('.map-campaign:not(.is-loading) figcaption'));whole(await state(s),true,'picture follows')}await s.close();
+  s=await open(width,file,{answers:{1:answer()},files:'hold',delay,wait:false,main});await ready(s);await change(s);let v=await state(s);assert(v.note&&!v.art);if(!main){assert.equal(v.label,'');assert(await s.page.locator('.map-product img').first().isVisible());for(const go of s.held)await go();await s.page.waitForFunction(()=>document.querySelector('.map-campaign:not(.is-loading) figcaption'));whole(await state(s),true,'picture follows')}await s.close();
  }
- s=await open(width,file,{answers:{1:answer()},files:'hold',delay:2500,wait:false});await change(s);s.files='gone';for(const go of s.held)await go();await s.page.waitForFunction(()=>!document.querySelector('#shop-disclosure'));whole(await state(s),false);await s.close();
+ s=await open(width,file,{answers:{1:answer()},files:'hold',delay:2500,wait:false});await ready(s);await change(s);s.files='gone';for(const go of s.held)await go();await s.page.waitForFunction(()=>!document.querySelector('#shop-disclosure'));whole(await state(s),false);await s.close();
  pass(width+'px product page: a broken picture gives the ordinary page; a hanging one keeps link and disclosure with the retailer picture');
 
  // A card that is searched away and comes back.
@@ -144,7 +144,7 @@ async function edge(width,height){
  pass(tag+'product page: a late ShopMy link waits until its disclosure is fully in view, after scrolling, resizing and with enlarged text');
 }
 async function zoomed(){
- const s=await open(390,'product.html?id='+pid(1),{answers:{1:answer()},delay:2300,wait:false});await s.page.locator(BUTTON).waitFor();await s.page.waitForFunction(()=>document.querySelector('.map-product>img').naturalWidth>0);await s.page.evaluate(()=>scrollTo(0,300));
+ const s=await open(390,'product.html?id='+pid(1),{answers:{1:answer()},delay:2300,wait:false});await s.page.locator(BUTTON).waitFor();await s.page.waitForFunction(()=>document.querySelector('.map-product>img').naturalWidth>0);await s.page.evaluate(()=>scrollTo(0,420));
  const cdp=await s.context.newCDPSession(s.page);await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:2});assert.equal(await s.page.evaluate(()=>visualViewport.scale),2);for(let i=0;i<120&&!s.art;i++)await s.page.waitForTimeout(50);await s.page.waitForTimeout(900);
  const place=await s.page.evaluate(q=>[document.querySelector(q).getBoundingClientRect().top,visualViewport.offsetTop+visualViewport.height],BUTTON);assert(place[0]<place[1]);whole(await state(s),false,'zoomed in, note cut off');
  await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});await s.page.waitForFunction(q=>document.querySelector(q).href.includes('shopmy'),BUTTON,{timeout:6000});whole(await state(s),true);await s.close();pass('zoomed in product page: the visible part of the screen counts; applied after zooming out');
