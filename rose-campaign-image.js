@@ -4,12 +4,13 @@
 (()=>{
 'use strict';
 const TIMEOUT=4000,PARALLEL=3,NEAR='300px',FRESH=60000;
+// `label` is the full wording on the product page, `tag` the short one on cards; a real photo needs no tag there.
 // How the image was made, as recorded and reviewed by administrators. An answer with any other type, or none,
 // shows no campaign: a wrong label is worse than the ordinary picture.
 const types=new Map([
  ['photo',{alt:'Campaign photo for ',label:'Campaign photo.'}],
- ['layout',{alt:'Campaign image for ',label:'Campaign image made from a photo.'}],
- ['ai',{alt:'AI-generated illustration for ',label:'AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.'}]]);
+ ['layout',{alt:'Campaign image for ',label:'Campaign image made from a photo.',tag:'Edited image'}],
+ ['ai',{alt:'AI-generated illustration for ',label:'AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.',tag:'AI-generated'}]]);
 const src=c=>window.ROSE_SUPABASE.url+'/storage/v1/object/public/rose-campaign-public/'+c.artwork;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 async function ask(id){
@@ -30,7 +31,7 @@ const find=id=>{const known=answers.get(id);return known&&Date.now()-known.at<FR
 // The loaded picture, or null. It is only put on the page once it is complete.
 const load=(c,name)=>new Promise(done=>{const img=new Image();img.alt=types.get(c.image_type).alt+name;img.onload=()=>done(img);img.onerror=()=>done(null);img.src=src(c)});
 
-// Cards: the retailer picture stays until the campaign picture is ready. Picture and label then take exactly its
+// Cards: the retailer picture stays until the campaign picture is ready. Picture and tag then take exactly its
 // place, and leave together. The link of the card is not touched.
 const cards=new Set(),waiting=[];let busy=0;
 function next(){
@@ -42,7 +43,11 @@ async function apply(card,campaign){
  card.campaign=campaign;const img=campaign&&await load(campaign,card.name);
  if(card.campaign!==campaign)return;
  let shown=card.photo;
- if(img){shown=document.createElement('figure');shown.className='campaign-image';const label=document.createElement('figcaption');label.textContent=types.get(campaign.image_type).label;shown.append(img,label)}
+ if(img){shown=document.createElement('figure');shown.className='campaign-image';shown.style.setProperty('--picture','url("'+img.src+'")');shown.append(img);
+  const {tag,alt}=types.get(campaign.image_type);
+  // The description of an AI picture already says so; reading the tag too would say it twice.
+  if(tag){const label=document.createElement('figcaption');label.textContent=tag;if(alt.startsWith(tag))label.setAttribute('aria-hidden','true');shown.append(label)}
+ }
  if(card.shown!==shown){card.shown.replaceWith(shown);card.shown=shown}
 }
 // Only cards near the screen are asked about. Cards removed by paging or searching are forgotten.

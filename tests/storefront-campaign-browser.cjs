@@ -5,8 +5,8 @@ const server=http.createServer((q,r)=>{const f=path.join(root,new URL(q.url,'htt
 const cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'*'};
 const pid=n=>'123e4567-e89b-12d3-a456-'+String(n).padStart(12,'0'),product=n=>({id:pid(n),name:'QA Item '+n,category:'fashion',url:'https://retailer.example/'+n,image:'https://retailer.example/'+n+'.png',description:'Synthetic.',featured:n<4,status:'published',catalog:{},effective_catalog:{brand:'QA Brand',department:'fashion'}});
 const answer=(type='ai',letter='a')=>({artwork:letter.repeat(64)+'.png',shop_url:'https://go.shopmy.us/p/TEST-FIXTURE',image_type:type});
-const LABEL={photo:'Campaign photo.',layout:'Campaign image made from a photo.',ai:'AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.'},ALT={photo:'Campaign photo for ',layout:'Campaign image for ',ai:'AI-generated illustration for '};
-let browser,base,retail,art,passed=0;const pass=t=>{passed++;console.log('PASS '+t)};
+const LABEL={photo:'Campaign photo.',layout:'Campaign image made from a photo.',ai:'AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.'},TAG={photo:undefined,layout:'Edited image',ai:'AI-generated'},ALT={photo:'Campaign photo for ',layout:'Campaign image for ',ai:'AI-generated illustration for '};
+let browser,base,retail,art,paint,passed=0;const pass=t=>{passed++;console.log('PASS '+t)};
 const same=(d,p,m)=>{let i=0;while(d[i]===p[i]&&i<d.length)i++;assert(d===p,(m||'')+' differs: '+d.slice(Math.max(0,i-60),i+120)+' ||| '+p.slice(Math.max(0,i-60),i+120))};
 const shot=(page,name)=>process.env.SHOT_DIR?page.screenshot({path:path.join(process.env.SHOT_DIR,name+'.png')}):null;
 // answers: product number -> answer, 'hang', 'error', 'offline'; files: 'ok','gone','hold'
@@ -47,20 +47,37 @@ async function cards(width,file){
  s=await open(width,file,{answers:{1:answer()},files:'hold'});await first(s).scrollIntoViewIfNeeded();for(let i=0;i<60&&!s.held.length;i++)await s.page.waitForTimeout(50);assert(s.held.length);
  same(await dom(s,file),plain,'the retailer picture stays while the campaign picture loads');s.files='ok';for(const go of s.held)await go();
  const fig=first(s).locator('figure.campaign-image');await fig.waitFor();await quiet(s);
- assert.deepEqual(await boxes(s,file),size,'layout moved');assert.equal(await fig.locator('img').getAttribute('alt'),ALT.ai+'QA Item 1');assert.equal(await fig.locator('figcaption').textContent(),LABEL.ai);
- const seen=await fig.evaluate(f=>{const b=f.getBoundingClientRect(),c=f.querySelector('figcaption'),l=c.getBoundingClientRect(),i=f.querySelector('img'),p=i.getBoundingClientRect(),holder=f.parentElement.getBoundingClientRect();return {inside:l.bottom<=Math.min(b.bottom,holder.bottom)+1&&l.right<=b.right+1&&c.scrollHeight<=c.clientHeight+1,clear:p.bottom<=l.top+1,high:p.height,loaded:i.complete&&i.naturalWidth>0,font:parseFloat(getComputedStyle(c).fontSize),pics:f.parentElement.querySelectorAll('img').length}});
- assert(seen.inside&&seen.clear&&seen.loaded&&seen.high>=100&&seen.font>=13&&seen.pics===1,JSON.stringify(seen));
+ assert.deepEqual(await boxes(s,file),size,'layout moved');assert.equal(await fig.locator('img').getAttribute('alt'),ALT.ai+'QA Item 1');assert.equal(await fig.locator('figcaption').textContent(),TAG.ai);
+ const seen=await fig.evaluate(f=>{const b=f.getBoundingClientRect(),c=f.querySelector('figcaption'),l=c.getBoundingClientRect(),i=f.querySelector('img'),p=i.getBoundingClientRect(),holder=f.parentElement.getBoundingClientRect();return {inside:l.bottom<=Math.min(b.bottom,holder.bottom)+1&&l.right<=b.right+1&&c.scrollHeight<=c.clientHeight+1,corner:l.top>b.top+b.height*2/3&&l.left>=b.left+4&&l.right<b.right,full:Math.abs(p.height-b.height)<=1&&Math.abs(p.width-b.width)<=1&&getComputedStyle(i).objectFit==='contain',loaded:i.complete&&i.naturalWidth>0,font:parseFloat(getComputedStyle(c).fontSize),pics:f.parentElement.querySelectorAll('img').length}});
+ assert(seen.inside&&seen.corner&&seen.full&&seen.loaded&&seen.font>=12&&seen.pics===1,JSON.stringify(seen));
  assert.equal(await s.page.locator('.campaign-image').count(),1);const html=await dom(s,file);assert(!html.includes('shopmy'),'no affiliate link on a card');
  const href=file==='index.html'?first(s).locator('a'):first(s);assert.equal(await href.getAttribute('href'),'product.html?id='+pid(1));
  assert.equal(new Set(s.asked).size,s.asked.length,'asked twice');assert.deepEqual(await s.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await shot(s.page,file.replace('.html','')+'-'+width);
  pass(tag+'the campaign picture replaces the retailer picture once loaded, with its label, without moving anything or changing the link');
- for(const type of ['photo','layout']){s.answers[1]=answer(type);await s.back();await s.page.waitForFunction(l=>document.querySelector('.campaign-image figcaption')?.textContent===l,LABEL[type]);assert.equal(await fig.locator('img').getAttribute('alt'),ALT[type]+'QA Item 1')}
+ for(const type of ['photo','layout']){s.answers[1]=answer(type);await s.back();await s.page.waitForFunction(l=>document.querySelector('.campaign-image img')?.alt===l,ALT[type]+'QA Item 1');assert.equal(await s.page.evaluate(()=>document.querySelector('.campaign-image figcaption')?.textContent),TAG[type]);const heard=await fig.ariaSnapshot();assert.equal((heard.match(/AI-generated/g)||[]).length,0);assert.equal(heard.includes('Edited image'),type==='layout')}
  pass(tag+'each kind of picture has its own label and description');
  // Ended, taken down, lapsed or changed price: the database answers null.
  const before=s.asked.length;s.answers[1]=null;await s.back();await fig.waitFor({state:'detached'});same(await dom(s,file),plain);assert.equal(s.asked.length,before+1,'only the shown campaign is asked again');
  await s.page.reload();await s.page.locator(card).first().waitFor();await look(s);same(await dom(s,file),plain);await s.close();
  for(const bad of ['error','hang']){s=await open(width,file,{answers:{1:answer()}});await first(s).scrollIntoViewIfNeeded();await s.page.locator('.campaign-image').waitFor();s.answers[1]=bad;await s.back();await s.page.locator('.campaign-image').waitFor({state:'detached',timeout:7000});same(await dom(s,file),plain);await s.close()}
  pass(tag+'a campaign that ended, or that cannot be confirmed, leaves with its label on return to the page and on reload');
+}
+// Pictures of every shape and brightness, normal and enlarged text.
+async function shapes(width,file){
+ const [card]=view[file],normal=art;
+ for(const [name,w,h,a,b] of [['portrait-light',900,1200,'#fff','#f3dbe5'],['portrait-dark',900,1200,'#111','#333'],['square-busy',1000,1000,'busy','#fff'],['landscape-dark',1600,900,'#1a1a1a','#a32b4d']]){
+  art=await paint(w,h,a,b,'CAMPAIGN');const s=await open(width,file,{answers:{1:answer()}});await s.page.locator(card).first().scrollIntoViewIfNeeded();const fig=s.page.locator('.campaign-image');await fig.waitFor();
+  for(const size of ['100%','200%']){
+   await s.page.addStyleTag({content:'html{font-size:'+size+'!important}'});
+   await fig.scrollIntoViewIfNeeded();
+   const v=await fig.evaluate(f=>{const c=f.querySelector('figcaption'),t=c.getBoundingClientRect(),b=f.getBoundingClientRect(),y=getComputedStyle(c),mid=[b.left+b.width/2,b.top+b.height/2],lum=q=>{const n=q.match(/[\d.]+/g).slice(0,3).map(x=>(x/=255)<=.03928?x/12.92:((x+.055)/1.055)**2.4);return .2126*n[0]+.7152*n[1]+.0722*n[2]},[l,d]=[lum(y.color),lum(y.backgroundColor)].sort((a,b)=>b-a);
+    return {in:t.left>=b.left&&t.right<=b.right&&t.top>=b.top&&t.bottom<=b.bottom,mid:t.top>mid[1]+b.height/8,contrast:(l+.05)/(d+.05),solid:!/rgba/.test(y.backgroundColor)&&y.opacity==='1',font:parseFloat(y.fontSize),top:document.elementFromPoint(t.left+t.width/2,t.top+t.height/2)===c}});
+   assert(v.in&&v.mid&&v.contrast>=4.5&&v.solid&&v.top&&v.font>=(size==='100%'?12:24),name+' '+size+JSON.stringify(v));if(size==='100%')assert(await s.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   await s.page.locator(card).first().hover();assert(await fig.locator('figcaption').isVisible());if(process.env.SHOT_DIR)await s.page.locator(card).first().screenshot({path:path.join(process.env.SHOT_DIR,['tag',file.slice(0,5),name,size.slice(0,3),width].join('-')+'.png')});
+  }
+  await s.close();
+ }
+ art=normal;pass(width+'px '+file+': the tag is readable, in the corner and on top for light, dark and busy pictures of every shape, also with text twice as large');
 }
 async function many(width){
  const answers=Object.fromEntries(Array.from({length:60},(_,i)=>[i+1,i%2?null:answer(['ai','photo','layout'][i%3],'abc'[i%3])]));
@@ -151,9 +168,8 @@ async function zoomed(){
 }
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port+'/';browser=await launch();
- const p=await browser.newPage(),paint=async(w,h,a,b,t)=>Buffer.from((await p.evaluate(([w,h,a,b,t])=>{const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle=a;x.fillRect(0,0,w,h);x.fillStyle=b;x.fillRect(w*.2,h*.2,w*.6,h*.6);x.fillStyle='#fff';x.font=w/9+'px Arial';x.fillText(t,w*.24,h*.5);return c.toDataURL()},[w,h,a,b,t])).split(',')[1],'base64');
- retail=await paint(600,600,'#dde4ee','#456','RETAILER');art=await paint(800,1000,'#f3dbe5','#a32b4d','CAMPAIGN');await p.close();
- for(const width of (process.env.WIDTHS||"390,1440").split(",").map(Number)){for(const file of Object.keys(view))await cards(width,file);await many(width);await detail(width);await late(width)}
+ const p=await browser.newPage();paint=async(w,h,a,b,t)=>Buffer.from((await p.evaluate(([w,h,a,b,t])=>{const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');if(a==='busy')for(let i=0;i<w;i+=25)for(let j=0;j<h;j+=25){x.fillStyle=['#000','#fff','#e33','#3a3','#33e'][(i*7+j*3)/25%5];x.fillRect(i,j,25,25)}else{x.fillStyle=a;x.fillRect(0,0,w,h)}x.fillStyle=b;x.fillRect(w*.2,h*.2,w*.6,h*.6);x.fillStyle='#fff';x.font=w/9+'px Arial';x.fillText(t,w*.24,h*.5);return c.toDataURL()},[w,h,a,b,t])).split(',')[1],'base64');
+ retail=await paint(600,600,'#dde4ee','#456','RETAILER');art=await paint(800,1000,'#f3dbe5','#a32b4d','CAMPAIGN'); for(const width of (process.env.WIDTHS||"390,1440").split(",").map(Number)){for(const file of Object.keys(view)){await cards(width,file);await shapes(width,file)}await many(width);await detail(width);await late(width)}
  if(!process.env.WIDTHS){for(const size of [[390,664],[375,553],[360,640],[412,780],[430,740],[1440,320]])await edge(...size);await zoomed()}
  console.log(passed+' storefront campaign checks passed');
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{await browser?.close();server.close()});
