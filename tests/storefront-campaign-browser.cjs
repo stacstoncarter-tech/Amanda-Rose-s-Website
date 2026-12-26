@@ -91,12 +91,12 @@ const whole=(v,on,m)=>assert.deepEqual([v.href,v.note,v.label,v.art],on?[answer(
 // Every state the page is ever in, recorded in the page itself: link and disclosure, picture and label.
 const watch=s=>s.page.evaluate(q=>{window.mixed=[];new MutationObserver(()=>{const b=document.querySelector(q);if(!b)return;const link=b.href.includes('shopmy'),note=!!document.querySelector('#shop-disclosure'),label=!!document.querySelector('.map-campaign:not(.is-loading) figcaption'),art=!!document.querySelector('.map-campaign figure img[src*="rose-campaign-public"]');if(new Set([link,note,label,art]).size>1)window.mixed.push([link,note,label,art])}).observe(document.querySelector('#shopping-app'),{subtree:true,childList:true,attributes:true})},BUTTON);
 async function late(width){
- const file='product.html?id='+pid(1),change=s=>s.page.waitForFunction(q=>document.querySelector(q)?.href.includes('shopmy'),BUTTON,{timeout:9000}),ready=s=>s.page.locator(BUTTON).waitFor(),times=[];
+ const file='product.html?id='+pid(1),change=s=>s.page.waitForFunction(q=>document.querySelector(q)?.href.includes('shopmy'),BUTTON,{timeout:9000}),ready=async s=>{await s.page.locator(BUTTON).waitFor();await s.page.evaluate(()=>scrollTo(0,200))};
  for(const delay of [500,2500,3800]){
   let s=await open(width,file,{answers:{1:answer()},delay,wait:false});await ready(s);const early=await state(s);
   if(delay>500){whole(early,false,'ordinary page first');await watch(s);await s.page.waitForFunction(()=>document.querySelector('.map-product>img').naturalWidth>0);const at=await state(s);await s.page.locator(BUTTON).evaluate(n=>n.focus({preventScroll:true}));await change(s);const v=await state(s);whole(v,true,'late '+delay);if(await s.page.evaluate(q=>document.querySelector(q).nextElementSibling?.id==='shop-disclosure',BUTTON))assert.equal(v.top,at.top,'button moved');else assert(at.top>900,'button moved on screen');assert.deepEqual(await s.page.evaluate(()=>window.mixed),[]);assert(await s.page.evaluate(q=>document.activeElement===document.querySelector(q),BUTTON));assert(await s.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
    const fit=await s.page.evaluate(()=>{const b=document.querySelector('.map-campaign').getBoundingClientRect(),c=document.querySelector('.map-campaign figcaption').getBoundingClientRect(),i=document.querySelector('.map-campaign figure img').getBoundingClientRect();return [c.bottom<=b.bottom+1,i.bottom<=c.top+1,i.height>=100]});assert.deepEqual(fit,[true,true,true]);await shot(s.page,'late-'+delay+'-'+width)}
-  await s.page.locator('.map-campaign:not(.is-loading)').waitFor();whole(await state(s),true);times.push(delay);
+  await s.page.locator('.map-campaign:not(.is-loading)').waitFor();whole(await state(s),true);
   s.answers[1]=null;s.delay=0;await s.back();await s.page.locator('.map-campaign').waitFor({state:'detached'});whole(await state(s),false);await s.close();
   if(MAIN){s=await open(width,file,{answers:{1:answer()},delay,wait:false,main:MAIN});await ready(s);await s.page.waitForFunction(()=>document.querySelector('.map-campaign figure img')?.naturalWidth>0);whole(await state(s),true,'main '+delay);await s.close()}
  }
@@ -124,10 +124,36 @@ async function late(width){
  await s.page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+61000});await bring();assert.equal(ones(),2);assert.equal(await s.page.locator('.campaign-image').count(),0,'an ended campaign came back');await s.close();
  pass(width+'px shop: a card that comes back after more than a minute is asked about again');
 }
+// The button near the bottom edge: no ShopMy link until the disclosure under it is fully on the screen.
+async function edge(width,height){
+ const tag=width+'x'+height+' ',bottom=(s,gap)=>s.page.evaluate(([q,g])=>scrollBy(0,document.querySelector(q).getBoundingClientRect().bottom-innerHeight+g),[BUTTON,gap]);
+ const begin=async(o={},css='')=>{const s=await open(width,'product.html?id='+pid(1),{answers:{1:answer()},delay:2300,wait:false,...o});await s.page.setViewportSize({width,height});await s.page.locator(BUTTON).waitFor();if(css)await s.page.addStyleTag({content:css});
+  await s.page.waitForFunction(()=>document.querySelector('.map-product>img').naturalWidth>0);
+  await s.page.evaluate(q=>{window.turns=[];window.changes=0;const root=document.querySelector('#shopping-app');new MutationObserver(()=>{changes++;const b=document.querySelector(q),n=document.querySelector('#shop-disclosure');if(!b?.href.includes('shopmy')||turns.length)return;const r=n?.getBoundingClientRect(),v=visualViewport;turns.push({ok:!!r&&(r.top>=v.offsetTop&&r.bottom<=v.offsetTop+v.height||b.getBoundingClientRect().top>=v.offsetTop+v.height&&r.bottom<=b.getBoundingClientRect().top),top:Math.round(b.getBoundingClientRect().top)})}).observe(document.querySelector('.map-product'),{subtree:true,childList:true,attributes:true})},BUTTON);return s};
+ const waits=async(s,why)=>{for(let i=0;i<120&&!s.art;i++)await s.page.waitForTimeout(50);assert(s.art,'answer arrived');await s.page.waitForTimeout(700);const n=await s.page.evaluate(()=>changes);await s.page.waitForTimeout(700);whole(await state(s),false,tag+why);assert.equal(await s.page.evaluate(()=>changes),n,'tries again without a reason')};
+ const turned=async(s,why)=>{await s.page.waitForFunction(()=>turns.length,null,{timeout:6000});assert.equal(await s.page.evaluate(()=>turns[0].ok),true,tag+why);whole(await state(s),true,tag+why)};
+ let s=await begin();await bottom(s,11);await waits(s,'button at the edge');await shot(s.page,'edge-'+width);await bottom(s,60);await waits(s,'note only partly in view');await bottom(s,130);const at=await s.page.evaluate(q=>Math.round(document.querySelector(q).getBoundingClientRect().top),BUTTON);await turned(s,'after scrolling');assert.equal(await s.page.evaluate(()=>turns[0].top),at,'button moved');await s.close();
+ s=await begin();await bottom(s,11);await waits(s,'before resizing');await s.page.setViewportSize({width,height:height+160});await turned(s,'after resizing');await s.close();
+ // The button is still below the screen: the note goes above it.
+ s=await begin();await bottom(s,-60);await turned(s,'below the screen');assert(await s.page.evaluate(q=>document.querySelector(q).previousElementSibling.id==='shop-disclosure',BUTTON));await s.close();
+ // Text so large that button and note never fit together.
+ s=await begin({},'.map-product .map-disclosure{font-size:64px!important}');for(const gap of [11,200,height-60]){await bottom(s,gap);await waits(s,'enlarged text '+gap)}
+ await s.page.addStyleTag({content:'.map-product .map-disclosure{font-size:22px!important}'});await bottom(s,height-120);await turned(s,'text smaller again');await s.close();
+ // Ended while waiting, and page rebuilt while waiting.
+ s=await begin();await bottom(s,11);await waits(s,'waiting');s.answers[1]=null;await s.page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+61000});await bottom(s,130);await s.page.waitForTimeout(3200);whole(await state(s),false,'ended while waiting');await s.close();
+ pass(tag+'product page: a late ShopMy link waits until its disclosure is fully in view, after scrolling, resizing and with enlarged text');
+}
+async function zoomed(){
+ const s=await open(390,'product.html?id='+pid(1),{answers:{1:answer()},delay:2300,wait:false});await s.page.locator(BUTTON).waitFor();await s.page.waitForFunction(()=>document.querySelector('.map-product>img').naturalWidth>0);await s.page.evaluate(()=>scrollTo(0,300));
+ const cdp=await s.context.newCDPSession(s.page);await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:2});assert.equal(await s.page.evaluate(()=>visualViewport.scale),2);for(let i=0;i<120&&!s.art;i++)await s.page.waitForTimeout(50);await s.page.waitForTimeout(900);
+ const place=await s.page.evaluate(q=>[document.querySelector(q).getBoundingClientRect().top,visualViewport.offsetTop+visualViewport.height],BUTTON);assert(place[0]<place[1]);whole(await state(s),false,'zoomed in, note cut off');
+ await cdp.send('Emulation.setPageScaleFactor',{pageScaleFactor:1});await s.page.waitForFunction(q=>document.querySelector(q).href.includes('shopmy'),BUTTON,{timeout:6000});whole(await state(s),true);await s.close();pass('zoomed in product page: the visible part of the screen counts; applied after zooming out');
+}
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+server.address().port+'/';browser=await launch();
  const p=await browser.newPage(),paint=async(w,h,a,b,t)=>Buffer.from((await p.evaluate(([w,h,a,b,t])=>{const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle=a;x.fillRect(0,0,w,h);x.fillStyle=b;x.fillRect(w*.2,h*.2,w*.6,h*.6);x.fillStyle='#fff';x.font=w/9+'px Arial';x.fillText(t,w*.24,h*.5);return c.toDataURL()},[w,h,a,b,t])).split(',')[1],'base64');
  retail=await paint(600,600,'#dde4ee','#456','RETAILER');art=await paint(800,1000,'#f3dbe5','#a32b4d','CAMPAIGN');await p.close();
  for(const width of (process.env.WIDTHS||"390,1440").split(",").map(Number)){for(const file of Object.keys(view))await cards(width,file);await many(width);await detail(width);await late(width)}
+ if(!process.env.WIDTHS){for(const size of [[390,664],[375,553],[360,640],[412,780],[430,740],[1440,320]])await edge(...size);await zoomed()}
  console.log(passed+' storefront campaign checks passed');
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{await browser?.close();server.close()});
