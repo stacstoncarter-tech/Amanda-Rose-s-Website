@@ -651,3 +651,14 @@ Cause: the check before publishing was right that the files carried more than th
 - TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`: three types, light, dark and busy pictures, portrait, square and landscape, text twice as large, broken pictures.
 - DEPLOYED: no. (The storefront pictures above went live with main 80dcfe1, as reported by the coordinator.)
 - VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real campaign picture, screen reader software.
+
+## Campaign picture for products without a retailer picture — 2026-12-27 (branch claude/campaign-image-no-photo)
+
+- FOUND AND FIXED: a card without a retailer picture was never asked about, so its live campaign picture did not show. Such cards (picture missing, empty, or refused by the address check) now stay exactly as before until an approved live campaign picture has loaded. Then picture and tag appear in the same box a picture card has. When the campaign ends, the card returns to its form without a picture.
+- IMPLEMENTED: nothing moves under the shopper. Below the screen the picture is placed at once; these cards are asked about 900 px ahead, others 300 px. Otherwise the card waits until nothing was pressed, typed, scrolled or pointed at for 0.4 seconds. If its top is above the screen, the page is scrolled by the same amount, so what is on the screen stays. A card fully on the screen grows downwards once: 252 px on a phone; on a wide screen the page grows only when no card in that row has a picture.
+- IMPLEMENTED: a card that comes back within a minute after searching or paging has its picture from the start.
+- IMPLEMENTED: product page without a retailer picture: the campaign picture is first only when it is loaded within 1.5 seconds after the product. Otherwise the ordinary page shows, and picture, label, link and disclosure are added in one step: beside the text on a wide screen, under the button on a phone. No empty frame.
+- A retailer picture that does not load is replaced by the campaign picture on cards, and is not shown beside it on the product page. After a late answer on a phone it stays where it was, and the campaign picture is under the button.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` and all existing page suites.
+- DEPLOYED: no. (The tag above went live with main b4d5d90, as reported by the coordinator.)
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
