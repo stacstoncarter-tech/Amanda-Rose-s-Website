@@ -662,3 +662,15 @@ Cause: the check before publishing was right that the files carried more than th
 - TESTED locally, synthetic data, Chromium, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` and all existing page suites.
 - DEPLOYED: no. (The tag above went live with main b4d5d90, as reported by the coordinator.)
 - VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
+
+## Cards keep their size on the screen — 2026-12-27 (branch claude/campaign-image-reserved-space)
+
+Replaces how the section above handled movement. That version was merged but never live; on a slow connection a visible card grew by 252 px.
+
+- IMPLEMENTED: a list that contains products without a usable retailer picture waits at most 1 second for the campaign answers of only those products before it is shown. Lists without such products do not wait. With a valid campaign the card has the box of a picture card from the start: plain, empty and silent. The picture and its tag fade in together.
+- IMPLEMENTED: a card on the screen never changes its size. A picture that fails, or a campaign that ends, leaves an empty box; it is taken away once the card is more than 300 px below the screen, or on the next visit. An answer after the second only changes cards more than 300 px below the screen. Cards above the screen are left alone, so the page never has to scroll by itself and nothing waits for the mouse.
+- IMPLEMENTED: when such a list is opened with the back button, the page returns to the place where it was left, unless the shopper has already pressed or scrolled. The live version often misses it, because the browser follows other content while the list loads.
+- IMPLEMENTED: the product page without a retailer picture no longer waits for the picture. The frame is reserved at once, as on the live version; a picture that fails gives the ordinary page.
+- TESTED locally, synthetic data, Chromium, 320, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` records every frame and allows no visible card or link to move by more than 1 px, for answers after 0, 0.1, 0.5, 1.5, 3 seconds and never. Compared with b4d5d90 for delay and back button (`LIVE_DIR=<folder>`, not part of the GitHub run).
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
+- KNOWN, not changed: on the homepage the banners above the finds load on their own and can move the whole section, as on the live version.
