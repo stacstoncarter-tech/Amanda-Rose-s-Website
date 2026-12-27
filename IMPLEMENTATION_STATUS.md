@@ -642,3 +642,12 @@ Cause: the check before publishing was right that the files carried more than th
 - FOUND AND FIXED: a card that comes back after searching, filtering or paging is asked about again when its answer is older than a minute.
 - TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`; answers after 2.5 and 3.8 seconds also compared with the script of main (`MAIN_SHOPPING=<file>`, not part of the GitHub run).
 - DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: as above.
+
+## Short tag on campaign pictures of cards — 2026-12-26 (branch claude/campaign-image-tag)
+
+- IMPLEMENTED: on the homepage and all shop cards the text under the campaign picture is replaced by a tag in its lower left corner: "AI-generated" or "Edited image". A real campaign photo has no tag on cards. The product page keeps its full wording for every type. Picture and tag still appear and leave together; an unknown type shows no campaign picture.
+- IMPLEMENTED: the picture has the whole box of the retailer picture. It is never cropped; a soft, blurred copy of the same picture fills the space beside it instead of empty bands.
+- For screen readers the description says "AI-generated illustration for …", so the AI tag is not read a second time; "Edited image" is read.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`: three types, light, dark and busy pictures, portrait, square and landscape, text twice as large, broken pictures.
+- DEPLOYED: no. (The storefront pictures above went live with main 80dcfe1, as reported by the coordinator.)
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real campaign picture, screen reader software.
