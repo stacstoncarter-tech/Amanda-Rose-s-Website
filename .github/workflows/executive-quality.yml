@@ -92,5 +92,6 @@ jobs:
       - run: node tests/executive-single-reference-browser.cjs
       - run: node tests/executive-publish-browser.cjs
       - run: node tests/storefront-campaign-browser.cjs
+      - run: node tests/storefront-no-photo-browser.cjs
       - run: node tests/executive-image-type-browser.cjs
       - run: node tests/executive-layout-browser.cjs

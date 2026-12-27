@@ -25,7 +25,7 @@ function brandId(o){return slug(brand(o))}
 function matchesCategory(o,cat,sub){const m=meta(o);return m.shopping_category===cat&&(!sub||slug(m.subcategory)===sub)}
 function inCollection(o,id){return id==='favorites'?((meta(o).collections||[]).includes('favorites')||o.featured==='yes'||o.featured===true):(meta(o).collections||[]).includes(id)||id==='shop-my-videos'&&(meta(o).related_content_ids||[]).length>0}
 function inDeal(o,type){const m=meta(o);return type==='codes'?!!o.code:m.deal_type===type}
-function productCard(o){const a=tile(o.name,url('product',{id:o.id}),brand(o),safe(o.image));campaigns.card(a.querySelector('img'),o.id,o.name);if(o.code)a.insertBefore(el('small','Code: '+o.code),a.lastChild);return a}
+function productCard(o){const a=tile(o.name,url('product',{id:o.id}),brand(o),safe(o.image));campaigns.card(a.querySelector('img'),o.id,o.name,a);if(o.code)a.insertBefore(el('small','Code: '+o.code),a.lastChild);return a}
 function listing(query){
  const tools=el('div',null,'map-toolbar'),searchLabel=el('label','Search these finds'),search=el('input');search.type='search';search.placeholder='Product or brand';searchLabel.append(search);
  const brandLabel=el('label','Brand (type or choose)'),brandInput=el('input'),suggestions=el('datalist');brandInput.placeholder='All brands';suggestions.id='brands-'+Math.random().toString(36).slice(2);brandInput.setAttribute('list',suggestions.id);brandLabel.append(brandInput,suggestions);
@@ -51,23 +51,23 @@ function brandDirectory(){
 }
 function relatedContent(o){const ids=meta(o).related_content_ids||[];if(!ids.length)return;const section=el('section',null,'map-related');section.append(el('h2','See it with Amanda'));for(const id of ids)section.append(link('View related story or video →','content.html?item='+encodeURIComponent(id),'map-button'));root.append(section)}
 // An approved campaign for this product, or null; see rose-campaign-image.js. Null means exactly the ordinary page.
-let campaign=null;
+let campaign=null,artwork=null;
 // Artwork and link were approved together, so if the artwork cannot be shown the page drops both.
 // Until the artwork has loaded the retailer photo stands in its place, and the room for the label is kept free.
+// Without a retailer photo `artwork` is already loaded, or the page is the ordinary one and lateCampaign() goes on.
 function campaignArtwork(o,photo){
  const shown=campaign,box=el('div',null,'map-campaign is-loading'),figure=el('figure'),stand=photo?photo.cloneNode():el('img');
+ // A retailer photo that does not load leaves no broken picture under the campaign picture.
+ if(photo)photo.onerror=()=>{photo.style.visibility='hidden'};
  figure.append(stand,el('figcaption',campaigns.types.get(shown.image_type).label));box.append(figure);if(photo)box.append(photo);
+ if(artwork&&!photo&&campaigns.same(artwork.campaign,shown)){stand.replaceWith(artwork.img);box.classList.remove('is-loading');return box}
  campaigns.load(shown,o.name).then(img=>{if(campaign!==shown||!box.isConnected)return;if(img){stand.replaceWith(img);box.classList.remove('is-loading')}else calm().then(()=>{if(campaign===shown&&box.isConnected){campaign=null;render()}})});
  return box;
 }
 // A page restored from the background may show a campaign that has since ended.
 async function recheckCampaign(){const shown=campaign;if(!shown)return;const now=await campaigns.recheck(params.get('id'));if(campaign===shown&&!campaigns.same(now,shown)){campaign=now;render()}}
 // The button never moves or changes its target while something is pressed, or within a moment of a press or scroll.
-let pressed=false,touched=-1e4;
-const busy=()=>pressed||performance.now()-touched<=400;
-const calm=()=>new Promise(done=>{const look=()=>busy()?setTimeout(look,100):done();look()});
-// The part of the page the shopper can see now, without Safari's toolbars and what zooming hides.
-const screenBox=()=>{const v=window.visualViewport;return v?{top:v.offsetTop,left:v.offsetLeft,bottom:v.offsetTop+v.height,right:v.offsetLeft+v.width}:{top:0,left:0,bottom:innerHeight,right:innerWidth}};
+const {busy,calm,screenBox}=campaigns;
 // Resolves at the next scroll, resize or zoom, or when the size of this block changes, for example because it was removed.
 const moved=block=>new Promise(done=>{
  const stop=new AbortController(),on=(target,type)=>target?.addEventListener(type,end,{capture:true,passive:true,signal:stop.signal});let first=true;
@@ -98,7 +98,9 @@ async function lateCampaign(o){
  const show=img=>{
   const photo=article.querySelector(':scope>img'),room=photo?.complete&&photo.naturalWidth?photo.getBoundingClientRect().height:0,box=el('div',null,'map-campaign'),figure=el('figure');
   figure.append(img,el('figcaption',campaigns.types.get(c.image_type).label));box.append(figure);
-  if(room>=220){box.classList.add('in-place');box.style.height=room+'px';photo.replaceWith(box)}else article.append(box);
+  // Without usable room the picture goes beside the text, or on a phone under it, so the text and button stay.
+  if(room>=220){box.classList.add('in-place');box.style.height=room+'px';photo.replaceWith(box)}
+  else if(photo&&button.parentElement.getBoundingClientRect().left>=photo.getBoundingClientRect().right)photo.replaceWith(box);else article.append(box);
  };
  if(img)return show(img);
  // The picture hangs: link and disclosure stay with the retailer photo, picture and label follow or all goes.
@@ -117,5 +119,7 @@ else if(route==='collections'){hero('Amanda’s Picks','Discover favorites and c
 else if(route==='collection'){const id=params.get('collection'),c=collections[id];hero(c?.[0]||'Collection not found',c?.[1]||'Explore Amanda’s curated collections.');listing({products:true,collection:id});}
 }
 (async()=>{if(route==='product'){if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.get('id')||'')){const id=params.get('id'),asked=campaigns.find(id),{rows}=await api.page({id,limit:1}),
- found=await Promise.race([asked,new Promise(r=>setTimeout(r,1500,null))]);/* a slow answer must not hold the page back; lateCampaign() adds it */allOffers=rows;campaign=rows.length?found:null;for(const type of ['scroll','resize'])window.visualViewport?.addEventListener(type,()=>{touched=performance.now()});for(const type of ['resize','pointerdown','pointerup','pointercancel','pointermove','scroll','keydown','keyup'])window.addEventListener(type,e=>{if(type==='pointermove'){if(!e.buttons)pressed=false;return}if(type.startsWith('pointer'))pressed=type==='pointerdown';touched=performance.now()},{capture:true,passive:true});window.addEventListener('pageshow',e=>{if(e.persisted)recheckCampaign()});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')recheckCampaign()});}}else if(route==='brand'){const {rows}=await api.page({brand:params.get('brand'),limit:1});allOffers=rows;}render();if(route==='product'&&allOffers.length&&!campaign)lateCampaign(allOffers[0]);})().catch(()=>{root.replaceChildren();crumbs([['Shop & Save','shop.html']]);hero('Shopping is temporarily unavailable','Please refresh to try again. Your favorite finds will be back shortly.');const retry=el('button','Try again','map-button');retry.onclick=()=>location.reload();root.append(retry,link('View discount codes','discount-codes.html','map-button'))});
+ enough=new Promise(r=>setTimeout(r,1500,null));/* a slow answer or picture must not hold the page back; lateCampaign() adds it */let found=await Promise.race([asked,enough]);
+ if(found&&rows.length&&!safe(rows[0].image)){const img=await Promise.race([campaigns.load(found,rows[0].name),enough]);if(img)artwork={campaign:found,img};else found=null}
+ allOffers=rows;campaign=rows.length?found:null;window.addEventListener('pageshow',e=>{if(e.persisted)recheckCampaign()});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')recheckCampaign()});}}else if(route==='brand'){const {rows}=await api.page({brand:params.get('brand'),limit:1});allOffers=rows;}render();if(route==='product'&&allOffers.length&&!campaign)lateCampaign(allOffers[0]);})().catch(()=>{root.replaceChildren();crumbs([['Shop & Save','shop.html']]);hero('Shopping is temporarily unavailable','Please refresh to try again. Your favorite finds will be back shortly.');const retry=el('button','Try again','map-button');retry.onclick=()=>location.reload();root.append(retry,link('View discount codes','discount-codes.html','map-button'))});
 })();
