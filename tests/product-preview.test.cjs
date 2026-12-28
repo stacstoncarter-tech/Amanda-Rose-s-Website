@@ -244,6 +244,18 @@ test('a data block that names another product is not trusted silently',()=>{
  o=at('<title>Linen Summer Dress</title>'+block);assert.equal(o.name,'Canvas Gift Bag');assert.equal(o.warnings.length,1);assert.equal(o.price,'');
  o=at(page+ld({'@type':'Product',name:'The Linen Summer Dress',offers:{price:90,priceCurrency:'USD'}})+block);assert.deepEqual([o.name,o.price,o.warnings.length],['The Linen Summer Dress','90',0]);
 });
+test('a title that is only the shop name does not count against the product data',()=>{
+ const block=ld({'@type':'Product',name:'Linen Summer Dress',brand:{name:'Fixture Label'},offers:{price:90,priceCurrency:'USD'}}),get=(head,url)=>{const o=at(head+block,url);return [o.name,o.price,o.warnings.length]},good=['Linen Summer Dress','90',0],og=t=>'<meta property="og:title" content="'+t+'">';
+ for(const head of [og('Fixture Shop')+'<meta property="og:site_name" content="Fixture Shop">',og('Fixture LABEL'),og('Store-Fixture'),og('store-fixture.com'),'<title>Store Fixture</title>',og('Store Fixture')+'<title>Linen Summer Dress | Store Fixture</title>'])assert.deepEqual(get(head),good,head);
+ assert.deepEqual(get(og('Store Fixture'),'https://shop.store-fixture.co.uk/p'),good);
+ assert.deepEqual(get(og('Store Fixture')+'<title>Canvas Gift Bag</title>'),['Linen Summer Dress','',1]);assert.equal(get(og('Canvas Gift Bag'))[2],1);
+});
+test('used and refurbished items are named in the suggestion',()=>{
+ const get=(offers,extra='',more={})=>api.extract(extra+ld({'@type':'Product',name:'P',offers,...more}),new URL('https://www.store-fixture.com/p')).listed_price,o={price:40,priceCurrency:'USD'};
+ assert.equal(get({...o,itemCondition:'https://schema.org/UsedCondition'}).condition,'used');assert.equal(get({itemCondition:'RefurbishedCondition',priceSpecification:o}).condition,'refurbished');assert.equal(get(o,'',{itemCondition:'http://schema.org/UsedCondition'}).condition,'used');
+ assert.equal(get(o,metas({'price:amount':'40','price:currency':'USD',condition:'used'})).condition,'used');assert.deepEqual(get({...o,itemCondition:'https://schema.org/NewCondition'}),{price:'40',currency:'USD'});
+ assert.deepEqual(get([o,{...o,price:20,itemCondition:'UsedCondition',availability:'OutOfStock'}]),{price:'40',currency:'USD'});
+});
 test('odd types skip their block, not the import',()=>{
  const odd=['{"@type":{"toString":1},"name":"X"}','{"@type":[{"toString":null}],"name":"X"}','{"@type":'+'['.repeat(20000)+']'.repeat(20000)+',"name":"X"}'];
  for(const x of odd){const o=at(script(x)+ld({'@type':'Product',name:'Good',offers:{price:5,priceCurrency:'USD'}}));assert.deepEqual([o.name,o.price],['Good','5'])}

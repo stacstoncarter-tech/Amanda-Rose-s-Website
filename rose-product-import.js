@@ -4,17 +4,20 @@ function identity(value){try{const u=new URL(value);return u.hostname.toLowerCas
 function duplicate(rows,url){const id=identity(url);return id?rows.find(o=>identity(o.url)===id):undefined;}
 // Shows the price a store page lists next to the price field. Only a person's press on the button fills it in.
 function priceOffer(form,root,used){
- const text=document.createElement('p'),button=document.createElement('button'),price=form.elements.price,currency=form.elements.currency;
- text.id=root.id+'-text';text.setAttribute('role','status');text.style.margin='0';button.type='button';button.setAttribute('aria-describedby',text.id);root.append(text,button);
+ const text=document.createElement('p'),button=document.createElement('button'),open=document.createElement('a'),price=form.elements.price,currency=form.elements.currency;
+ text.id=root.id+'-text';text.setAttribute('role','status');text.style.margin='0';button.type='button';button.setAttribute('aria-describedby',text.id);
+ // After the press the focus rests on the text, where Enter does nothing, and not in a field, where it would save.
+ text.tabIndex=-1;open.textContent='Open store page';open.target='_blank';open.rel='noopener noreferrer';open.referrerPolicy='no-referrer';open.style.cssText='display:inline-block;padding:12px 8px 12px 0';root.append(text,open,button);
  let listed=null,note='',link='';
  function render(){
   const label=listed?listed.currency+' '+listed.price:'',mine=(currency.value.trim()+' '+price.value.trim()).trim();
   const same=!!listed&&!!price.value.trim()&&Number(price.value)===Number(listed.price)&&currency.value.trim()===listed.currency;
-  text.textContent=listed?'The store page lists '+label+'. '+(same?'That is the price in the form.':(mine?'Your price is '+mine+'. ':'')+'Check it on the store page, then:'):note;
+  text.textContent=listed?'The store page lists '+label+(listed.condition?' (listed as '+listed.condition+')':'')+'. '+(same?'This price is now in the form.':(mine?'Your price is '+mine+'. ':'')+'Check it on the store page, then:'):note;
   button.hidden=!listed||same;button.textContent=listed?'Use '+label:'';
+  open.hidden=!listed||!/^https:\/\//i.test(link);if(open.hidden)open.removeAttribute('href');else open.href=link;
  }
  function show(data,url){listed=data?.listed_price||null;note=data?'No price is suggested: '+(data.price_note||'the page does not state one')+'. Check it on the store page.':'';link=url||'';render()}
- button.onclick=()=>{price.value=listed.price;currency.value=listed.currency;render();price.focus();used()};
+ button.onclick=()=>{price.value=listed.price;currency.value=listed.currency;render();text.focus();used()};
  form.addEventListener('change',render);
  form.elements.url.addEventListener('input',()=>{if(form.elements.url.value.trim()!==link)show()});
  show();return show;

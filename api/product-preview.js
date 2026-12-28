@@ -241,27 +241,29 @@ function conditional(o){
   ||[o.name,o.description].some(t=>typeof t==='string'&&special.test(t.slice(0,2000)));
 }
 const soldOut=o=>{const all=[].concat(o.availability??[]).slice(0,20).map(word);return all.length>0&&all.every(a=>/outofstock|soldout|discontinued/.test(a))};
+const usedCondition=v=>/refurb/.test([].concat(v??[]).slice(0,20).map(word).join())?'refurbished':/used|damaged|preowned/.test([].concat(v??[]).slice(0,20).map(word).join())?'used':'';
 // Prices next to the current one that a shopper does not pay.
 const usual=['listprice','strikethroughprice','msrp','srp','regularprice'];
 // Sorts every amount of an offer, of its price notes and of the offers inside it into the lists of 'to'.
-function collect(o,unit,to,why='',depth=0){
+function collect(o,unit,to,why='',depth=0,used=''){
  if(depth>4)unclear(WHY.several);
  if(!why&&conditional(o))why=WHY.special;
  if(!why&&!current([o.validFrom,o.availabilityStarts],[o.priceValidUntil,o.validThrough,o.availabilityEnds]))why=WHY.dates;
  if(given(o.priceCurrency))unit=o.priceCurrency;
+ used=usedCondition(o.itemCondition)||used;
  const kind=given(o.priceType)?word(o.priceType):'saleprice',amounts=[o.price,o.lowPrice,o.highPrice,o.minPrice,o.maxPrice].filter(given);
  if(!why&&kind!=='saleprice'&&!usual.includes(kind))why=WHY.special;
  // A price per unit of measure says nothing about the piece.
  if(!given(o.referenceQuantity))for(const amount of amounts){
-  try{const p=exactPrice(amount,unit);(why?to.excluded:usual.includes(kind)?to.above:soldOut(o)?to.sold:to.stated).push({...p,why})}catch(e){if(!why)throw e}
+  try{const p=exactPrice(amount,unit);(why?to.excluded:usual.includes(kind)?to.above:soldOut(o)?to.sold:to.stated).push({...p,why,used})}catch(e){if(!why)throw e}
  }
  if(!why&&(given(o.lowPrice)!==given(o.highPrice)||given(o.minPrice)!==given(o.maxPrice)))unclear(WHY.several);
- for(const inner of [...to.pick(objects(o.offers),x=>[x.url]),...objects(o.priceSpecification)])collect(inner,unit,to,why,depth+1);
+ for(const inner of [...to.pick(objects(o.offers),x=>[x.url]),...objects(o.priceSpecification)])collect(inner,unit,to,why,depth+1,used);
 }
 // Open Graph has its own words for a sale price and its period.
 function collectTags(metas,to){
  const values=key=>['product:','og:'].flatMap(p=>metas.get(p+key)||[]).map(v=>decode(v.slice(0,80)).trim());
- const read=(key,list,why)=>{for(const v of values(key+':amount'))list.push({...exactPrice(v,values(key+':currency')[0]||values('price:currency')[0]||to.stated[0]?.currency),why})};
+ const read=(key,list,why)=>{for(const v of values(key+':amount'))list.push({...exactPrice(v,values(key+':currency')[0]||values('price:currency')[0]||to.stated[0]?.currency),why,used:usedCondition(values('condition'))})};
  const sale=values('sale_price:amount').length>0,now=sale&&current(values('sale_price_dates:start'),values('sale_price_dates:end'));
  if(sale)read('sale_price',now?to.stated:to.excluded,WHY.dates);
  read('price',now?to.above:to.stated);
@@ -271,7 +273,8 @@ function suggested(to){
  if(!price)unclear(to.excluded[0]?.why||WHY.none);
  if(!all.every(p=>samePrice(p,price))||to.above.some(p=>p.currency!==price.currency||Number(p.price)<Number(price.price)))unclear(WHY.several);
  const same=to.excluded.find(p=>samePrice(p,price));if(same)unclear(same.why);
- return {price:price.price,currency:price.currency};
+ const used=all.find(p=>p.used)?.used;
+ return {price:price.price,currency:price.currency,...(used?{condition:used}:{})};
 }
 // Whether a product name clearly speaks about something else than the page title.
 const words=v=>new Set(text(v,300).toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').match(/[\p{L}\p{N}]{2,}/gu)||[]);
@@ -338,7 +341,11 @@ export function extract(html,page){
  };
  const variantUrls=v=>[v.url,...list(v.offers).slice(0,most).map(o=>o.url)];
  const attempt=(read,other)=>{try{return read()}catch(e){if(e instanceof Unclear)return other;throw e}};
- const heading=text(meta('og:title','twitter:title')||title,300),strange=p=>typeof p.name==='string'&&differs(p.name,heading);
+ // A title that is only the shop's name says nothing about the product.
+ const plain=v=>text(v,300).toLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}]/gu,''),host=bareHost(page);
+ const brandName=p=>{const b=[].concat(p.brand||[])[0];return typeof b==='string'?b:b?.name};
+ const shop=new Set([meta('og:site_name'),...[...products,...groups].slice(0,50).map(brandName),host,...host.split('.').slice(0,-1)].map(plain));
+ const heading=text([meta('og:title','twitter:title'),title].find(t=>t&&!shop.has(plain(t)))||'',300),strange=p=>typeof p.name==='string'&&differs(p.name,heading);
  const group=groups.find(g=>here(g.url))||(groups.length===1&&!products.length?groups[0]:null);
  const matching=products.filter(p=>here(p.url)),loose=products.filter(p=>!p.url),fitting=loose.filter(p=>!strange(p));
  const certain=group||attempt(()=>pick(matching,variantUrls)[0],null)||(products.length===1?loose[0]:fitting.length===1?fitting[0]:null);
@@ -353,7 +360,7 @@ export function extract(html,page){
   // Every block that speaks about this product counts, so that contradictions are seen.
   for(const p of new Set([certain,...groups.filter(g=>here(g.url)),...matching.filter(p=>attempt(()=>option([p.url]),-1)>=0),...fitting])){
    if(!p)continue;
-   for(const part of [p,...pick(objects(p.hasVariant),variantUrls)])for(const o of pick(objects(part.offers),x=>[x.url]))collect(o,unit,to);
+   for(const part of [p,...pick(objects(p.hasVariant),variantUrls)])for(const o of pick(objects(part.offers),x=>[x.url]))collect(o,unit,to,'',0,usedCondition(part.itemCondition)||usedCondition(p.itemCondition));
   }
   collectTags(metas,to);
   // Prices marked in the page text are only compared. Several different ones belong to other products.
@@ -369,7 +376,7 @@ export function extract(html,page){
  const first=(...reads)=>{for(const read of other?reads.reverse():reads){const v=read();if(v)return v}return ''};
  return {
   // When the data names another product, the page's own tags come first.
-  name:first(()=>text(variant?.name,100)||text(product?.name,100),()=>text(nameTag,100)),
+  name:first(()=>text(variant?.name,100)||text(product?.name,100),()=>other&&shop.has(plain(nameTag))?'':text(nameTag,100)),
   description:first(()=>text(variant?.description,350)||text(product?.description,350),()=>text(meta('og:description','description'),350)),
   image:first(()=>imageUrl(variant?.image,page)||imageUrl(product?.image,page),()=>imageUrl(meta('og:image','og:image:secure_url'),page)||imageUrl(meta('twitter:image'),page)),
   brand_logo:imageUrl(organizations.find(o=>o.logo)?.logo,page)||imageUrl(brandValue?.logo,page)||logoFromTags(tags,page),

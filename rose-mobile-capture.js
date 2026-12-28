@@ -64,7 +64,7 @@ async function inspect(){
   try{say('Finding product details…');const r=await fetch('/api/product-preview',{signal:limit,method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({url:d.url})});const raw=await r.text();if(revision!==sessionRevision||pending!==current)return;
    let data;try{data=JSON.parse(raw)}catch{throw Error('The preview service returned an error. Try again in a moment.')}
    if(!r.ok)throw Error(data.error||'Automatic preview unavailable');
-   const found=normalize({version:1,...data,url:d.url,captured_at:new Date().toISOString()}),kept=[];
+   const found=normalize({version:1,...data,price:'',currency:'',url:d.url,captured_at:new Date().toISOString()}),kept=[];
    if(!dirty){current.data=found;persist();showForm()}
    // Entries made while the search ran stay; only empty fields are filled.
    else{
@@ -73,7 +73,7 @@ async function inspect(){
     preview(form.elements.image.value);
    }
    showPrice(data,d.url);
-   say(['Review the captured details.',data.message,kept.length?'Your own entries were kept: '+kept.join(', ')+'.':'',...(data.warnings||[])].filter(Boolean).join(' '));
+   say(['Review the captured details.',data.message,data.listed_price?'The store page also lists a price. It waits next to the Price field below for your check.':'',kept.length?'Your own entries were kept: '+kept.join(', ')+'.':'',...(data.warnings||[])].filter(Boolean).join(' '));
   }catch(e){if(revision!==sessionRevision||pending!==current)return;say('Automatic preview unavailable. '+(limit.aborted?'The store or the service took too long.':e instanceof TypeError?'The service could not be reached.':e.message||'')+' Your link is kept: enter the product name and any missing details below, or open the product in Safari and use the Share Sheet capture.')}
  }
  try{const found=await request('rpc/rose_find_offer_url','POST',{p_url:d.url},timeLimit(10000));if(revision!==sessionRevision||pending!==current)return;if(found?.[0]&&found[0].category!=='codes'){$('existing').textContent='Already saved: '+found[0].name+'. The existing product will be reused, not changed.';if(!form.elements.name.value)form.elements.name.value=found[0].name;if(!form.elements.category.value&&['fashion','beauty','mom'].includes(found[0].category))form.elements.category.value=found[0].category;}}

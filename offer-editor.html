@@ -47,7 +47,7 @@ $('import-product').onclick=async()=>{
   if(!editing)form.elements.status.value='draft';
   const existing=rows.find(o=>site(o.url)===site(url)&&o.brand_logo&&/^https:\/\//i.test(o.brand_logo));
   if(!form.elements.brand_logo.value&&existing)place('brand_logo',existing.brand_logo);
-  let said=[d.message,...(d.warnings||[]),before.length?'Still in the form from the earlier search: '+before.join(', ')+'.':'',kept.length?'Your own entries were kept: '+kept.join(', ')+'.':'',form.elements.brand_logo.value?'A brand logo candidate is available. Verify it before publishing.':'No brand wordmark found. Add an official logo URL when available.'].filter(Boolean).join(' ');
+  let said=[d.message,d.listed_price?'The store page also lists a price. It waits next to the Price field below for your check.':'',...(d.warnings||[]),before.length?'Still in the form from the earlier search: '+before.join(', ')+'.':'',kept.length?'Your own entries were kept: '+kept.join(', ')+'.':'',form.elements.brand_logo.value?'A brand logo candidate is available. Verify it before publishing.':'No brand wordmark found. Add an official logo URL when available.'].filter(Boolean).join(' ');
   const address=d.product_url&&d.product_url!==url?d.product_url:'';
   let duplicate=null;const lookup=timeLimit(10000);
   try{duplicate=await findExisting(url,lookup)||(address?await findExisting(address,lookup):null)}catch(e){stillIn(mine);if(e.stopped)throw e;said+=' Could not check whether this product is already saved; saving checks again.'}
