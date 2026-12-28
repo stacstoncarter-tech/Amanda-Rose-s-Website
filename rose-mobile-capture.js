@@ -48,12 +48,12 @@ function showForm(){
 async function inspect(){
  const current=pending,revision=sessionRevision;if(!current)return;
  const d=current.data;
- // URL-only imports reuse the allowlisted retailer preview service; failure is recoverable.
+ // URL-only imports ask the preview service, which needs this administrator session; failure is recoverable.
  if(current.source==='mobile_link'&&!d.name){
-  try{say('Finding product details…');const r=await fetch('/api/product-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:d.url})});const data=await r.json();if(revision!==sessionRevision||pending!==current)return;
+  try{say('Finding product details…');const r=await fetch('/api/product-preview',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({url:d.url})});const data=await r.json();if(revision!==sessionRevision||pending!==current)return;
    if(!r.ok)throw Error(data.error||'Automatic preview unavailable');
-   if(dirty){say('Preview is available, but your manual edits were preserved.');return;}current.data=normalize({version:1,...data,url:d.url,captured_at:new Date().toISOString()});persist();showForm();say('Review the captured details.');
-  }catch(e){if(revision!==sessionRevision||pending!==current)return;say('Automatic preview unavailable. Enter the product name and any missing details.')}
+   if(dirty){say('Preview is available, but your manual edits were preserved.');return;}current.data=normalize({version:1,...data,url:d.url,captured_at:new Date().toISOString()});persist();showForm();say(['Review the captured details.',data.message,...(data.warnings||[])].filter(Boolean).join(' '));
+  }catch(e){if(revision!==sessionRevision||pending!==current)return;say('Automatic preview unavailable. '+(e.message||'')+' Your link is kept: enter the product name and any missing details below, or open the product in Safari and use the Share Sheet capture.')}
  }
  try{const found=await request('rpc/rose_find_offer_url','POST',{p_url:d.url});if(revision!==sessionRevision||pending!==current)return;if(found?.[0]&&found[0].category!=='codes'){$('existing').textContent='Already saved: '+found[0].name+'. The existing product will be reused, not changed.';if(!form.elements.name.value)form.elements.name.value=found[0].name;if(!form.elements.category.value&&['fashion','beauty','mom'].includes(found[0].category))form.elements.category.value=found[0].category;}}
  catch(e){if(revision===sessionRevision)say('Could not check existing products yet; the save transaction will check again.')}
