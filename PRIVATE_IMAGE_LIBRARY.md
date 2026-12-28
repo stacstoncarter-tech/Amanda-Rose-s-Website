@@ -21,14 +21,29 @@ A person marks who is in the photo: Amanda alone, other people, a child, or unsu
 
 Campaign artwork and image services: a photo that shows, or may show, a child must never be used. `rose_private_image_lookup` answers this for a checksum as `people_ok`, which is true only for "Amanda alone". Unmarked, unsure and deleted photos count as "may show a child". Callers must refuse unless it is true.
 
-Creative Production asks it before artwork is uploaded, for the chosen file and for the clean copy that would be saved:
+One shared check, `mayUse` in `rose-executive-reference.js`, stands in every way a picture becomes a reference or artwork:
 
-- A file the library knows is refused unless `people_ok` is true.
-- For a picture of Amanda the form also asks "Does it show, or might it show, a child?". No answer, "Yes" and "Not sure" refuse it. "No person is shown" needs no extra answer. The same question is asked before a clean copy of earlier artwork is made, and when a record is corrected to "Amanda is shown".
-- Only the answer that the function `rose_private_image_lookup` does not exist counts as "no library", which is the state of the live website. Any other failure means "could not be checked": nothing is uploaded and the entries are kept.
-- Artwork that is already saved, attached or live is not checked again and stays as it is.
+1. The library is asked by the checksum of the exact file. A photo it knows passes only when `people_ok` is true, whatever a person answers.
+2. For any other picture a person sees that picture and answers "Does it show, or might it show, a child?". "Yes", "Not sure" and no answer refuse it. "No child" is recorded as `[No child is shown.]` in the note or evidence of that record, so it is asked once.
+3. Artwork marked "No person is shown" is not asked about. The library is still asked.
 
-Limits: the check is in the page, so a direct call by an administrator can pass it. A cropped, edited or re-saved copy has another checksum, so the library does not know it and only the person's answer counts. The answer is not stored.
+| Way in | Library | Question |
+| --- | --- | --- |
+| New reference in Creative Production | yes; a photo it knows is refused and made a reference in the library | yes |
+| Reference made in the library | the database accepts only "Amanda alone" with permission | answered there |
+| A disabled reference is allowed again | yes | if not answered before |
+| New artwork | yes, chosen file and clean copy | if Amanda is shown |
+| Clean copy of saved artwork | yes | if not answered before |
+| Record corrected to "Amanda is shown" | yes | if not answered before |
+| Saved artwork is attached to a campaign | yes | if not answered before |
+| Combined review, approval | yes | if not answered before |
+| Publishing to the website | yes | if not answered before |
+
+Not checked: a campaign that is live now, which stays as it is; choosing an existing reference for new artwork (the library page lists those marked as a child, other people or unsure for removal); any other correction, for example of a note or the image type, because the picture is checked again before it is attached, approved or published. Product pictures of shops are not campaign artwork. The phone page saves product details and an image address, never a file.
+
+Only the answer that the function `rose_private_image_lookup` does not exist counts as "no library", which is the state of the live website. Any other failure means "could not be checked": nothing is saved.
+
+Limits: the check is in the pages, so a direct call by an administrator can pass it. A cropped, edited or re-saved copy has another checksum, so the library does not know it and only the person's answer counts. The recorded answer is text that an administrator can edit. A campaign that was taken down is checked again before it is published again.
 
 PROPOSAL for a later campaign release, not built: `rose_exec_import_artwork` receives the answer and the checksum of the chosen file, refuses unless the answer is "no" and, when the library knows the checksum, unless `people_ok` is true, and stores both with the artwork; the other ways to register or correct artwork follow the same rule. This needs new campaign check files. It closes direct calls that leave the answer out, not false answers: the database never sees the picture.
 

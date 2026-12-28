@@ -92,6 +92,7 @@ async function admin(browser,width,s,who){
      // "No child" for picture A is no answer for picture B, nor after another answer about who is shown.
      await answer('No child');s.lose={refused:9};await press(button,'not yet registered');assert.equal(await asked(),1);await press(button,'not yet registered');assert.equal(await asked(),0,'a retry of the same file asks again');
      if(kind==='art'){await p.check('#people [value=other]');await p.check('#people [value=amanda]');await press(button,'not yet registered');assert.equal(await asked(),1,'another answer about who is shown keeps the old answer')}
+     else{await fill('other form.png');await fillRef('ref again.png');await asked();await press(REF,'not yet registered');await press(ART,'not yet registered');assert.equal(await asked(),2,'an answer about one file counts for another')}
      s.lose={};count();await answer('Yes');await start(kind+' second.png');await press(button,'shows, or might show, a child');nothing();assert.equal(await asked(),1,'the answer survived a change of file');
      await answer('No child');await press(button,kind==='art'?'Image stored privately':'Reference saved privately');assert.match(s.assets.at(-1).source_note,MARK);await asked();
     }

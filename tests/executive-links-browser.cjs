@@ -106,7 +106,7 @@ async function command(browser,width){
   await page.locator('#search').fill('');await page.waitForTimeout(300);
  }
  if(process.env.SHOT_DIR){await fill('See '+album);await form.getByRole('button',{name:'Reject'}).click();await page.waitForFunction(()=>/Remove the/.test(document.querySelector('#status').textContent));await page.screenshot({path:path.join(process.env.SHOT_DIR,'links-executive-'+width+'.png')})}
- await fill(note);await t.saves(()=>form.getByRole('button',{name:'Approve campaign'}).click(),'/rose_exec_review_campaign').then(b=>assert.deepEqual(b,{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,image_type:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note}));
+ await fill(note);await t.saves(()=>form.getByRole('button',{name:'Approve campaign'}).click(),'/rose_exec_review_campaign').then(b=>assert.deepEqual(b,{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,image_type:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note+' [No child is shown.]'}));
  await t.clean();console.log('DONE '+width+'px Command Center: specialist title and mission, both review decisions, product search');
 }
 // Links that were saved before this check, or directly in the database.
