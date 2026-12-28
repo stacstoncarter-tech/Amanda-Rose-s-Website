@@ -12,7 +12,7 @@ function parseFragment(hash){
 function parseStored(raw){
  if(!raw)return null;const x=JSON.parse(raw);
  if(!['safari_share','mobile_link'].includes(x.source))throw Error('Invalid saved capture');
- return {data:normalize({...x.data,version:1}),source:x.source};
+ return {data:normalize({...x.data,version:1}),source:x.source,start:x.start};
 }
 if(typeof module!=='undefined'){module.exports={parseFragment,parseStored};return}
 const $=id=>document.getElementById(id),form=$('capture-form'),cfg=scope.ROSE_SUPABASE,session=scope.RoseAdminSession;
@@ -29,6 +29,7 @@ function readFragment(){
  if(location.hash.startsWith('#rose-')){
   const own=pending&&dirty,hash=location.hash;let next=null,problem='';
   try{next=parseFragment(hash)}catch(e){problem='Capture rejected: '+e.message}
+  if(next?.source==='safari_share')next.start=help.take();
   // Entries made for the product on this page are given up only after asking.
   if(own&&(problem||!confirm('You have unsaved entries for the product on this page. Replace them with the newly shared product?'))){
    history.replaceState(null,'',location.pathname+location.search);say((problem||'The newly shared product was not opened.')+' Your entries are still here.');return false;
@@ -51,11 +52,11 @@ function preview(url){
 function guessCategory(data){try{const h=new URL(data.url).hostname.toLowerCase();if(/(^|\.)(fashionnova\.com|ae\.com|aerie\.com|halara\.com)$/.test(h))return 'fashion';if(/(^|\.)(ulta\.com|sephora\.com)$/.test(h))return 'beauty'}catch{}return ''}
 function showForm(){
  if(!pending)return;
- dirty=false;const d=pending.data,shared=pending.source==='safari_share';showHelp('');showPrice(shared?scope.RoseProductImport.capturedPrice(d):null,d.url);
+ dirty=false;const d=pending.data,shared=pending.source==='safari_share';showHelp('');
  $('auth').hidden=true;$('workspace').hidden=false;$('setup').hidden=!wantSetup;$('manual').hidden=true;
  for(const key of ['name','brand','url','image','brand_logo','description'])form.elements[key].value=d[key]||'';
  form.elements.category.value=guessCategory(d);
- form.elements.price.value=form.elements.currency.value='';checkDescription();showLink(shared?d.url:'');
+ form.elements.price.value=form.elements.currency.value='';showPrice(shared?scope.RoseProductImport.capturedPrice(d):null,d.url);checkDescription();showLink(shared?d.url:'',pending.start);
  $('source-label').textContent=shared?'Captured from the current Safari page.':'Shared product URL; details may need to be filled in.';
  preview(d.image);
 }
@@ -93,8 +94,8 @@ async function activate(){
 $('login').onsubmit=async e=>{e.preventDefault();try{await session.signIn($('email').value,$('password').value);$('password').value='';await activate()}catch(e){say(e.message)}};
 $('logout').onclick=async()=>{if(busy)return;sessionRevision++;await session.signOut();token='';$('workspace').hidden=true;$('auth').hidden=false;$('password').value='';say('Signed out. Your pending product stays in this tab.')};
 $('manual-form').onsubmit=e=>{e.preventDefault();try{pending={data:normalize({version:1,url:$('manual-url').value.trim()}),source:'mobile_link'};persist();activate().catch(e=>say(e.message))}catch(e){say(e.message)}};
-$('discard').onclick=()=>{if(!busy){clearCapture();say('Capture discarded. Nothing was saved.')}};
-$('another').onclick=()=>{clearCapture();$('manual-url').value='';say('Ready for another product.')};
+$('discard').onclick=()=>{if(!busy){clearCapture();help.forget();say('Capture discarded. Nothing was saved.')}};
+$('another').onclick=()=>{clearCapture();help.forget();$('manual-url').value='';say('Ready for another product.')};
 form.addEventListener('input',()=>{dirty=true});
 form.elements.image.addEventListener('change',()=>{try{const d=normalize({version:1,url:pending.data.url,image:form.elements.image.value});preview(d.image)}catch{}});
 form.onsubmit=async e=>{
@@ -125,6 +126,8 @@ function receive(){if(busy||!location.hash.startsWith('#rose-'))return;if(readFr
 if(target.isPreview(location.href)){
  $('test-note').hidden=false;$('test-note').textContent='Test address. The script below returns only to '+location.host+'. Create a second shortcut with it. Your normal shortcut stays as it is and keeps opening the live site.';
  $('shortcut-name').textContent='Amanda Rose TEST';
+}else if(target.origin(location.href)!==location.origin){
+ $('test-note').hidden=false;$('test-note').textContent='The script below opens the live site ('+new URL(target.LIVE).host+'), not this address.';
 }
 $('url-prefix').value=target.origin(location.href)+'/mobile-capture.html#rose-url=';
 window.addEventListener('hashchange',receive);

@@ -20,8 +20,10 @@ test('shortcut script: unchanged on the live site, one fixed address on a previe
  }
 });
 test('test extension: a separate package with the same list; the normal package is unchanged',()=>{
- const list=f=>JSON.parse(execFileSync('python3',['-c','import json,sys\nfrom zipfile import ZipFile\nwith ZipFile(sys.argv[1]) as z: print(json.dumps({n:z.read(n).decode("latin1") for n in z.namelist()}))',path.join(root,'downloads',f)],{encoding:'utf8',maxBuffer:1e8}));
- const normal=list('amanda-rose-product-importer.zip'),extra=list('amanda-rose-product-importer-preview.zip');
+ const list=f=>JSON.parse(execFileSync('python3',['-c','import json,sys\nfrom zipfile import ZipFile\nwith ZipFile(sys.argv[1]) as z: print(json.dumps({n:z.read(n).decode("latin1") for n in z.namelist()}))',f],{encoding:'utf8',maxBuffer:1e8}));
+ const normal=list(path.join(root,'downloads/amanda-rose-product-importer.zip')),dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'rose-test-')),zip=path.join(dir,'t.zip');
+ execFileSync('python3',[path.join(root,'scripts/package-product-import.py'),'--test',zip]);const extra=list(zip);fs.rmSync(dir,{recursive:true});
+ assert.deepEqual(fs.readdirSync(path.join(root,'downloads')).filter(f=>/preview|test/i.test(f)),[],'not released');
  assert(!('target.js' in normal));assert.equal(normal['popup.js'].split("'https://amanda-rose-website.vercel.app/offer-editor.html").length,3);assert.equal(Buffer.from(extra['target.js'],'latin1').toString(),fs.readFileSync(path.join(root,'rose-capture-target.js'),'utf8'));
  assert(!extra['popup.js'].includes('vercel.app'));assert.equal(extra['popup.js'].split("roseTestTarget()+'/offer-editor.html").length,3);assert.equal(extra['capture.js'],normal['capture.js']);
  const a=JSON.parse(normal['manifest.json']),b=JSON.parse(extra['manifest.json']);assert.notEqual(a.name,b.name);assert.deepEqual({...a,name:''},{...b,name:''});
@@ -36,4 +38,10 @@ test('payload types, affiliate links and shop texts',()=>{
  assert.deepEqual(capturedPrice({price:'5',currency:'USD'}).listed_price,{price:'5',currency:'USD'});assert.equal(capturedPrice({price:''}).listed_price,null);
  for(const t of ['Shop the Fixture Sweater Dress and more at Fixture Store today.','Read customer reviews, discover product details and more.','Free shipping on orders over 50'])assert(help.shopText(t),t);
  for(const t of ['','A ribbed cotton dress with long sleeves.','Buttoned cuffs. Machine wash.'])assert(!help.shopText(t),t);
+});
+test('link of a search: offered only where it can belong to the captured product',()=>{
+ const a='https://www.shop-a.test/p/dress-a';
+ for(const [start,captured,want] of [[a,'https://shop-a.test/p/dress-a/?color=2',true],[a,'https://m.shop-a.test/p/dress-a',true],[a,'https://www.shop-a.test/p/shoes-z',false],[a,'https://www.shop-b.test/p/lamp-b',true],[a,a,false],
+  ['https://shop.test/product.do?pid=1&aff=x','https://shop.test/product.do?pid=1',true],['https://shop.test/product.do?pid=1','https://shop.test/product.do?pid=2',false],['https://shop.test/#/p/1','https://shop.test/#/p/2',false],['x',a,false],[a,'',false]])assert.equal(help.mayOffer(start,captured),want,start+' '+captured);
+ const now=Date.now();assert(help.validStart({url:a,at:now-1000}));for(const x of [null,'x',{url:a},{url:a,at:now-7200001},{url:a,at:now+60000},{url:'javascript:1',at:now},{url:{},at:now}])assert.equal(help.validStart(x),null);
 });

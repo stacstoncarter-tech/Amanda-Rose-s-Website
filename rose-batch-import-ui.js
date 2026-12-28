@@ -11,7 +11,7 @@
   remove();
   try{items=queue.decode(location.hash).map(newItem);received=Date.now();persist()}
   catch(e){say('Capture batch could not be loaded: '+e.message);return}
-  finally{history.replaceState(null,'',location.pathname+location.search)}
+  finally{window.RoseCaptureHelp?.forget();history.replaceState(null,'',location.pathname+location.search)}
  }else{
   // The single-product receiver owns its own explicit fragment.
   if(location.hash.startsWith('#rose-import='))return;
