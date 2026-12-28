@@ -37,7 +37,7 @@ const pass=text=>console.log('PASS '+width+'px '+text);
  await press(page,'#fix-save','Nothing was changed, so nothing was saved');await page.fill('#fix-note','Synthetic picture, corrected owner and date');page.answer=false;await press(page,'#fix-save','Nothing was changed.');assert.match(page.asked.at(-1),/takes 1 published campaign off the website: QA Across/);assert.equal(await shown(across),'photo');
  page.answer=true;await press(page,'#fix-save','Correction saved. Next: a new combined review');assert.equal(await shown(across),'hidden');assert.match(await page.locator('#handoff').innerText(),/Combined quality review\s*To do/);
  await other.fill('#fix-note','Synthetic note by the second administrator');await press(other,'#fix-save','changed after you opened it');assert.match((await row(`select source_note n from rose_exec_assets where campaign_id='${across}'`)).n,/corrected owner/);
- assert.match((await row(`select string_agg(detail,' ') d from rose_exec_events where campaign_id='${across}' and event='artwork_corrected'`)).d,/Before: \{"note": "Synthetic picture, own work, use agreed"\}/);
+ assert.match((await row(`select string_agg(detail,' ') d from rose_exec_events where campaign_id='${across}' and event='artwork_corrected'`)).d,/Before: \{"note": "Synthetic picture, own work, use agreed \[No child is shown\.\]"\}/);
  await review('QA Across',AMANDA);assert.equal(await shown(across),'photo');
  pass('a correction names the live campaign first, cancel changes nothing, the approval ends, the old value is logged, and a second administrator with an old view is refused');
 

@@ -32,7 +32,7 @@ const pass=text=>console.log('PASS '+width+'px '+text);
  for(const [a,t] of [['Not now','was not answered'],['Yes','a child cannot be used']]){await page.evaluate(a=>{window.childAnswer=a},a);await press(page,'#clean-make',t)}await page.evaluate(()=>{window.childAnswer='No child'});assert.equal(await rows(boots),1);assert(!api.log.some(x=>x.startsWith('POST /storage/v1/object/rose-executive-assets/campaigns')));
  api.fail.POST=['lost'];api.fail.rose_exec_register_asset=['lost'];await press(page,'#clean-make','Clean copy saved. Next: compare it');assert.equal(await rows(boots),2);await shot(page,'clean-ready');
  const copy=await latest(boots);nothingHidden(bytes(copy),'copy');assert.deepEqual([copy.image_type,copy.reference_id,copy.source_revision],['photo',ref,saved.source_revision]);
- assert.equal(copy.source_note,NOTE+' [Clean copy of '+saved.id.slice(0,8)+'. Removed: camera or location details, editing details.]');assert(bytes(copy).equals(await jpeg('boots')),'the picture data is untouched');
+ assert.equal(copy.source_note,NOTE+' [No child is shown.] [Clean copy of '+saved.id.slice(0,8)+'. Removed: camera or location details, editing details.]');assert(bytes(copy).equals(await jpeg('boots')),'the picture data is untouched');
  assert(bytes(saved).equals(kept));assert.deepEqual(await row(`select * from rose_exec_assets where id='${saved.id}'`),saved,'the earlier record is unchanged');
  // The second administrator still sees the old state: the same copy is opened, no other one is made.
  await press(second,'#clean-make','This is the clean copy');assert.equal(await rows(boots),2);await second.context().close();
