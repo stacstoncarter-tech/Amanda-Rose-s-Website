@@ -220,11 +220,13 @@ try {
   await editor.locator('#password').fill('test-only-password');
   await editor.locator('#login button').click();
   await editor.locator('#workspace').waitFor();
+  await panel.getByRole('button',{name:'Use USD 47.25',exact:true}).click();
   await save.click();
   await panel.getByText('2 verified draft(s) · 0 existing product(s) · 0 failed.',{exact:false}).waitFor();
   assert.equal(rows.length,2);
   assert.deepEqual(rows.map(x=>x.url),[vendor,vendorTwo]);
-  assert.deepEqual(rows.map(x=>x.catalog.imported_price),['47.25','18.50']);
+  // Only the price that was accepted with its button is saved.
+  assert.deepEqual(rows.map(x=>x.catalog.imported_price),['47.25',null]);
   assert.ok(rows.every(x=>x.status==='draft'&&x.featured===false));
   // Transfer again from the real extension; queue is retained after draft save.
   if((await send('Target.getTargets')).targetInfos.some(t=>t.url.startsWith('chrome-extension://')&&t.url.endsWith('/popup.html')))await closePopup();
@@ -272,6 +274,8 @@ try {
  await editor.getByRole('button',{name:'Use captured product',exact:true}).click();
  await editor.getByText(/Captured details filled in as a new draft/).waitFor({timeout:8000});
  assert.equal(await editor.locator('#offer-form [name="url"]').inputValue(),vendor);
+ assert.equal(await editor.locator('#offer-form [name="price"]').inputValue(),'');
+ await editor.getByRole('button',{name:'Use USD 47.25',exact:true}).click();
  assert.equal(await editor.locator('#offer-form [name="price"]').inputValue(),'47.25');
  await editor.getByRole('button',{name:'Save offer',exact:true}).click();
  await editor.getByText(/Product saved successfully/).waitFor({timeout:12000});

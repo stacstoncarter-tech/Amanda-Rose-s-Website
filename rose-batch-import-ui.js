@@ -5,7 +5,7 @@
  const say=(message)=>{const p=node('p',message);p.setAttribute('role','alert');main.prepend(p)};
  const remove=()=>{try{sessionStorage.removeItem(key)}catch{}};
  let items,received,restored=false,busy=false,storageAvailable=true;
- function newItem(capture){return {capture:{...normalize({...capture,version:1}),version:1},category:'',selected:true,state:'pending',message:''}}
+ function newItem(capture){return {capture:{...normalize({...capture,version:1}),version:1},category:'',selected:true,usePrice:false,state:'pending',message:''}}
  function persist(){try{sessionStorage.setItem(key,JSON.stringify({received,items}))}catch{storageAvailable=false}}
  if(location.hash.startsWith(queue.PREFIX)){
   remove();
@@ -20,7 +20,7 @@
    const saved=JSON.parse(raw),age=Date.now()-saved.received;
    if(!Number.isFinite(age)||age<0||age>maxAge||!Array.isArray(saved.items)||!saved.items.length||saved.items.length>queue.MAX_BATCH){remove();return}
    received=saved.received;
-   items=saved.items.map(x=>({...newItem(x.capture),category:Object.hasOwn(core.categories,x.category)?x.category:'',selected:!!x.selected,state:['saved','existing','failed'].includes(x.state)?x.state:'pending',message:typeof x.message==='string'?x.message.slice(0,220):''}));
+   items=saved.items.map(x=>({...newItem(x.capture),category:Object.hasOwn(core.categories,x.category)?x.category:'',selected:!!x.selected,usePrice:x.usePrice===true,state:['saved','existing','failed'].includes(x.state)?x.state:'pending',message:typeof x.message==='string'?x.message.slice(0,220):''}));
    restored=true;
   }catch{remove();return}
  }
@@ -40,9 +40,10 @@
    const d=item.capture,done=item.state==='saved'||item.state==='existing',row=node('article');row.className='panel batch-item';row.style.padding='12px';row.style.margin='10px 0';
    const label=node('label'),check=node('input');check.type='checkbox';check.checked=item.selected&&!done;check.disabled=done||busy;check.id='batch-select-'+i;label.style.display='flex';label.style.alignItems='center';label.style.gap='8px';
    label.append(check,node('strong',d.name||'Name missing'));check.onchange=()=>{item.selected=check.checked;persist();render()};
-   const details=node('p',[d.brand||new URL(d.url).hostname,d.price?d.currency+' '+d.price+' (captured)':'Price unavailable'].join(' · '));details.style.overflowWrap='anywhere';row.append(label,details);
+   const details=node('p',[d.brand||new URL(d.url).hostname,d.price?'':'Price unavailable'].filter(Boolean).join(' · '));details.style.overflowWrap='anywhere';row.append(label,details);
    if(d.image){const image=node('img');image.src=d.image;image.alt='Captured product';image.referrerPolicy='no-referrer';image.style.cssText='display:block;width:100%;max-width:120px;height:120px;object-fit:contain;';image.onerror=()=>{image.hidden=true};row.append(image)}
    const link=node('a','View retailer');link.href=d.url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);
+   if(d.price){const label=d.currency+' '+d.price,text=node('p',item.usePrice?label+(done?' was accepted.':' will be saved with this product.'):'The store page lists '+label+'. '+(done?'It was not accepted.':'Check it on the store page, then:'));text.id='batch-price-'+i;text.tabIndex=-1;row.append(text);if(!done&&!item.usePrice){const use=node('button','Use '+label);use.type='button';use.disabled=busy;use.setAttribute('aria-describedby',text.id);use.onclick=()=>{item.usePrice=true;persist();render();document.getElementById(text.id).focus()};row.append(use)}}
    if(d.warnings.length){const ul=node('ul');for(const warning of d.warnings)ul.append(node('li',warning));row.append(ul)}
    const catLabel=node('label','Department'),category=node('select');category.id='batch-category-'+i;category.append(new Option('Choose department',''),...Object.entries(core.categories).map(([v,t])=>new Option(t,v)));category.value=item.category;category.disabled=done||busy;category.onchange=()=>{item.category=category.value;persist();render()};catLabel.append(category);row.append(catLabel);
    const message=node('p',item.message||(done?'Completed':'Not saved yet'));message.className='muted';row.append(message);
@@ -60,7 +61,7 @@
   busy=true;render();let saved=0,existing=0,failed=0;
   for(const item of selected){
    status.textContent='Checking '+item.capture.name+'…';
-   try{const result=await window.RoseOfferEditor.saveCapturedDraft(item.capture,item.category);item.state=result.status;item.message=result.status==='saved'?'Draft saved and verified.':'Already in catalog. Existing product kept unchanged.';item.selected=false;if(result.status==='saved')saved++;else existing++}
+   try{const result=await window.RoseOfferEditor.saveCapturedDraft(item.usePrice?item.capture:{...item.capture,price:'',currency:''},item.category);item.state=result.status;item.message=result.status==='saved'?'Draft saved and verified.':'Already in catalog. Existing product kept unchanged.';item.selected=false;if(result.status==='saved')saved++;else existing++}
    catch(e){item.state='failed';item.message=e.message||'Save failed. Retry this item.';failed++;if(e.stopped){persist();render();break}}
    persist();render()
   }

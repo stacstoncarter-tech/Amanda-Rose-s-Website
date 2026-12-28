@@ -54,10 +54,11 @@ const refusal={error:'The store did not allow its page to be read automatically.
   // Refused: the form is left alone, the next steps are offered, and one click starts by hand with the link kept.
   const other='https://shop.fixture-two.com/item/7?aff=amanda';reply=[422,refusal];await find(other,refusal.error);
   assert.equal(await value('name'),'Only a title');assert.equal(await value('url'),link);
-  assert.equal(await page.locator('#import-open').getAttribute('href'),other);assert.match(await page.locator('#import-open').getAttribute('rel'),/noopener/);
-  for(const h of ['product-import.html','mobile-capture.html'])assert(await help.locator('a[href="'+h+'"]').isVisible());await fits();
+  // This test browser is a computer: the extension is the main step, everything else is smaller.
+  const main=help.getByRole('link',{name:'Open store page'});assert.equal(await main.getAttribute('href'),other);assert.match(await main.getAttribute('rel'),/noopener noreferrer/);assert.equal(await help.locator('.button').count(),1);assert.equal(await help.locator('li').count(),3);assert.match(await help.innerText(),/Capture it with the browser extension[\s\S]*Get the extension[\s\S]*Other ways: iPhone shortcut/);
+  await fits();
   await page.locator('#import-help').scrollIntoViewIfNeeded();if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/shop-'+width+'.png'});
-  await page.click('#import-manual');assert.equal(await value('url'),other);assert.equal(await value('name'),'');assert.equal(await value('description'),'');assert.equal(await page.evaluate(()=>document.activeElement.name),'name');
+  await help.getByRole('button',{name:/^Fill in by hand/}).click();assert.equal(await value('url'),other);assert.equal(await value('name'),'');assert.equal(await value('description'),'');assert.equal(await page.evaluate(()=>document.activeElement.name),'name');
   await field('name').fill('By hand');await page.click('#save');await page.waitForFunction(()=>document.querySelector('#offer-form [name=name]').value==='');assert.equal(saved[1].url,other);assert.equal(saved[1].status,'draft');assert(!await help.isVisible());
   // Own entries are never lost: with an empty link, while the search runs, and against what the page says.
   const mine={name:'My title',description:'My words',price:'99.00',currency:'EUR'},put=async o=>{for(const [k,x] of Object.entries(o))await field(k).fill(x)},has=async o=>{for(const [k,x] of Object.entries(o))assert.equal(await value(k),x,k)},reset=()=>page.click('#cancel');
@@ -68,7 +69,7 @@ const refusal={error:'The store did not allow its page to be read automatically.
   await reset();await put({price:'168.00',currency:'USD',name:full.name,brand:full.brand});await find(link,'All main details');await says('The store page lists USD 168.00. This price is now in the form.');
   // Own values that equal the imported ones are still own: a second search changes nothing.
   reply=[200,{...full,name:'Renamed',brand:'Other',listed_price:null,price_note:'it is over'}];await find(link,'All main details');await has({price:'168.00',currency:'USD',name:full.name,brand:full.brand,description:full.description});
-  await reset();await put(mine);reply=[422,refusal];await find(link,refusal.error);await has(mine);await page.click('#import-manual');await has({...mine,url:link});assert.equal(questions,0);
+  await reset();await put(mine);reply=[422,refusal];await find(link,refusal.error);await has(mine);await help.getByRole('button',{name:/^Fill in by hand/}).click();await has({...mine,url:link});assert.equal(questions,0);
   // Another product in the form: plain imported values go without a question, own entries only after one.
   await reset();reply=[200,full];await find(link,'All main details');reply=[200,{...partial,url:other,product_url:other}];await find(other,'Not found on the page');await has({name:partial.name,price:'',image:'',url:other});assert.equal(questions,0);await says('No price is suggested: the page states more than one price. Check it on the store page.');
   await put({description:'Mine for the other'});await field('code').fill('KEEP');answer=false;reply=[200,full];await find(link,'was left as it is');await has({name:partial.name,description:'Mine for the other',code:'KEEP',url:other});assert.equal(questions,1);
@@ -102,7 +103,7 @@ const refusal={error:'The store did not allow its page to be read automatically.
   const share=async(url,text)=>{await phone.goto('about:blank');await phone.goto(base+'/mobile-capture.html#rose-url='+encodeURIComponent(url));await status.filter({hasText:text}).waitFor()},v=n=>phone.locator('#capture-form [name='+n+']').inputValue();
   asked=[];reply=[200,full];await share(link,'All main details were found.');assert.deepEqual(asked,[['Bearer token-2',link]]);assert.equal(await v('name'),full.name);assert.equal(await v('price'),'');assert.equal(await v('url'),link);
   const press=phone.getByRole('button',{name:'Use USD 168.00',exact:true});assert.equal(await phone.locator('#price-offer p').textContent(),'The store page lists USD 168.00. Check it on the store page, then:');if(process.env.SHOTS){await press.scrollIntoViewIfNeeded();await phone.screenshot({path:process.env.SHOTS+'/phone-price-'+width+'.png'})}await press.focus();await phone.keyboard.press('Enter');await phone.keyboard.press('Enter');assert.equal(await phone.evaluate(()=>document.activeElement.id),'price-offer-text');assert.equal(await v('price'),'168.00');assert.equal(await v('currency'),'USD');assert(!await press.isVisible());
-  reply=[422,refusal];await share(other,'did not allow its page to be read automatically');assert.match(await status.innerText(),/link is kept.*Share Sheet/);assert.equal(await v('url'),other);assert.equal(await v('name'),'');
+  reply=[422,refusal];await share(other,'did not allow its page to be read automatically');assert.match(await status.innerText(),/Your link is kept\./);assert.equal(await v('url'),other);assert.equal(await v('name'),'');
   // Entries made while the search runs stay; empty fields are filled. A silent service ends with a message.
   // Price fields of the answer itself are ignored; a used item is named.
   reply=[200,{...full,price:'1.00',currency:'USD',listed_price:{price:'40.00',currency:'USD',condition:'used'}}];await share(link,'It waits next to the Price field');assert.equal(await v('price'),'');assert.equal(await v('currency'),'');assert.equal(await phone.locator('#price-offer p').textContent(),'The store page lists USD 40.00 (listed as used). Check it on the store page, then:');

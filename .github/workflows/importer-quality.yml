@@ -6,6 +6,9 @@ on:
       - 'offer-editor.html'
       - 'api/product-preview.js'
       - 'rose-mobile-capture.js'
+      - 'rose-capture-*.js'
+      - 'extension/test-target.js'
+      - 'tests/capture-*.cjs'
       - 'mobile-capture.html'
       - 'tests/product-preview*.cjs'
       - 'rose-admin-session.js'
@@ -23,6 +26,9 @@ on:
       - 'offer-editor.html'
       - 'api/product-preview.js'
       - 'rose-mobile-capture.js'
+      - 'rose-capture-*.js'
+      - 'extension/test-target.js'
+      - 'tests/capture-*.cjs'
       - 'mobile-capture.html'
       - 'tests/product-preview*.cjs'
       - 'rose-admin-session.js'
@@ -48,6 +54,7 @@ jobs:
           npx playwright install --with-deps chromium
       - run: node tests/importer-batch-browser.cjs
       - run: node tests/product-preview-browser.cjs
+      - run: node tests/capture-return-browser.cjs
   native-extension:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

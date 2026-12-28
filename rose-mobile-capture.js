@@ -18,9 +18,13 @@ if(typeof module!=='undefined'){module.exports={parseFragment,parseStored};retur
 const $=id=>document.getElementById(id),form=$('capture-form'),cfg=scope.ROSE_SUPABASE,session=scope.RoseAdminSession;
 let pending=null,token='',busy=false,sessionRevision=0,script='',dirty=false;
 const showPrice=scope.RoseProductImport.priceOffer(form,$('price-offer'),()=>{dirty=true;pending.data.captured_at=new Date().toISOString();persist()});
+const help=scope.RoseCaptureHelp,target=scope.RoseCaptureTarget;let wantSetup=location.hash==='#setup';
+const showLink=help.linkChoice(form,$('link-choice'),()=>{dirty=true}),checkDescription=help.descriptionCheck(form,$('description-check'));
+const showHelp=help.guide($('capture-help'),{setup:openSetup,manual:()=>form.elements.name.focus()});
+function openSetup(){wantSetup=true;$('setup').hidden=false;$('setup').scrollIntoView();getScript().catch(e=>{$('copy-status').textContent=e.message})}
 const say=message=>{$('status').textContent=message||''};
 function persist(){try{if(pending)sessionStorage.setItem(KEY,JSON.stringify(pending));else sessionStorage.removeItem(KEY)}catch{}}
-function clearCapture(){showPrice();pending=null;sessionRevision++;persist();form.reset();$('preview').removeAttribute('src');$('preview-box').hidden=true;$('existing').textContent='';$('auth').hidden=true;$('workspace').hidden=true;$('success').hidden=true;$('setup').hidden=false;$('manual').hidden=false}
+function clearCapture(){showPrice();showLink();showHelp('');wantSetup=false;pending=null;sessionRevision++;persist();form.reset();$('preview').removeAttribute('src');$('preview-box').hidden=true;$('existing').textContent='';$('auth').hidden=true;$('workspace').hidden=true;$('success').hidden=true;$('setup').hidden=false;$('manual').hidden=false}
 function readFragment(){
  if(location.hash.startsWith('#rose-')){
   const own=pending&&dirty,hash=location.hash;let next=null,problem='';
@@ -47,11 +51,12 @@ function preview(url){
 function guessCategory(data){try{const h=new URL(data.url).hostname.toLowerCase();if(/(^|\.)(fashionnova\.com|ae\.com|aerie\.com|halara\.com)$/.test(h))return 'fashion';if(/(^|\.)(ulta\.com|sephora\.com)$/.test(h))return 'beauty'}catch{}return ''}
 function showForm(){
  if(!pending)return;
- dirty=false;const d=pending.data;showPrice();
- $('auth').hidden=true;$('workspace').hidden=false;$('setup').hidden=true;$('manual').hidden=true;
- for(const key of ['name','brand','url','image','brand_logo','price','currency','description'])form.elements[key].value=d[key]||'';
+ dirty=false;const d=pending.data,shared=pending.source==='safari_share';showHelp('');showPrice(shared?scope.RoseProductImport.capturedPrice(d):null,d.url);
+ $('auth').hidden=true;$('workspace').hidden=false;$('setup').hidden=!wantSetup;$('manual').hidden=true;
+ for(const key of ['name','brand','url','image','brand_logo','description'])form.elements[key].value=d[key]||'';
  form.elements.category.value=guessCategory(d);
- $('source-label').textContent=pending.source==='safari_share'?'Captured from the current Safari page.':'Shared product URL; details may need to be filled in.';
+ form.elements.price.value=form.elements.currency.value='';checkDescription();showLink(shared?d.url:'');
+ $('source-label').textContent=shared?'Captured from the current Safari page.':'Shared product URL; details may need to be filled in.';
  preview(d.image);
 }
 const labels={name:'title',brand:'brand',image:'image',brand_logo:'logo',description:'description'};
@@ -72,18 +77,18 @@ async function inspect(){
     if(!form.elements.category.value)form.elements.category.value=guessCategory(d);
     preview(form.elements.image.value);
    }
-   showPrice(data,d.url);
+   showPrice(data,d.url);checkDescription();if(data.missing?.length){help.start(d.url);showHelp(d.url)}else help.forget();
    say(['Review the captured details.',data.message,data.listed_price?'The store page also lists a price. It waits next to the Price field below for your check.':'',kept.length?'Your own entries were kept: '+kept.join(', ')+'.':'',...(data.warnings||[])].filter(Boolean).join(' '));
-  }catch(e){if(revision!==sessionRevision||pending!==current)return;say('Automatic preview unavailable. '+(limit.aborted?'The store or the service took too long.':e instanceof TypeError?'The service could not be reached.':e.message||'')+' Your link is kept: enter the product name and any missing details below, or open the product in Safari and use the Share Sheet capture.')}
+  }catch(e){if(revision!==sessionRevision||pending!==current)return;say('Automatic preview unavailable. '+(limit.aborted?'The store or the service took too long.':e instanceof TypeError?'The service could not be reached.':e.message||'')+' Your link is kept.');help.start(d.url);showHelp(d.url)}
  }
  try{const found=await request('rpc/rose_find_offer_url','POST',{p_url:d.url},timeLimit(10000));if(revision!==sessionRevision||pending!==current)return;if(found?.[0]&&found[0].category!=='codes'){$('existing').textContent='Already saved: '+found[0].name+'. The existing product will be reused, not changed.';if(!form.elements.name.value)form.elements.name.value=found[0].name;if(!form.elements.category.value&&['fashion','beauty','mom'].includes(found[0].category))form.elements.category.value=found[0].category;}}
  catch(e){if(revision===sessionRevision)say('Could not check existing products yet; the save transaction will check again.')}
 }
 async function activate(){
- if(!pending)return;const revision=++sessionRevision;$('setup').hidden=true;$('manual').hidden=true;$('success').hidden=true;$('workspace').hidden=true;
+ if(!pending)return;const revision=++sessionRevision;$('setup').hidden=!wantSetup;if(wantSetup)openSetup();$('manual').hidden=true;$('success').hidden=true;$('workspace').hidden=true;
  const s=await session.ensure();if(revision!==sessionRevision)return;token=s?.access_token||'';$('auth').hidden=!!s;
  if(!s){say('Sign in to continue with your captured product.');return}
- showForm();say('Review the product before saving.');await inspect();
+ showForm();say(['Review the product before saving.',...(pending.source==='safari_share'?pending.data.warnings.filter(w=>!/price/i.test(w)):[])].join(' '));await inspect();
 }
 $('login').onsubmit=async e=>{e.preventDefault();try{await session.signIn($('email').value,$('password').value);$('password').value='';await activate()}catch(e){say(e.message)}};
 $('logout').onclick=async()=>{if(busy)return;sessionRevision++;await session.signOut();token='';$('workspace').hidden=true;$('auth').hidden=false;$('password').value='';say('Signed out. Your pending product stays in this tab.')};
@@ -107,16 +112,21 @@ form.onsubmit=async e=>{
   const [products,campaigns]=await Promise.all([request('shopping_offers?id=eq.'+encodeURIComponent(result.product_id)+'&select=id,name,url,status,category'),request('rose_exec_campaigns?id=eq.'+encodeURIComponent(result.campaign_id)+'&select=id,product_id,status')]);
   const p=products?.[0],c=campaigns?.[0];
   if(!p||!c||c.product_id!==p.id||(!result.reused&&(p.status!=='draft'||p.url!==clean.url)))throw Error('Campaign read-back could not be verified. Retrying will reuse the saved product.');
-  clearCapture();$('setup').hidden=true;$('manual').hidden=true;$('success').hidden=false;
+  clearCapture();help.forget();$('setup').hidden=true;$('manual').hidden=true;$('success').hidden=false;
   $('receipt').textContent=(result.reused?'Existing product reused: ':'New private draft saved: ')+p.name+'. Campaign '+c.id+' has been assigned. Current campaign state: '+c.status+'. No new publication performed.';say('Product and campaign verified.');
  }catch(e){say(e.message)}finally{busy=false;$('save').disabled=false;if(location.hash.startsWith('#rose-'))receive()}
 };
-async function getScript(){if(script)return script;const r=await fetch('downloads/amanda-rose-safari-capture.js',{cache:'no-store'});if(!r.ok)throw Error('Could not load the shortcut script');script=await r.text();$('script-text').value=script;$('copy-script').disabled=false;return script}
+async function getScript(){if(script)return script;const r=await fetch('downloads/amanda-rose-safari-capture.js',{cache:'no-store'});if(!r.ok)throw Error('Could not load the shortcut script');script=target.shortcutScript(await r.text(),location.href);$('script-text').value=script;$('copy-script').disabled=false;return script}
 async function copy(value){if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(value);else throw Error('Select and copy the displayed text manually.')}
 $('copy-script').onclick=async()=>{try{if(!script)throw Error('Script is still loading; try again.');await copy(script);$('copy-status').textContent='Script copied. Paste it into Run JavaScript on Webpage.'}catch(e){$('copy-status').textContent=e.message}};
 $('copy-prefix').onclick=async()=>{try{await copy($('url-prefix').value);say('URL prefix copied.')}catch(e){say(e.message)}};
 $('setup').querySelector('details').addEventListener('toggle',e=>{if(e.currentTarget.open)getScript().catch(err=>$('copy-status').textContent=err.message)});
 function receive(){if(busy||!location.hash.startsWith('#rose-'))return;if(readFragment()&&pending)activate().catch(e=>say(e.message));}
+if(target.isPreview(location.href)){
+ $('test-note').hidden=false;$('test-note').textContent='Test address. The script below returns only to '+location.host+'. Create a second shortcut with it. Your normal shortcut stays as it is and keeps opening the live site.';
+ $('shortcut-name').textContent='Amanda Rose TEST';
+}
+$('url-prefix').value=target.origin(location.href)+'/mobile-capture.html#rose-url=';
 window.addEventListener('hashchange',receive);
 readFragment();if(pending)activate().catch(e=>say(e.message));
 else getScript().catch(e=>{$('copy-status').textContent=e.message});
