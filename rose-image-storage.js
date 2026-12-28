@@ -80,8 +80,9 @@ function supabaseAdapter(cfg,getToken,{stallMs=60000,rpcMs=30000}={}){
   // First step and last step of a deletion: returns the files still to delete, as {files:[{bucket,path}],left}.
   remove:(ids,previewOnly,signal)=>rpc('delete',{p_ids:ids,p_preview_only:previewOnly},signal),
   // The picture kept for a record: its preview, or the original itself.
-  async picture(row,signal){
-   const {status,d}=await call('/storage/v1/object/authenticated/'+bucket+'/'+row.object_path,{},signal,r=>r.blob());
+  picture(row,signal){return this.file(bucket,row.object_path,signal)},
+  async file(from,path,signal){
+   const {status,d}=await call('/storage/v1/object/authenticated/'+from+'/'+path,{},signal,r=>r.blob());
    if(status>=400)throw new StorageError(status===404?'The stored file is missing':'Could not open the stored file ('+status+')',status,transient(status));
    return d;
   },

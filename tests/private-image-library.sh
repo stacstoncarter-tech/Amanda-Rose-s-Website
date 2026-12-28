@@ -70,6 +70,14 @@ case "$got" in *done*'deleted 1'*done*'statement timeout'*) ;; *) echo "FAIL a l
 r -c "alter table rose_private_images rename to gone_for_a_moment"; got="$(f "$add") $(f "$remove") $(f "$mine")"; r -c "alter table gone_for_a_moment rename to rose_private_images"
 case "$got" in *done*'deleted 1'*done*'does not exist'*) ;; *) echo "FAIL a broken library affected other files: $got"; exit 1;; esac
 echo 'PASS a locked or broken library stops only private originals'
+# Speed with 20,000 photos, 10,000 of them imported again. The limit leaves room for a busy machine.
+r -c "insert into rose_private_images(sha256,byte_size,media_type,store,stored_bytes,original_name,source,batch_id,status,created_by) select encode(sha256(('many '||n)::bytea),'hex'),1000000+n,'image/jpeg','external',500,'n'||n,'zip',md5((n/500)::text)::uuid,'pending',gen_random_uuid() from generate_series(1,20000) n;
+ insert into storage.objects(bucket_id,name,metadata) select 'rose-private-originals',object_path,'{\"size\":500,\"mimetype\":\"image/jpeg\"}' from rose_private_images where original_name ~ '^n[0-9]+$';
+ insert into rose_private_image_batches(id,label,found,duplicates,created_by) select gen_random_uuid(),'b'||b,500,(select jsonb_agg(jsonb_build_object('sha256',encode(sha256(('many '||(b*500+k))::bytea),'hex'),'name','x')) from generate_series(1,500) k),gen_random_uuid() from generate_series(0,19) b; analyze"
+for call in "rose_private_image_browse('{\"duplicate\":true}',24,0)" "rose_private_image_browse('{}',24,19000)" 'rose_private_image_overview()' 'rose_private_image_usage()'; do
+ t=$(date +%s%N); s "select octet_length(public.$call::text)" >"/tmp/$db.out"; t=$((($(date +%s%N)-t)/1000000)); grep -qE '^ *[0-9]{2,}' "/tmp/$db.out" || { cat "/tmp/$db.out"; exit 1; }
+ [ $t -lt 2000 ] || { echo "FAIL $call took $t ms with 20,000 photos"; exit 1; }; speeds="${speeds:-} $t"; done; rm "/tmp/$db.out"
+echo "PASS 20,000 photos: repeated imports, a late page, overview and usage in$speeds ms"
 dropdb --force "$race"; echo 'PASS races: publishing during a removal, marking a child or deleting the photo while a reference is saved'
 # Installing or undoing while someone uses the file list: gives up within seconds, changes nothing, works when repeated.
 busy(){ q -c "begin; select count(*) from storage.objects; select pg_sleep(8); commit" >/dev/null & local b=$! t0 t1 read0 read1; sleep 0.3; t0=$(date +%s%N)

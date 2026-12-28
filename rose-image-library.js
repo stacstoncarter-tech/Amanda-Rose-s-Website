@@ -4,7 +4,7 @@ const el=(tag,text,cls)=>{const n=document.createElement(tag);n.textContent=text
 const say=s=>{$('status').textContent=links.hide(s)},mb=n=>n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB',date=t=>new Date(t).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
 const people={amanda_alone:'Amanda alone',other_people:'Other people',child:'A child',unsure:'Unsure'},decision={pending:'Waiting',accepted:'Kept',rejected:'Set aside'},texts=['source','look','pose','setting','use'];
 const size=24,referenceBucket='rose-executive-assets',referenceLimit=10485760,stopped=()=>new DOMException('Stopped','AbortError');
-let current=null,owner='',mark=session.mark(),stop=new AbortController(),busy=false,offset=0,page={total:0,rows:[],ids:[]},overview={batches:[],references:[],tags:{},deleting:[]},offered=null,chosen=new Set(),known=new Map(),shown=null,thumbs=new Map(),largeUrl=null,watcher=null,loading=0,saved=null;
+let current=null,owner='',mark=session.mark(),stop=new AbortController(),busy=false,offset=0,page={total:0,rows:[],ids:[]},overview={batches:[],references:[],tags:{},deleting:[],copies:[],older:[]},offered=null,same=new Map(),chosen=new Set(),known=new Map(),shown=null,thumbs=new Map(),largeUrl=null,watcher=null,loading=0,saved=null;
 
 // The session is checked with the server, then reused until the stored one changes or nears its end.
 async function getToken(force){
@@ -21,8 +21,8 @@ function dropImages(keep=[]){watcher?.disconnect();for(const [id,u] of thumbs)if
 function dropLarge(){if(largeUrl)URL.revokeObjectURL(largeUrl);largeUrl=null;$('large').removeAttribute('src');$('large').hidden=true}
 // Private photos and names leave the page whenever access does.
 function lock(){
- stop.abort();stop=new AbortController();current=null;owner='';mark=session.mark();busy=false;offset=0;page={total:0,rows:[],ids:[]};overview={batches:[],references:[],tags:{},deleting:[]};offer(null);chosen=new Set();known=new Map();shown=null;saved=null;
- dropImages();dropLarge();for(const id of ['batches','grid','references'])$(id).replaceChildren();$('unfinished').hidden=true;for(const id of ['count','facts','tag-help','unfinished-text'])$(id).textContent='';
+ stop.abort();stop=new AbortController();current=null;owner='';mark=session.mark();busy=false;offset=0;page={total:0,rows:[],ids:[]};overview={batches:[],references:[],tags:{},deleting:[],copies:[],older:[]};same=new Map();offer(null);chosen=new Set();known=new Map();shown=null;saved=null;
+ dropImages();dropLarge();for(const id of ['batches','grid','references','older-list'])$(id).replaceChildren();$('unfinished').hidden=$('older').hidden=true;for(const id of ['count','facts','tag-help','unfinished-text'])$(id).textContent='';
  for(const id of ['filters','tag-form','promote-form','reject-form'])$(id).reset();for(const t of texts)$('list-'+t).replaceChildren();for(const s of document.querySelectorAll('select[data-filter]'))if(!['subject','status','type'].includes(s.dataset.filter))s.replaceChildren();
  $('one').hidden=true;$('workspace').hidden=true;$('auth').hidden=false;$('retry').hidden=!session.read();$('mode').textContent='Sign in required';
 }
@@ -45,14 +45,32 @@ async function refresh(){
  if(offset&&!next.rows.length&&next.total){offset=Math.floor((next.total-1)/size)*size;return refresh()}
  page=next;overview=all;for(const [id] of known)if(!next.rows.some(r=>r.id===id)&&all.deleting.some(d=>d.id===id)){known.delete(id);chosen.delete(id)}
  for(const r of page.rows)known.set(r.id,r);render();
+ compare().catch(e=>{if(!signal.aborted)say(e.message)});
 }
+// References made directly in Creative Production whose file has the size and type of a photo here. Its bytes decide.
+async function compare(){
+ const signal=stop.signal;let news=false;
+ for(const o of overview.older){
+  const key=o.asset_id+o.sha256;if(same.has(key))continue;
+  let hash;try{const b=await store.file(referenceBucket,o.file_path,signal);hash=(await core.inspect(b)).sha256}
+  catch(e){if(signal.aborted)throw e;if(e.retry||e.status)throw Error('An older reference could not be compared with this library: '+e.message)}
+  if(signal.aborted)throw stopped();same.set(key,hash===o.sha256);news||=hash===o.sha256;
+ }
+ if(news)older();
+}
+const twins=()=>overview.older.filter(o=>same.get(o.asset_id+o.sha256));
+function older(){
+ const bad=twins().filter(o=>['child','other_people','unsure'].includes(o.subject));$('older').hidden=!bad.length;
+ $('older-list').replaceChildren(...bad.map(o=>referenceRow({...o,id:null,converted:false},people[o.subject])));
+}
+
 const picture=(id,box)=>{const img=el('img');img.alt='';img.src=thumbs.get(id);box.replaceChildren(img)};
 // Thumbnails load only when scrolled into view. A stored preview is shown as it is; a stored original is
 // downloaded and made small here. HEIC originals show only where the browser can open them.
 async function thumb(row,box){
  const signal=stop.signal,mine=loading;
  try{const blob=await store.picture(row,signal),small=row.store==='external'?blob:await window.RoseImagePreview.jpeg(blob,{edge:320});if(signal.aborted||mine!==loading)return;thumbs.set(row.id,URL.createObjectURL(small));picture(row.id,box)}
- catch(e){if(!signal.aborted&&mine===loading)box.textContent=e.undecodable?core.EXT[row.media_type].toUpperCase()+' photo. This browser cannot show it; open this page in Safari.':e.message}
+ catch(e){if(!signal.aborted&&mine===loading)box.textContent=e.heic?'HEIC photo. This browser cannot show it; open this page in Safari.':e.message}
 }
 function options(select,first,values){const v=select.value;select.replaceChildren(new Option(first,''),...values.map(([value,text])=>new Option(text,value)));select.value=values.some(([x])=>x===v)?v:''}
 function render(){
@@ -64,8 +82,9 @@ function render(){
  $('grid').replaceChildren(...page.rows.map(card));
  $('count').textContent=page.total?(offset+1)+' to '+(offset+page.rows.length)+' of '+page.total+' photos, newest first.':'No photos match.';
  $('previous').disabled=!offset;$('next').disabled=offset+size>=page.total;$('select-all').disabled=!page.total;$('select-all').textContent=page.total>500?'Select first 500 matching':'Select all matching';
- const half=overview.deleting;$('unfinished').hidden=!half.length;$('unfinished-text').textContent=half.length?'Stopped before every private file was deleted: '+half.slice(0,5).map(d=>d.name+(d.preview_only?' (only its picture)':'')).join(', ')+(half.length>5?' and '+(half.length-5)+' more':'')+'.':'';
- $('references').replaceChildren(...overview.references.map(referenceRow));if(!overview.references.length)$('references').append(el('p','None yet.','muted'));
+ const half=overview.deleting,copies=overview.copies;$('unfinished').hidden=!half.length&&!copies.length;$('unfinished-title').textContent=half.length?'Deletion not finished':'Private copy left over';
+ $('unfinished-text').textContent=(copies.length?count(copies.length,'full private copy','full private copies')+' made for a reference '+(copies.length===1?'was':'were')+' never saved: '+copies.slice(0,5).map(c=>c.name||'a photo that is already deleted').join(', ')+'. ':'')+(half.length?'Stopped before every private file was deleted: '+half.slice(0,5).map(d=>d.name+(d.preview_only?' (only its picture)':'')).join(', ')+(half.length>5?' and '+(half.length-5)+' more':'')+'.':'');
+ older();$('references').replaceChildren(...overview.references.map(referenceRow));if(!overview.references.length)$('references').append(el('p','None yet.','muted'));
  selection();
 }
 function batchRow(b){
@@ -73,7 +92,7 @@ function batchRow(b){
  show.onclick=()=>{$('filters').reset();document.querySelector('[data-filter=batch]').value=b.id;offset=0;perform(refresh,'Showing one import.').then(()=>$('photos-title').focus())};
  row.append(el('strong',b.label||'Import without a list'),el('p',[date(b.created_at),b.found!=null&&b.found+(b.found===1?' file':' files'),b.saved+' saved',b.duplicates+(b.duplicates===1?' duplicate':' duplicates'),aside.length+' set aside',b.deleted>0&&b.deleted+' deleted',lost>0&&lost+' not saved'].filter(Boolean).join(' · '),'muted'));
  if(aside.length){const d=el('details'),ul=el('ul');d.append(el('summary','Videos and files left out'));for(const a of aside)ul.append(el('li',a.name+' · '+(a.reason||'')));d.append(ul);row.append(d)}
- row.append(show);return row;
+ if(!b.names_removed&&(aside.length||b.duplicates)){const f=el('button','Remove file names','secondary');f.type='button';f.onclick=()=>{if(confirm('Remove the names of duplicates, videos and other files that this import left out? The counts stay. It cannot be undone.'))perform(async()=>{await rpc('batch_forget',{p_id:b.id});await refresh()},'File names removed.')};row.append(show,' ',f)}else row.append(show);return row;
 }
 function card(r){
  const box=el('article','','photo'),label=el('label'),input=el('input'),frame=el('span',r.store==='none'?'No picture kept':'Loading','thumb');input.type='checkbox';input.checked=chosen.has(r.id);box.dataset.id=r.id;
@@ -99,11 +118,12 @@ function selection(){
  }
  if(one?.id!==shown?.id){dropLarge();$('promote-form').reset();$('reject-form').reset();if(one)large(one)}
  shown=one;$('one').hidden=!one;if(!one)return;
- $('facts').textContent=[one.original_name,core.EXT[one.media_type].toUpperCase()+' '+mb(one.byte_size),{external:'Only a preview is stored here',website:'The unchanged original is stored here',none:'No picture is stored here, only its details'}[one.store],one.batch_note,one.review_note&&'Decision: '+one.review_note].filter(Boolean).map(x=>links.hide(x)).join(' · ');
+ $('facts').textContent=[one.original_name,core.EXT[one.media_type].toUpperCase()+' '+mb(one.byte_size),{external:'Only a preview is stored here',website:'The unchanged original is stored here',none:'No picture is stored here, only its details'}[one.store],one.batch_note,one.review_note&&'Decision: '+one.review_note,one.history.length>1&&'Marks: '+one.history.slice(-6).map(h=>(people[h.now]||'Not marked')+' on '+date(h.at)+(h.by===owner?' by you':' by another administrator')).join(', ')].filter(Boolean).map(x=>links.hide(x)).join(' · ');
  $('download').hidden=one.store!=='website';$('reject-form').hidden=one.status!=='pending';$('original-row').hidden=one.store==='website';$('promote-form').elements.original.required=one.store!=='website';
  const why=one.status==='rejected'?'This photo was set aside, so it cannot be a reference.':one.subject!=='amanda_alone'?'Not possible: only a photo marked "Amanda alone" can be a reference.':(one.permission||'').length<20?'Not possible yet: save the written permission above first, in at least 20 characters.':'';
- $('blocked').textContent=why||'A private copy is added to the references in Creative Production, with the source and permission above. The original is not changed.';for(const x of $('promote-form').elements)x.disabled=!!why;
+ const convert=converted(one);$('blocked').textContent=why||(convert?'A private JPEG copy, without location or camera details, is added':'The unchanged original is added')+' to the private references in Creative Production.'+(convert?'':' It keeps everything in the file, which may include where and when the photo was taken.')+' The source and permission above stay in this library.';for(const x of $('promote-form').elements)x.disabled=!!why;
 }
+const converted=row=>['image/heic','image/heif'].includes(row.media_type)||row.byte_size>referenceLimit;
 async function large(row){
  if(row.store==='none')return;
  const signal=stop.signal;
@@ -114,6 +134,11 @@ async function large(row){
 // database then removes the records. Stopped anywhere, the rest is listed on the page and can be finished later.
 async function remove(ids,previewOnly){
  const signal=stop.signal;let failed='';
+ if(!previewOnly){
+  // An older reference with the same bytes would survive, so it has to go first.
+  overview=await rpc('overview',{});await compare();const o=twins().find(o=>ids.includes(o.image_id));
+  if(o){await rpc('reference_link',{p_image:o.image_id,p_asset:o.asset_id});await refresh();throw Error(o.name+' is also a reference made in Creative Production. Remove it first, under "References made here", then delete the photo')}
+ }
  let d=await store.remove(ids,previewOnly,signal);
  try{
   let n=0;for(const f of d.files){
@@ -145,22 +170,26 @@ async function send(path,method,body,type,signal){
  }
 }
 // JPEG, PNG and WebP are copied unchanged. The reference store takes neither HEIC nor files over 10 MB, so those
-// become a large JPEG. The file is sent first; if it is then refused, it is deleted again.
+// become a large JPEG. The database writes down the path before the file is sent, so a copy that is never saved is
+// listed on this page, whatever interrupts it. If the save is refused, the copy is deleted again.
 async function promote(row,kind,picked){
- const signal=stop.signal,source=await original(row,picked,signal),convert=['image/heic','image/heif'].includes(row.media_type)||row.byte_size>referenceLimit;
- const copy=convert?await window.RoseImagePreview.jpeg(source,{edge:3000,quality:.92,limit:referenceLimit}):source,type=convert?'image/jpeg':row.media_type,path='references/'+crypto.randomUUID()+'.'+type.split('/')[1];
- if(signal.aborted)throw stopped();
- await send(path,'POST',copy,type,signal);const register=()=>rpc('promote',{p_image:row.id,p_kind:kind,p_path:path});
+ const signal=stop.signal,source=await original(row,picked,signal),convert=converted(row);
+ const copy=convert?await window.RoseImagePreview.jpeg(source,{edge:3000,quality:.92,limit:referenceLimit}):source,type=convert?'image/jpeg':row.media_type;if(signal.aborted)throw stopped();
+ const path=await rpc('copy_plan',{p_image:row.id,p_kind:kind});
+ try{await send(path,'POST',copy,type,signal)}
+ catch(e){if(signal.aborted)throw e;await send(path,'DELETE',null,null,signal).catch(()=>{});await refresh().catch(()=>{});throw e}
+ const register=()=>rpc('promote',{p_image:row.id,p_kind:kind,p_path:path});
  try{await register().catch(e=>{if(e.retry)return register();throw e})}
  catch(e){
-  if(signal.aborted||e.retry)throw e.retry?Error('It is not confirmed that the reference was saved. Refresh the page and look under References before trying again.'):e;
-  const left=await send(path,'DELETE',null,null,signal).then(()=>'',()=>' An unused private copy remains in storage: '+path);throw Error(e.message+'.'+left);
+  if(signal.aborted)throw e;
+  if(e.retry){await refresh().catch(()=>{});throw Error('It is not confirmed that the reference was saved. If it is not listed under "References made here", its copy is listed at the top of the page; delete it there and try again')}
+  const left=await send(path,'DELETE',null,null,signal).then(()=>'',()=>' Its private copy could not be deleted yet and is listed at the top of the page.');await refresh().catch(()=>{});throw Error(e.message+'.'+left);
  }
  await refresh();return 'Private reference created.'+(convert?' It is a JPEG copy, because this format or size cannot be stored as a reference.':'')+' Choose it in Creative Production.';
 }
-function referenceRow(r){
- const row=el('article','','item'),head=el('div','','itemhead'),live=r.uses.filter(u=>u.live);head.append(el('strong',(r.kind==='likeness'?'Likeness':'Pose')+' · '+r.name),el('span',r.removed_at?'Removed':'In use','pill'+(r.removed_at?'':' good')));
- row.append(head,el('p','Added '+date(r.created_at)+'. Permission: '+links.hide(r.permission)+(r.converted?' · JPEG copy':''),'muted'));
+function referenceRow(r,marked){
+ const row=el('article','','item'),head=el('div','','itemhead'),live=r.uses.filter(u=>u.live);head.append(el('strong',(r.kind==='likeness'?'Likeness':'Pose')+' · '+r.name),el('span',marked?'Marked: '+marked:r.removed_at?'Removed':'In use','pill'+(marked?' warning':r.removed_at?'':' good')));
+ row.append(head,el('p','Added '+date(r.created_at)+'. Permission: '+links.hide(r.permission)+(r.converted?' · JPEG copy':'')+(r.id&&!r.linked?' · Reference '+r.id.slice(0,8):''),'muted'));
  if(r.uses.length)row.append(el('p','Used for: '+r.uses.map(u=>u.name+(u.live?' (live)':'')).join(', '),'muted'));
  if(r.removed_at){
   row.append(el('p','Removed '+date(r.removed_at)+': '+links.hide(r.removed_reason),'muted'));
@@ -172,7 +201,7 @@ function referenceRow(r){
  form.append(button);
  form.onsubmit=e=>{e.preventDefault();perform(async()=>{
   links.refuse(reason.value);const signal=stop.signal;let d;
-  try{d=await rpc('reference_remove',{p_reference:r.id,p_reason:reason.value.trim(),p_live:live.map(u=>u.campaign_id)})}catch(e){if(!signal.aborted)await refresh().catch(()=>{});throw e}
+  try{if(!r.id)r.id=await rpc('reference_link',{p_image:r.image_id,p_asset:r.asset_id});d=await rpc('reference_remove',{p_reference:r.id,p_reason:reason.value.trim(),p_live:live.map(u=>u.campaign_id)})}catch(e){if(!signal.aborted)await refresh().catch(()=>{});throw e}
   const left=await send(d.file_path,'DELETE',null,null,signal).then(()=>'',()=>' Its private file could not be deleted yet; delete it from the list below.');await refresh();
   return 'Reference removed.'+(d.taken_down?' '+d.taken_down+(d.taken_down===1?' campaign was':' campaigns were')+' taken down. Delete the public '+(d.taken_down===1?'file':'files')+' in Executive Command Center.':'')+left;
  })};row.append(form);return row;
@@ -189,15 +218,19 @@ $('select-all').onclick=()=>{chosen=new Set(page.ids);selection();say(chosen.siz
 $('tag-form').onsubmit=e=>{e.preventDefault();const ids=[...chosen],now=formValues(),before=saved.values,change=Object.fromEntries(Object.entries(now).filter(([k,v])=>v!==before[k]));if(!ids.length)return;
  if(!Object.keys(change).length)return say('Nothing to save.');
  if(ids.length>1&&change.subject==='amanda_alone'&&!confirm('Mark all '+ids.length+' photos as "Amanda alone"? Do this only if you looked at every one.'))return;
- perform(async()=>{links.refuse(...Object.values(change));const n=await rpc('tag',{p_ids:ids,p_tags:change});saved=null;await refresh();const left=stored(ids);
+ perform(async()=>{links.refuse(...Object.values(change));const body={p_ids:ids,p_tags:change},n=await rpc('tag',body).catch(e=>{
+  // The database refuses this change once, whichever photos are selected. The history records it.
+  if(!/^Confirm the change/.test(e.message))throw e;
+  if(!confirm(e.message.replace('Confirm the change: ','')+'. Mark as "Amanda alone" anyway? Look at '+(ids.length===1?'the photo':'every photo')+' again first: this allows its use as a likeness and in campaigns. The change is recorded with your account.'))throw Error('Nothing was changed.');
+  return rpc('tag',{...body,p_confirm:true})});saved=null;await refresh();const left=stored(ids);
  // Offered, never automatic: a picture of a child or of other people need not stay here to keep the record.
  if(['child','other_people'].includes(change.subject)&&left.length){offer(left,'You marked '+(change.subject==='child'?'a child':'other people')+'. Delete the stored '+(left.length===1?'picture':'pictures')+' of '+count(left.length,'photo','photos')+' now? The record and tags stay. '+spare(left));$('offer-text').focus()}
  return 'Saved on '+n+(n===1?' photo.':' photos.')})};
 $('offer-no').onclick=()=>{offer(null);$('tag-title').focus();say('The picture stays.')};
 $('offer-yes').onclick=()=>{const ids=offered.ids;perform(()=>remove(ids,true),'Stored picture deleted. The record and tags stay.').then(()=>$('tag-title').focus())};
 $('delete-preview').onclick=()=>{const ids=stored([...chosen]);if(!confirm('Delete the stored '+(ids.length===1?'picture':'pictures')+' of '+count(ids.length,'photo','photos')+'? The record and tags stay. '+spare(ids)))return;perform(()=>remove(ids,true),'Stored picture deleted. The record and tags stay.')};
-$('delete').onclick=()=>{const ids=[...chosen];if(!confirm('Permanently delete '+count(ids.length,'photo','photos')+' from this library, with the stored picture and all tags? '+spare(ids)+' Only a checksum, your account and the time are kept, so that a later import asks before bringing '+(ids.length===1?'it':'them')+' back.'))return;perform(()=>remove(ids,false),count(ids.length,'photo','photos')+' deleted.').then(()=>$('photos-title').focus())};
-$('finish').onclick=()=>perform(async()=>{const half=overview.deleting;for(const only of [false,true]){const ids=half.filter(d=>d.preview_only===only).map(d=>d.id);for(let n=0;n<ids.length;n+=500)await remove(ids.slice(n,n+500),only)}},'Deletion finished.').then(()=>$('photos-title').focus());
+$('delete').onclick=()=>{const ids=[...chosen];if(!confirm('Permanently delete '+count(ids.length,'photo','photos')+' from this library, with the stored picture and all tags? '+spare(ids)+' A checksum, your account and the time stay, so that a later import asks before bringing '+(ids.length===1?'it':'them')+' back. What else stays is written above the button.'))return;perform(()=>remove(ids,false),count(ids.length,'photo','photos')+' deleted.').then(()=>$('photos-title').focus())};
+$('finish').onclick=()=>perform(async()=>{for(const c of overview.copies)await send(c.path,'DELETE',null,null,stop.signal);if(!overview.deleting.length)await refresh();const half=overview.deleting;for(const only of [false,true]){const ids=half.filter(d=>d.preview_only===only).map(d=>d.id);for(let n=0;n<ids.length;n+=500)await remove(ids.slice(n,n+500),only)}},'Private files deleted.').then(()=>$('photos-title').focus());
 $('reject-form').onsubmit=e=>{e.preventDefault();const row=shown,note=e.currentTarget.elements.note.value.trim();perform(async()=>{links.refuse(note);await rpc('review',{p_id:row.id,p_status:'rejected',p_note:note});await refresh();return 'Set aside. The photo is kept privately.'})};
 $('promote-form').onsubmit=e=>{e.preventDefault();const row=shown,f=e.currentTarget;perform(async()=>{const text=await promote(row,f.elements.kind.value,f.elements.original.files[0]);f.reset();return text})};
 $('download').onclick=()=>{const row=shown;perform(async()=>{const blob=await original(row,null,stop.signal),u=URL.createObjectURL(blob),a=el('a');a.href=u;a.download=row.original_name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000)},'Downloaded.')};

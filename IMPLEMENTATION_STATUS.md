@@ -575,7 +575,9 @@ Outcome: an administrator can record private photos in batches, sort them, and t
 - NOT TESTED: live Supabase, Safari and iPhone, real HEIC photos, real iCloud ZIP files or ZIPs over 4 GB, PostgreSQL 17 (CI only), and independent QA of the library.
 - KNOWN LIMITS: checksums are made in the browser; "Amanda alone" is a person's statement; the refusal in Creative Production is only in the page, because a database rule would need a trigger that the released health check reports as STOP; earlier database backups still hold deleted records.
 - FOUND, not changed: the campaign pre-flight row "Bulk image intake is not installed" says PASS when this intake is installed, because it looks for other names (`database/executive_publication_preflight.sql`).
-- NEXT: independent QA, then the owner decides where originals are kept.
+- QA FIXES, stage 1, 2026-12-28, IMPLEMENTED and TESTED locally: planned copies are recorded and deleted with their photo; permission text no longer reaches the campaign history; both intake files stop after 3 seconds instead of holding visitors; a library fault no longer affects other files; older references, confirmation and history of marks, faster repeat filter, skipped file names.
+- STAGE 2, NOT DONE: Creative Production must refuse artwork unless `people_ok` is true, and must treat only a missing `rose_private_image_lookup` as "no library". Until then a photo marked as a child can still be imported there as artwork.
+- NEXT: stage 2, independent QA, then the owner decides where originals are kept.
 
 ## First campaign fixes — 2026-12-23 (branch claude/first-campaign-fixes)
 

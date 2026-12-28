@@ -17,7 +17,11 @@ HEIC: a preview needs a browser that can open the photo, which is Safari. Elsewh
 
 ## What makes a reference
 
-A person marks who is in the photo: Amanda alone, other people, a child, or unsure. Nothing is guessed. Only "Amanda alone" with written permission can become a reference, for a likeness or a pose, and the database checks this again when saving. Creative Production refuses a direct reference upload of a photo that is in the library, but that check is only in the page. The database cannot make it without a trigger on the released table `rose_exec_assets`, which the released health check (`executive_publication_verify.sql`) then reports as STOP. It also never sees the file: it could compare only size and type, which refuses an unrelated file by chance and misses a re-saved copy. Closing it properly belongs in a later campaign release, together with new check files.
+A person marks who is in the photo: Amanda alone, other people, a child, or unsure. Nothing is guessed. Only "Amanda alone" with written permission can become a reference, for a likeness or a pose, and the database checks this again when saving. Marking "Amanda alone" a photo that was ever marked a child or other people needs an extra confirmation. Every change of this mark is recorded with the account and time.
+
+Campaign artwork and image services: a photo that shows, or may show, a child must never be used. `rose_private_image_lookup` answers this for a checksum as `people_ok`, which is true only for "Amanda alone". Unmarked, unsure and deleted photos count as "may show a child". Callers must refuse unless it is true. NOT CONNECTED YET: Creative Production still checks only reference uploads.
+
+A reference is the unchanged original and may hold location data, except a HEIC photo or one over 10 MB, which becomes a clean JPEG copy. Its path is written down before it is sent, so a copy that is never saved is listed at the top of the page. An older reference made in Creative Production is listed for removal when the same file is marked here as a child, other people or unsure. Creative Production refuses a direct reference upload of a photo that is in the library, but that check is only in the page. The database cannot make it without a trigger on the released table `rose_exec_assets`, which the released health check (`executive_publication_verify.sql`) then reports as STOP. It also never sees the file: it could compare only size and type, which refuses an unrelated file by chance and misses a re-saved copy. Closing it properly belongs in a later campaign release, together with new check files.
 
 Removing a reference names the live campaigns that use it. After the administrator confirms, they are taken down in the same step. If another campaign has gone live since, nothing changes and the page shows it.
 
@@ -27,16 +31,29 @@ Removing a reference names the live campaigns that use it. After the administrat
 - "Delete only the picture" keeps the record and tags. The page offers it when a photo is marked "a child" or "other people". It is never automatic.
 - Files are deleted through the Storage API. If that stops half way, the page shows "Deletion not finished" with a button to continue, for any administrator.
 - What stays: the checksum, who deleted it and when. Batch lists keep their counts and show "Deleted photo" instead of the name. A later import shows the photo as "Deleted earlier" and brings it back only if a person chooses "Import again".
-- If the photo was once a reference, its asset record stays because finished artwork points to it, but the source and permission text is replaced. Artwork made with it is not deleted.
+- When the last photo of an import is deleted, the names of its duplicates and skipped files go too. "Remove file names" does it at any time.
+- If the photo was a reference, the campaign's review history keeps its reference number, file path and technical file details for good, never the permission text written in the library. For a reference made directly in Creative Production, the note typed there stays in that history. Artwork made with it is not deleted.
 - Database backups made before the deletion still hold the old record until they expire. Restoring one brings the record back, without the file.
 
 ## Applying the SQL
 
-After the campaign gate and release files, each whole and once: `database/private_image_intake.sql`, then `database/private_image_library.sql`. Neither changes a released table, function or rule. Take a backup first.
+After the campaign gate and release files, each whole and once: `database/private_image_intake.sql`, then `database/private_image_library.sql`. Neither changes a released table, function or rule. Take a backup first. If a file stops with "lock timeout", nothing was changed; run it again.
 
 Then run `database/executive_publication_verify.sql`. Expect no STOP, and REVIEW for each new `rose_private_image_*` function; confirm those once. Do not use the campaign pre-flight for this: its row "Bulk image intake is not installed" does not recognise these names.
 
 Undo in reverse: `private_image_library_rollback.sql`, then `private_image_intake_rollback.sql`. The first refuses while a reference is in use, or a deletion is unfinished, and all tags are lost. The second also loses the marks of deleted photos.
+
+## What an administrator can still do with direct calls
+
+The pages guide a careful person; they do not stop a signed-in administrator who calls the API directly. Such a person can:
+
+- upload any file to the reference store and register it as a reference or artwork, without the library knowing;
+- state a wrong checksum, size or name when importing, and store another file of the same size;
+- mark any photo "Amanda alone" and confirm it, which is recorded;
+- make a reference from a different file with the same size and type;
+- delete or remove without the page's questions, up to 500 photos in one call.
+
+Visitors and signed-in people who are not administrators can do none of this. An administrator cannot change the history of marks or the deletion marks, make a reference in the library from a photo not marked "Amanda alone", or delete the stored file of a kept photo without the record saying so.
 
 ## Tests
 
