@@ -60,7 +60,7 @@ for(const width of [390,1440]){
  // Ready and releasable are shown separately; a missing flag is never releasable.
  assert.match(await panel.innerText(),/Not releasable: not confirmed/);releasable=false;await reload();assert.match(await panel.innerText(),/Not releasable: still a draft in Shop Manager/);assert.equal(await badge.innerText(),'ready');
  blockers=['scheduled'];await reload();assert.match(await panel.innerText(),/scheduled for later/);releasable=true;blockers=[];await reload();assert.match(await panel.innerText(),/Releasable now/);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
- assert.deepEqual(reviews[0],{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,image_type:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note});
+ assert.deepEqual(reviews[0],{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,image_type:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note+' [No child is shown.]'});
  gate='review_outdated';await reload();assert.equal(await badge.innerText(),'unverified');assert.match(await panel.innerText(),/review again/);
  await panel.locator('summary').click();await panel.locator('textarea').fill(note);await panel.getByRole('button',{name:'Reject',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#status').textContent==='Campaign rejected.');await badgeIs('in progress');
  await campaign.locator('summary',{hasText:'Campaign tasks'}).click();assert.match(await page.locator('#campaigns').innerText(),/Save the ShopMy link/);assert.match(await page.locator('#campaigns').innerText(),/Full look/);

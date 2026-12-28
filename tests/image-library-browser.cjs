@@ -69,7 +69,9 @@ async function run(browser,width,shots){
  await page.locator('.batch',{hasText:'Synthetic shoot'}).locator('summary').click();await page.getByText('IMG_5.MOV · Video, not imported').waitFor();
  const card=name=>page.locator('.photo',{hasText:name}),pick=name=>card(name).locator('input').check(),none=async()=>{if(await page.locator('#select-none').isEnabled())await page.click('#select-none')};
  await card('first.png').scrollIntoViewIfNeeded();await card('first.png').locator('img').waitFor();await card('first.png').getByText('Also imported as first copy.png in Synthetic shoot, again.png in Second import').waitFor();
- await page.check('[data-filter=duplicate]');await page.getByText('1 to 1 of 1 photos').waitFor();await page.click('#filters button');await page.getByText('1 to 4 of 4 photos').waitFor();
+ // Folded on a phone, so that the photos come first.
+ const box=page.locator('#filter-box');assert.equal(await box.evaluate(d=>d.open),width>540);if(width<=540)await box.locator('summary').click();
+ await page.check('[data-filter=duplicate]');await page.getByText('1 to 1 of 1 photos').waitFor();assert.equal(await box.locator('summary').innerText(),'Filters (1 on)');await page.click('#filters button');await page.getByText('1 to 4 of 4 photos').waitFor();
  // Tags on several photos change only what is filled in.
  await page.click('#select-all');await page.fill('#tag-form [name=setting]','Studio');await page.fill('#tag-form [name=source]','https://www.icloud.com/sharedalbum/#B0SECRET');await page.click('#tag-form button');await status('Remove the private photo link');await page.fill('#tag-form [name=source]','Synthetic');await page.click('#tag-form button');await status('Saved on 4 photos.');
  assert.equal(q("select count(*) from rose_private_images where setting='Studio' and tag_source='Synthetic' and subject is null"),'4');assert(!s.log.some(l=>/SECRET/.test(l)));

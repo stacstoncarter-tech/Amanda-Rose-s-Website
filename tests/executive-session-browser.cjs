@@ -222,7 +222,7 @@ for(const width of [390,1440]){
  });
  check('Executive '+width+'px: the typed review survives a renewal, and is recorded by that administrator',at,async b=>{
   const page=await executive(b);for(const event of ['woken','notified']){const seen=page.waitForResponse(r=>r.url().includes('/shop_admins'));const r=await unseen(page,session(b,'one'),event,false,card+'textarea');assert.deepEqual([r.open,r.typed],[true,TYPED]);await seen}
-  assert.equal(await page.inputValue(card+'textarea'),TYPED);await approve(page).click();await says(page,'Campaign approved');assert.deepEqual(b.reviews.map(r=>[r.uid,r.p_decision,r.p_evidence]),[['one','approved',TYPED]]);
+  assert.equal(await page.inputValue(card+'textarea'),TYPED);await approve(page).click();await says(page,'Campaign approved');assert.deepEqual(b.reviews.map(r=>[r.uid,r.p_decision,r.p_evidence]),[['one','approved',TYPED+' [No child is shown.]']]);
  });
  check('Executive '+width+'px: an outage hides the page but the same administrator keeps the typed review',at,async b=>{
   const page=await executive(b);b.fault.user=503;await approve(page).click();await says(page,'session was kept');assert(!await page.locator('#workspace').isVisible());b.fault={};
