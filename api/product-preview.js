@@ -79,7 +79,7 @@ function readBody(res,signal){
   // The limit counts bytes after decompression. A longer page is cut off, never read further.
   const done=()=>end(resolve,Buffer.concat(chunks).subarray(0,LIMITS.bytes));
   signal.addEventListener('abort',aborted,{once:true});
-  res.on('error',e=>end(reject,e));res.on('aborted',()=>end(reject,Error('Connection closed early')));
+  res.on('error',e=>end(reject,e));res.on('close',()=>{if(!res.complete)end(reject,Error('Connection closed early'))});
   body.on('data',chunk=>{chunks.push(chunk);size+=chunk.length;if(size>=LIMITS.bytes)done()});
   body.on('end',done);
   if(body!==res){
@@ -149,7 +149,7 @@ export function scan(html){
   }
   if(!closed)break;
   at=i;
-  if(wantedTags.has(name)&&tags.length<20000)tags.push({name,attrs});
+  if((wantedTags.has(name)||attrs.itemprop==='price'&&attrs.content)&&tags.length<20000)tags.push({name,attrs});
   if(Object.hasOwn(rawTags,name)){
    const end=find(rawTags[name],at);if(!end)break;
    if(name==='script'&&/^\s*application\/ld\+json/i.test(attrs.type||''))scripts.push(html.slice(at,end.index));
@@ -161,7 +161,8 @@ export function scan(html){
 }
 const isObject=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const list=v=>[].concat(v??[]).filter(isObject);
-const types=v=>[].concat(v?.['@type']||[]).map(t=>String(t).split(/[/#:]/).pop().toLowerCase());
+const lastWord=v=>v.slice(-80).split(/[/#:]/).pop().trim().toLowerCase();
+const types=v=>[].concat(v?.['@type']||[]).slice(0,20).filter(t=>typeof t==='string').map(lastWord);
 // Some stores wrap the data in CDATA marks or leave raw line breaks inside texts.
 function parseData(script){
  try{return JSON.parse(script)}catch{}
@@ -182,7 +183,7 @@ function structured(scripts){
   if(t.includes('organization')||t.includes('brand'))organizations.push(v);
   walk(v['@graph'],depth+1);walk(v.mainEntity,depth+1);
  };
- for(const script of scripts){if(visited>5000)break;walk(parseData(script),0)}
+ for(const script of scripts){if(visited>5000)break;try{walk(parseData(script),0)}catch{}}
  return {products,groups,organizations};
 }
 function imageUrl(v,base,depth=0,tries={left:100}){
@@ -193,55 +194,119 @@ function imageUrl(v,base,depth=0,tries={left:100}){
  if(typeof v!=='string'||v.length>LIMITS.url||!v.trim())return '';
  return safeUrl(decode(v.trim()),base)?.href||'';
 }
-// A price counts only when amount and currency are both stated and there is no range.
+// PRICES. A price is taken only when it is plainly the one price a normal shopper pays for one new piece
+// now. Everything has to be recognised: an unknown field, type, condition or date, or two places that
+// disagree, means no price. An empty price is fine, a wrong one is not.
+class Unclear extends Error{}
+const unclear=why=>{throw new Unclear(why)};
+const WHY={several:'the page shows several prices',conflict:'different places on the page state different prices',dates:'it is not certain that the stated price applies today',special:'the stated price may only apply under certain conditions',amount:'the amount or the currency is not clearly stated',stock:'the page does not show the product as available now'};
+const given=v=>v!=null&&v!=='';
 // "1,299.00" is clear because both separators are there; "1,299" could mean two things.
 function exactPrice(price,currency){
- if(!['string','number'].includes(typeof price)||typeof currency!=='string')return null;
+ if(!['string','number'].includes(typeof price)||typeof currency!=='string')unclear(WHY.amount);
  price=String(price).slice(0,30).trim();currency=currency.slice(0,9).trim().toUpperCase();
  if(/^\d{1,3}(,\d{3})+\.\d{2}$/.test(price))price=price.replaceAll(',','');
  else if(/^\d{1,3}(\.\d{3})+,\d{2}$/.test(price))price=price.replaceAll('.','').replace(',','.');
- return /^\d{1,8}(\.\d{1,2})?$/.test(price)&&Number(price)>0&&/^[A-Z]{3}$/.test(currency)?{price,currency}:null;
+ if(!/^\d{1,8}(\.\d{1,2})?$/.test(price)||!(Number(price)>0)||!/^[A-Z]{3}$/.test(currency))unclear(WHY.amount);
+ return {price,currency};
 }
-const samePrice=(a,b)=>!!a&&!!b&&Number(a.price)===Number(b.price)&&a.currency===b.currency;
-const agreed=prices=>prices.length&&prices.every(p=>samePrice(p,prices[0]))?prices[0]:null;
-// Whether a stated period covers today: true, false, or null when it cannot be read. A plain date has
-// no time zone, so it is given a day of room on either side.
-function current(from,until){
- const moment=v=>{const t=typeof v==='string'&&v.length<60?Date.parse(v.trim()):NaN;return {t,room:Number.isFinite(t)&&!/\d[T ]\d/.test(v)?864e5:0}};
- const now=Date.now();
- if(from){const {t,room}=moment(from);if(!Number.isFinite(t))return null;if(t-room>now)return false}
- if(until){const {t,room}=moment(until);if(!Number.isFinite(t))return null;if(t+2*room<now)return false}
+const samePrice=(a,b)=>Number(a.price)===Number(b.price)&&a.currency===b.currency;
+function agreed(prices,why=WHY.several){
+ if(!prices.length)unclear(WHY.amount);
+ if(!prices.every(p=>samePrice(p,prices[0])))unclear(why);
+ return prices[0];
+}
+// The earliest and latest moment a date can mean. Without a zone it may be meant anywhere from UTC+14 to
+// UTC-12, and a plain date may mean the start or the end of that day.
+const HOUR=36e5;
+function moment(v){
+ const m=typeof v==='string'&&v.length<60&&/^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s?(?:(Z)|([+-])(\d\d):?(\d\d))?)?$/i.exec(v.trim());
+ if(!m)unclear(WHY.dates);
+ const [y,mo,d,h,mi,sec]=m.slice(1,7).map(x=>Number(x||0)),t=Date.UTC(y,mo-1,d,h,mi,sec),back=new Date(t);
+ if(back.getUTCFullYear()!==y||back.getUTCMonth()!==mo-1||back.getUTCDate()!==d||back.getUTCHours()!==h||back.getUTCMinutes()!==mi)unclear(WHY.dates);
+ if(m[7])return [t,t];
+ if(m[8]){const offset=(Number(m[9])*60+Number(m[10]))*6e4;if(offset>14*HOUR||Number(m[10])>59)unclear(WHY.dates);const exact=m[8]==='+'?t-offset:t+offset;return [exact,exact]}
+ return [t-14*HOUR,t+(m[4]?12:36)*HOUR];
+}
+// True or false only when certain.
+function current(starts,ends){
+ const now=Date.now(),from=starts.filter(given).map(moment),until=ends.filter(given).map(moment);
+ if(from.some(([first])=>first>now)||until.some(([,last])=>last<now))return false;
+ if(from.some(([,last])=>last>now)||until.some(([first])=>first<=now))unclear(WHY.dates);
  return true;
 }
+const onlyKnown=(o,known)=>{for(const key of Object.keys(o))if(!known.has(key)&&given(o[key]))unclear(WHY.special)};
+const word=v=>typeof v==='string'?lastWord(v).replace(/[^a-z]/g,''):'?';
+const single=(v,allowed,why)=>{if(given(v)&&!allowed.includes(word(v)))unclear(why)};
+const special=/\b(instal?lments?|payments? of|(per|a|each) (month|week)|monthly|subscri(be|ption)|members?('s)? (price|only)|(delivery|shipping|service) (fee|charge|cost|price)|deposit|rental|lease|bulk|wholesale|with code|coupon|student price)\b|^\W*(delivery|shipping|postage)\b/i;
+const available=['instock','onlineonly','limitedavailability','preorder','backorder','availablefororder','available'];
+const common=['@type','@id','@context','url','name','description','price','priceCurrency','priceType','validFrom','validThrough','eligibleQuantity','valueAddedTaxIncluded'];
+const specKeys=new Set(common),offerKeys=new Set([...common.filter(k=>k!=='priceType'),'priceSpecification','priceValidUntil','availabilityStarts','availabilityEnds','availability','itemCondition','businessFunction','seller','offeredBy','sku','mpn','gtin','gtin8','gtin12','gtin13','gtin14','productID','identifier','image','color','size','brand','itemOffered','shippingDetails','hasMerchantReturnPolicy','inventoryLevel','aggregateRating','review','lowPrice','highPrice','offerCount','offers']);
+function onePiece(o,currency){
+ const q=o.eligibleQuantity;
+ if(given(q)&&!(Number(isObject(q)?q.value??q.minValue:q)===1&&(!isObject(q)||Object.keys(q).every(k=>['@type','value','minValue'].includes(k)||k==='unitCode'&&['C62','EA','H87'].includes(q[k])))))unclear(WHY.special);
+ // Prices without tax are normal for shoppers in the United States and Canada only.
+ if(given(o.valueAddedTaxIncluded)&&!/^(.*\/)?true$/i.test(String(['string','boolean'].includes(typeof o.valueAddedTaxIncluded)?o.valueAddedTaxIncluded:'?').slice(-40))&&!['USD','CAD'].includes(currency))unclear(WHY.special);
+ if([o.name,o.description].some(t=>typeof t==='string'&&special.test(t.slice(0,2000))))unclear(WHY.special);
+}
 const most=500;
+const objects=v=>{const all=[].concat(v??[]);if(all.length>most)unclear(WHY.several);if(!all.every(isObject))unclear(WHY.amount);return all};
+// Prices next to the current one that a shopper does not pay for the product, or not without a membership.
+const usual=['listprice','strikethroughprice','msrp','srp','regularprice'];
 function offerPrice(o,currency,depth=0){
- if(depth>3)return null;
- currency=o.priceCurrency||currency;
- if(o.lowPrice!=null||o.highPrice!=null||types(o).includes('aggregateoffer')){
-  if(o.lowPrice!=null&&o.highPrice!=null)return agreed([exactPrice(o.lowPrice,currency),exactPrice(o.highPrice,currency)]);
-  const inner=list(o.offers);return o.lowPrice==null&&o.highPrice==null&&inner.length<=most?agreed(inner.map(x=>offerPrice(x,currency,depth+1))):null;
+ if(depth>3)unclear(WHY.several);
+ onlyKnown(o,offerKeys);
+ const type=types(o);if(given(o['@type'])&&(type.length!==1||!['offer','aggregateoffer'].includes(type[0])))unclear(WHY.special);
+ single(o.itemCondition,['newcondition','new'],WHY.special);single(o.businessFunction,['sell'],WHY.special);single(o.availability,available,WHY.stock);
+ if(!current([o.validFrom,o.availabilityStarts],[o.priceValidUntil,o.validThrough,o.availabilityEnds]))unclear(WHY.dates);
+ const unit=given(o.priceCurrency)?o.priceCurrency:currency,stated=[],above=[];
+ if(given(o.lowPrice)||given(o.highPrice)){
+  if(!given(o.lowPrice)||!given(o.highPrice))unclear(WHY.several);
+  stated.push(exactPrice(o.lowPrice,unit),exactPrice(o.highPrice,unit));
  }
- if(current(null,o.priceValidUntil)!==true)return null;
- const stated=o.price!=null&&o.price!=='',specs=list(o.priceSpecification);
- if(specs.length>most)return null;
- // Only a price without a type, or a sale price, is what a shopper pays now. List, crossed-out and
- // recommended prices are not; neither are member prices and prices per unit of measure.
- const plain=[],sale=[];
- for(const s of specs){
-  if(s.validForMemberTier||s.referenceQuantity)continue;
-  const type=s.priceType==null||s.priceType===''?'':String(s.priceType).slice(-60).split(/[/#:]/).pop().toLowerCase();
-  if(type&&type!=='saleprice')continue;
-  const valid=current(s.validFrom,s.validThrough);
-  if(valid===null)return null;
-  if(valid)(type?sale:plain).push(exactPrice(s.price,s.priceCurrency||currency));
+ for(const inner of objects(o.offers))stated.push(offerPrice(inner,unit,depth+1));
+ if(given(o.price))stated.push(exactPrice(o.price,unit));
+ for(const s of objects(o.priceSpecification)){
+  const kind=types(s);
+  if(given(s['@type'])&&kind.length!==1)unclear(WHY.special);
+  if(given(s.validForMemberTier)||given(s.referenceQuantity)||['deliverychargespecification','paymentchargespecification'].includes(kind[0]))continue;
+  if(kind.length&&!['pricespecification','unitpricespecification'].includes(kind[0]))unclear(WHY.special);
+  onlyKnown(s,specKeys);
+  const name=given(s.priceType)?word(s.priceType):'',own=given(s.priceCurrency)?s.priceCurrency:unit;
+  if(name&&name!=='saleprice'&&!usual.includes(name))unclear(WHY.special);
+  if(!current([s.validFrom],[s.validThrough]))continue;
+  const price=exactPrice(s.price,own);onePiece(s,price.currency);
+  (usual.includes(name)?above:stated).push(price);
  }
- if(sale.length)return agreed(sale);
- if(stated)plain.push(exactPrice(o.price,currency));
- return agreed(plain);
+ const price=agreed(stated);onePiece(o,price.currency);
+ if(above.some(p=>p.currency!==price.currency||Number(p.price)<Number(price.price)))unclear(WHY.conflict);
+ return price;
+}
+// Open Graph has its own words for a sale price and its period. Returns null when it states no price.
+function tagPrice(metas,marked){
+ const values=(...keys)=>['product:','og:'].flatMap(p=>keys.flatMap(k=>metas.get(p+k)||[])).map(v=>decode(v.slice(0,80)).trim());
+ const one=(...keys)=>{const all=[...new Set(values(...keys))];if(all.length>1)unclear(WHY.conflict);return all[0]};
+ const priced=[...metas.keys()].filter(k=>/^(product|og):.*price/.test(k));
+ if(!marked.length&&!priced.some(k=>/amount$/.test(k)&&!/original|standard/.test(k)))return null;
+ if(priced.some(k=>!/^(product|og):(price:(amount|currency|standard_amount)|(sale_price|original_price):(amount|currency)|sale_price_dates:(start|end))$/.test(k)))unclear(WHY.special);
+ single(one('condition'),['new','newcondition'],WHY.special);single(one('availability'),available,WHY.stock);
+ if(!current([],[one('expiration_time')]))unclear(WHY.dates);
+ const currency=one('price:currency'),amounts=values('price:amount'),sales=values('sale_price:amount');
+ const regular=amounts.length?agreed(amounts.map(v=>exactPrice(v,currency)),WHY.conflict):null;
+ let now=regular;
+ if(sales.length&&current([one('sale_price_dates:start')],[one('sale_price_dates:end')])){
+  now=agreed(sales.map(v=>exactPrice(v,one('sale_price:currency')??currency)),WHY.conflict);
+  if(regular&&(regular.currency!==now.currency||Number(now.price)>Number(regular.price)))unclear(WHY.conflict);
+ }
+ // Prices marked in the page itself carry their currency elsewhere, so only the amount is compared.
+ if(marked.length){const unit=now?.currency||'XXX',amount=agreed(marked.map(v=>exactPrice(decode(v.slice(0,80)),unit)),WHY.conflict);if(now&&!samePrice(now,amount))unclear(WHY.conflict);now||={price:amount.price,currency:''}}
+ if(!now)unclear(WHY.dates);
+ return now;
 }
 function logoFromTags(tags,base){
  let best={url:'',score:-1};
- for(const {attrs:a} of tags){
+ for(const {name,attrs:a} of tags){
+  if(!wantedTags.has(name))continue;
   const hint=[a.alt,a.class,a.id,a.property,a.name,a.itemprop].filter(Boolean).join(' ').toLowerCase();
   if(!/logo|wordmark/.test(hint)||(a.rel||'').includes('icon'))continue;
   const url=imageUrl(a.content||a.src||a['data-src']||a.href,base);
@@ -292,41 +357,44 @@ export function extract(html,page){
  const nameTag=meta('og:title','twitter:title');
  if(!product&&!meta('og:image','product:price:amount','og:price:amount')&&[title,decode(nameTag.slice(0,300))].some(t=>challenge.test(t)))fail('blocked','The store showed a security check instead of the product.'+MANUAL);
  const variants=group?list(group.hasVariant):[],picked=variants.filter(chosen),variant=picked.length===1?picked[0]:null;
- const currency=meta('product:price:currency','og:price:currency');
- // Open Graph may state a sale price next to the regular one. null means: stated, but not clearly.
- const metaPrices=()=>{
-  const all=(kind,unit)=>['product:','og:'].flatMap(p=>metas.get(p+kind)||[]).map(v=>exactPrice(decode(v.slice(0,60)),unit));
-  const regular=all('price:amount',currency),sale=all('sale_price:amount',meta('product:sale_price:currency','og:sale_price:currency')||currency);
-  if(!sale.length)return {regular:agreed(regular),now:agreed(regular)};
-  const price=agreed(sale),usual=regular.length?agreed(regular):price,valid=current(meta('product:sale_price_dates:start'),meta('product:sale_price_dates:end'));
-  if(valid===false)return {regular:usual,now:regular.length?usual:null};
-  const clear=valid&&price&&usual&&price.currency===usual.currency&&Number(price.price)<=Number(usual.price);
-  return {regular:usual,sale:true,now:clear?price:null};
+ const variantPrice=p=>{
+  const offers=objects(p.offers);
+  if(!wanted)return agreed(offers.map(o=>offerPrice(o,unit)));
+  const ids=offers.map(o=>typeof o.url==='string'?variantOf(o.url):null),mine=offers.filter((o,i)=>ids[i]===wanted);
+  if(!mine.length&&ids.some(Boolean))unclear(WHY.several);
+  return agreed((mine.length?mine:offers).map(o=>offerPrice(o,unit)));
  };
- const priceOf=p=>{
-  const offers=list(p.offers);if(offers.length>most)return null;
-  const ids=wanted?offers.map(o=>typeof o.url==='string'?variantOf(o.url):null):[],mine=offers.filter((o,i)=>ids[i]===wanted&&wanted);
-  if(wanted&&!mine.length&&ids.some(Boolean))return null;
-  return agreed((mine.length?mine:offers).map(o=>offerPrice(o,currency)));
+ const groupPrice=g=>{
+  const all=objects(g.hasVariant);if(!all.length)return variantPrice(g);
+  const mine=wanted?all.filter(chosen):all;if(!mine.length)unclear(WHY.several);
+  return agreed(mine.map(variantPrice));
  };
- let price=null;const tags_=metaPrices();
- if(variants.length){if((!wanted||picked.length)&&variants.length<=most)price=agreed((picked.length?picked:variants).map(priceOf))}
- else if(certain)price=list(certain.offers).length?priceOf(certain):tags_.now;
- else if(!product)price=tags_.now;
- // A sale price in the tags also corrects data that still carries the regular price; other conflicts stay open.
- if(price&&tags_.sale&&!samePrice(price,tags_.now))price=samePrice(price,tags_.regular)?tags_.now:null;
- if(tooMany)price=null;
+ // Every place that may speak about this product has to state the same price.
+ const about=p=>p===certain||p.url==null||here(p.url)&&!(wanted&&![null,wanted].includes(variantOf(p.url)));
+ const units=[...new Set(['product:price:currency','og:price:currency'].flatMap(k=>metas.get(k)||[]).map(v=>v.trim().toUpperCase()))],unit=units.length===1?units[0]:undefined;
+ let price=null,why='';
+ try{
+  if(product&&!certain)unclear(WHY.several);
+  const marked=tags.filter(t=>t.attrs.itemprop==='price'&&t.attrs.content?.trim()).slice(0,most).map(t=>t.attrs.content);
+  const sources=[...groups.filter(g=>about(g)&&(given(g.offers)||given(g.hasVariant))).map(g=>()=>groupPrice(g)),...products.filter(p=>about(p)&&given(p.offers)).map(p=>()=>variantPrice(p))];
+  const stated=sources.map(read=>read()),tagged=tagPrice(metas,marked);
+  // Tags alone do not say which of several variants they mean.
+  if(tagged&&!stated.length&&wanted)unclear(WHY.several);
+  if(tagged){if(stated.length&&!tagged.currency)tagged.currency=stated[0].currency;if(!tagged.currency)unclear(WHY.amount);stated.push(tagged)}
+  if(tooMany)unclear(WHY.several);
+  if(stated.length)price=agreed(stated,WHY.conflict);
+ }catch(e){why=e instanceof Unclear?e.message:WHY.special}
  const brandValue=[].concat(variant?.brand||product?.brand||[])[0];
  const brand=text(typeof brandValue==='string'?brandValue:brandValue?.name,100)||text(meta('product:brand','og:brand'),100);
  const warnings=[];
  if(product&&!certain)warnings.push('The store did not mark clearly which product this page is about. Check that these details describe the right one.');
- if(!price&&(variants.length||list(product?.offers).length||[...metas.keys()].some(k=>/^(product|og):(sale_)?price:amount$/.test(k))))warnings.push('The store does not state clearly which price applies now, so the price was left empty.');
+ if(why)warnings.push('No price was taken from the store because '+why+'. Check it at the store.');
  return {
   name:text(variant?.name,100)||text(product?.name,100)||text(nameTag,100),
   description:text(variant?.description,350)||text(product?.description,350)||text(meta('og:description','description'),350),
   image:imageUrl(variant?.image,page)||imageUrl(product?.image,page)||imageUrl(meta('og:image','og:image:secure_url'),page)||imageUrl(meta('twitter:image'),page),
   brand_logo:imageUrl(organizations.find(o=>o.logo)?.logo,page)||imageUrl(brandValue?.logo,page)||logoFromTags(tags,page),
-  brand,price:price?.price||'',currency:price?.currency||'',product_url:clean,warnings};
+  brand,price:price?.price||'',currency:price?.currency||'',product_url:clean,warnings,priceUnclear:!!why};
 }
 
 /* ---------- Who may ask ---------- */
@@ -380,9 +448,9 @@ export function createHandler({admin=requireAdmin,resolve=resolveAll,dial=addres
    found.image||=fallbackImage;
    const host=bareHost(url);
    if(!found.brand&&firstStores.some(d=>host===d||host.endsWith('.'+d)))found.brand=host;
-   const missing=Object.keys(labels).filter(k=>!found[k]),names=missing.map(k=>labels[k]);
-   const message=missing.length===5?'The page opened, but it does not state any product details.'+MANUAL:names.length?'Not found on the page: '+names.join(', ')+'. Add what you need by hand, or capture the product from your browser.':'All main details were found.';
-   return res.status(200).json({...found,url:url.href,missing,message,partial:!found.name||!found.image||!found.brand_logo});
+   const {priceUnclear,...details}=found,missing=Object.keys(labels).filter(k=>!found[k]),names=missing.filter(k=>k!=='price'||!priceUnclear).map(k=>labels[k]);
+   const message=names.length===5?'The page opened, but it does not state any product details.'+MANUAL:names.length?'Not found on the page: '+names.join(', ')+'. Add what you need by hand, or capture the product from your browser.':missing.length?'The other details were found.':'All main details were found.';
+   return res.status(200).json({...details,url:url.href,missing,message,partial:!found.name||!found.image||!found.brand_logo});
   }catch(e){
    const known=e instanceof PreviewError;
    return res.status(known?e.status:422).json({error:known?e.message:'This product link could not be read.'+MANUAL,code:known?e.code:'unreadable'});

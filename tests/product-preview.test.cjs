@@ -127,6 +127,7 @@ test('another unknown store: Open Graph only',async()=>{
  const {body:b}=await call('https://shop.store-fixture.com/item/7?ref=me');
  assert.deepEqual([b.name,b.image,b.description,b.price,b.currency,b.brand],['Lamp "Luna" – blue','https://shop.store-fixture.com/lamp.jpg?a=1&b=2','A > B','45.5','EUR','']);
  assert.deepEqual(b.missing,['brand']);assert.match(b.message,/Not found on the page: brand\./);
+ pages={'shop.store-fixture.com/item/7?ref=me':html('<meta property="og:title" content="L">'+metas({'price:amount':'9'}))};const again=(await call('https://shop.store-fixture.com/item/7?ref=me')).body;assert(again.missing.includes('price'));assert.doesNotMatch(again.message,/price/);assert.match(again.warnings[0],/^No price was taken .* currency is not clearly stated/);assert(!('priceUnclear' in again));
 });
 test('missing data is reported, never invented',async()=>{
  pages={'www.store-fixture.com/p':html('<title>Shop</title><div id=root></div>')};const {status,body:b}=await call('https://www.store-fixture.com/p');
@@ -137,10 +138,10 @@ test('prices: ranges, missing currency, zero, several currencies and formatted t
  for(const o of [{lowPrice:1,highPrice:2,priceCurrency:'USD'},{lowPrice:5,priceCurrency:'USD'},{price:'10'},{price:0,priceCurrency:'USD'},{price:'$10',priceCurrency:'USD'},{price:'1,299',priceCurrency:'USD'},[{price:1,priceCurrency:'USD'},{price:1,priceCurrency:'EUR'}],[{price:1,priceCurrency:'USD'},{price:2,priceCurrency:'USD'}],[]])assert.equal(price(o),'',JSON.stringify(o));
  assert.equal(price([{price:'19.90',priceCurrency:'usd'},{price:19.9,priceCurrency:'USD'}]),'19.90');
  assert.equal(price({priceSpecification:{price:'12.00',priceCurrency:'GBP'}}),'12.00');
- assert.equal(price({'@type':'AggregateOffer',offers:[{price:7,priceCurrency:'USD'}]}),'7');
+ assert.equal(price({'@type':'AggregateOffer',lowPrice:7,highPrice:7,priceCurrency:'USD'}),'7');assert.equal(price({'@type':'AggregateOffer',offers:[{price:7,priceCurrency:'USD'}]}),'7');
  const g=ld({'@type':'ProductGroup',name:'G',hasVariant:[{'@type':'Product',name:'Red',offers:{url:'?variant=1',price:1,priceCurrency:'USD'}},{'@type':'Product',name:'Blue',offers:{url:'?variant=2',price:2,priceCurrency:'USD'}}]});
  assert.deepEqual([at(g).name,at(g).price],['G','']);const blue=at(g,'https://www.store-fixture.com/products/p?variant=2');assert.deepEqual([blue.name,blue.price],['Blue','2']);assert.equal(at(g,'https://www.store-fixture.com/products/p?variant=9').price,'');
- const others=at(ld([{'@type':'Product',name:'Other A',url:'/products/a',offers:{price:1,priceCurrency:'USD'}},{'@type':'Product',name:'Other B',url:'/products/b'}]));assert.equal(others.price,'');assert.match(others.warnings[0],/which product/);
+ const others=at(ld([{'@type':'Product',name:'Other A',url:'/products/a',offers:{price:1,priceCurrency:'USD'}},{'@type':'Product',name:'Other B',url:'/products/b'}]));assert.equal(others.price,'');assert(others.warnings.some(w=>/which product/.test(w)));
  assert.equal(at(ld([{'@type':'Product',name:'Other',url:'/products/a'},{'@type':'Product',name:'Mine',url:'/products/p/'}])).name,'Mine');
 });
 test('page text is untrusted: no markup, only public https images, clean address stays on the store',()=>{
@@ -190,11 +191,39 @@ test('sale and list prices: the price that applies now, or none with a reason',(
  const o=(offers,extra='')=>{const x=at(extra+ld({'@type':'Product',name:'P',offers}));return [x.price,x.warnings.length]},spec=(price,type,more)=>({'@type':'UnitPriceSpecification',price,priceCurrency:'USD',...(type?{priceType:'https://schema.org/'+type}:{}),...more});
  for(const type of ['ListPrice','StrikethroughPrice','MSRP','RegularPrice'])assert.deepEqual(o({priceSpecification:spec(200,type)}),['',1],type);
  assert.deepEqual(o({priceSpecification:[spec(200,'ListPrice'),spec(150,'SalePrice')]}),['150',0]);assert.deepEqual(o({priceSpecification:[spec(200,'StrikethroughPrice'),spec(150)]}),['150',0]);
- assert.deepEqual(o({price:150,priceCurrency:'USD',priceSpecification:spec(200,'StrikethroughPrice')}),['150',0]);assert.deepEqual(o({price:200,priceCurrency:'USD',priceSpecification:[spec(200,'ListPrice'),spec(150,'SalePrice')]}),['150',0]);
+ assert.deepEqual(o({price:150,priceCurrency:'USD',priceSpecification:spec(200,'StrikethroughPrice')}),['150',0]);assert.deepEqual(o({price:200,priceCurrency:'USD',priceSpecification:[spec(200,'ListPrice'),spec(150,'SalePrice')]}),['',1]);
  assert.deepEqual(o({priceSpecification:[spec(200),spec(150,'SalePrice',{validThrough:day(-3)})]}),['200',0]);assert.deepEqual(o({priceSpecification:spec(150,'SalePrice',{validFrom:day(3)})}),['',1]);
  assert.deepEqual(o({priceSpecification:[spec(200),spec(120,'',{validForMemberTier:{name:'Gold'}})]}),['200',0]);assert.deepEqual(o({price:200,priceCurrency:'USD',priceSpecification:spec(150)}),['',1]);
- assert.deepEqual(o({price:200,priceCurrency:'USD',priceValidUntil:'2020-01-01'}),['',1]);assert.deepEqual(o({price:200,priceCurrency:'USD',priceValidUntil:day(0).slice(0,10)}),['200',0]);
- const offer={price:200,priceCurrency:'USD'};assert.deepEqual(o(offer,metas(sale)),['150',0]);assert.deepEqual(o({...offer,price:150},metas(sale)),['150',0]);assert.deepEqual(o({...offer,price:180},metas(sale)),['',1]);
+ assert.deepEqual(o({price:200,priceCurrency:'USD',priceValidUntil:'2020-01-01'}),['',1]);assert.deepEqual(o({price:200,priceCurrency:'USD',priceValidUntil:day(0).slice(0,10)}),['',1]);
+ const offer={price:200,priceCurrency:'USD'};assert.deepEqual(o(offer,metas(sale)),['',1]);assert.deepEqual(o({...offer,price:150},metas(sale)),['150',0]);assert.deepEqual(o({...offer,price:180},metas(sale)),['',1]);
+});
+test('price rule: dates count only when certain in every time zone',t=>{
+ t.mock.method(Date,'now',()=>Date.UTC(2026,11,28,12));
+ const tag=(start,end)=>at('<meta property="og:title" content="P">'+metas({'price:amount':'200','price:currency':'USD','sale_price:amount':'150',...(start?{'sale_price_dates:start':start}:{}),...(end?{'sale_price_dates:end':end}:{})})).price;
+ for(const [start,end,want] of [['2026-12-29','',''],['','2026-12-27',''],['','2026-12-28',''],['2026-12-28','',''],['2026-12-26','2026-12-31','150'],['2026-12-31','','200'],['','2026-12-25','200'],
+  ['2026-12-28T11:00','',''],['2026-12-28T13:00','',''],['','2026-12-28T13:00:00',''],['','2026-12-28 11:00',''],['2026-12-27T23:00','2026-12-29T03:00','150'],['','2026-12-27T23:00','200'],
+  ['2026-12-28T11:59:00Z','2026-12-28T12:01:00Z','150'],['','2026-12-28T13:00:00+02:00','200'],['','2026-12-28T07:00-0800','150'],['12/01/2026','',''],['2026-02-30','',''],['','2026-12-31T10:00+99:00','']])assert.equal(tag(start,end),want,start+' to '+end);
+ const o=x=>at(ld({'@type':'Product',name:'P',offers:{price:150,priceCurrency:'USD',...x}})).price;
+ assert.equal(o({validFrom:'2026-12-01',availabilityStarts:'2026-12-01',priceValidUntil:'2027-12-31',validThrough:'2027-01-31',availabilityEnds:'2027-01-31T00:00:00Z'}),'150');
+ for(const k of ['validThrough','availabilityEnds','priceValidUntil'])for(const v of ['2026-12-01','2026-12-28','2026-12-28T11:00:00Z','later',5])assert.equal(o({[k]:v}),'',k+v);
+ for(const k of ['validFrom','availabilityStarts'])for(const v of ['2026-12-31','2026-12-28','2026-12-28T13:00:00Z'])assert.equal(o({[k]:v}),'',k+v);
+ const low={'@type':'AggregateOffer',price:undefined,lowPrice:150,highPrice:150};assert.equal(o(low),'150');assert.equal(o({...low,priceValidUntil:'2026-12-01'}),'');
+});
+test('price rule: only the plain price of one new piece, and all places must agree',()=>{
+ const get=(offers,extra='',more={})=>{const x=at(extra+ld({'@type':'Product',name:'P',offers,...more}));assert.equal(x.price==='',x.warnings.length>0);return x.price},plain={'@type':'Offer',price:200,priceCurrency:'USD'};
+ const ordinary={...plain,url:'https://www.store-fixture.com/products/p',sku:'1',availability:'https://schema.org/InStock',itemCondition:'http://schema.org/NewCondition',seller:{name:'S'},shippingDetails:{},hasMerchantReturnPolicy:{},priceSpecification:{'@type':'UnitPriceSpecification',price:200,priceCurrency:'USD',valueAddedTaxIncluded:'false'},eligibleQuantity:{value:1,unitCode:'C62'}};
+ assert.equal(get(ordinary),'200');assert.equal(get({...plain,priceSpecification:{'@type':'DeliveryChargeSpecification',price:5,priceCurrency:'USD'}}),'200');
+ for(const x of [{eligibleQuantity:{minValue:10}},{eligibleQuantity:{value:1,unitCode:'KGM'}},{validForMemberTier:{name:'Gold'}},{eligibleCustomerType:'Business'},{eligibleDuration:'P1M'},{addOn:{}},{somethingNew:1},{itemCondition:'https://schema.org/UsedCondition'},{itemCondition:'unheard'},{availability:'https://schema.org/OutOfStock'},{availability:{}},{businessFunction:'http://purl.org/goodrelations/v1#LeaseOut'},{'@type':'Demand'},{'@type':{}},{name:'4 payments of USD 50'},{name:'Shipping'},{description:'50.00 per month'},{valueAddedTaxIncluded:false,priceCurrency:'EUR'},{priceType:'x'}])assert.equal(get({...plain,...x}),'',JSON.stringify(x));
+ for(const x of [{'@type':'DeliveryChargeSpecification'},{'@type':'CompoundPriceSpecification'},{billingDuration:4},{priceComponentType:'https://schema.org/Installment'},{name:'Monthly'},{eligibleQuantity:{minValue:10}},{priceType:'NewKind'},{minPrice:1},{validForMemberTier:{}}])assert.equal(get({priceSpecification:{price:150,priceCurrency:'USD',...x}}),'',JSON.stringify(x));
+ const tags=metas({'price:amount':'150','price:currency':'USD'});assert.equal(get(plain,tags),'');assert.equal(get({...plain,price:150},tags),'150');assert.equal(get(plain,'<span itemprop="price" content="150">'),'');assert.equal(get(plain,'<meta itemprop=price content=200.00>'),'200');
+ assert.equal(get(plain,ld({'@type':'Product',name:'P',offers:{...plain,price:150}})),'');assert.equal(get([plain,'https://x.y/']),'');
+ for(const o of [{'availability':'oos'},{'condition':'used'},{'pretax_price:amount':'140'},{'price:amount':'160'}])assert.equal(get({...plain,price:150},tags+metas(o)),'',JSON.stringify(o));
+ assert.equal(at(tags,'https://www.store-fixture.com/products/p?variant=3').price,'');
+});
+test('odd types skip their block, not the import',()=>{
+ const odd=['{"@type":{"toString":1},"name":"X"}','{"@type":[{"toString":null}],"name":"X"}','{"@type":'+'['.repeat(20000)+']'.repeat(20000)+',"name":"X"}'];
+ for(const x of odd){const o=at(script(x)+ld({'@type':'Product',name:'Good',offers:{price:5,priceCurrency:'USD'}}));assert.deepEqual([o.name,o.price],['Good','5'])}
+ for(const x of odd)assert.equal(at(script('{"@type":"Product","name":"Good","offers":'+x+'}')).name,'Good');
 });
 test('page data written loosely is still read',()=>{
  const body='{"@type":"schema:Product","name":"Loose\n dress","offers":{"price":"1,299.00","priceCurrency":"USD"}}';
