@@ -1,6 +1,7 @@
 // Website publication end to end in the browser: what visitors see, and what an administrator can do.
 // WRITE_BASELINE=<rose-shopping.js from 47d59a8> regenerates the fixture that ordinary pages must equal.
-const {launch,isApi,fileList,assetRows}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {intoPng}=require('./image-fixtures.cjs');
+const {launch,isApi,fileList,assetRows,variant}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.webp':'image/webp','.png':'image/png'},fixture=path.join(__dirname,'fixtures','product-page-47d59a8.html');
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const PID='123e4567-e89b-12d3-a456-426614174000',CID='123e4567-e89b-12d3-a456-426614174001',FP='f'.repeat(64),LINK='https://go.shopmy.us/p/TEST-FIXTURE',RETAILER='https://retailer.example/dress?variant=1';
@@ -49,6 +50,7 @@ async function visitors(width){
  assert.deepEqual([await buy.getAttribute('href'),await buy.getAttribute('rel'),await buy.getAttribute('target'),await buy.textContent()],[LINK,'sponsored noopener noreferrer','_blank','Shop at QA Brand →']);
  assert.match(await page.locator('#shop-disclosure').textContent(),/Affiliate link: Amanda may earn a commission/);assert.equal(await buy.getAttribute('aria-describedby'),'shop-disclosure');
  const [note,button]=[await page.locator('#shop-disclosure').boundingBox(),await buy.boundingBox()];assert(button.y>note.y&&button.y-(note.y+note.height)<30,'disclosure is not next to the button');
+ await page.locator('.map-campaign:not(.is-loading)').waitFor();
  assert.match(await page.locator('.map-campaign figcaption').textContent(),/AI-generated image.*not a real photo of Amanda.*does not mean she has used/);
  assert.equal(await page.locator('.map-campaign figure img').evaluate(async i=>{await i.decode();return i.src}),'https://project.supabase.invalid/storage/v1/object/public/rose-campaign-public/'+good.artwork);
  assert.equal(await page.locator('.map-campaign>img').getAttribute('src'),product.image,'the retailer photo stays');
@@ -60,7 +62,7 @@ async function visitors(width){
  // A corrected type changes the label of an open page too; an unknown one ends the campaign.
  const show=()=>page.evaluate(()=>[document.querySelector('.map-campaign figcaption').textContent,document.querySelector('.map-campaign figure img').alt]);
  assert.deepEqual(await show(),['AI-generated image, for illustration only. It is not a real photo of Amanda and does not mean she has used this product.','AI-generated illustration for QA Blazer Dress']);
- for(const [type,label,alt] of [['photo','Campaign photo.','Campaign photo for QA Blazer Dress'],['layout','Campaign image made from a photo.','Campaign image for QA Blazer Dress']]){v.state.answer={...good,image_type:type};await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.waitForFunction(l=>document.querySelector('.map-campaign figcaption')?.textContent===l,label);assert.deepEqual(await show(),[label,alt]);assert(!/\bAI\b|generated|Amanda|uses?\b|loves?/i.test(label+alt));assert.match(await page.locator('#shop-disclosure').textContent(),/^Affiliate link: Amanda may earn a commission if you buy through this button, at no additional cost to you\. It opens through ShopMy\.$/)}
+ for(const [type,label,alt] of [['photo','Campaign photo.','Campaign photo for QA Blazer Dress'],['layout','Campaign image made from a photo.','Campaign image for QA Blazer Dress']]){v.state.answer={...good,image_type:type};await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.waitForFunction(l=>document.querySelector('.map-campaign:not(.is-loading) figcaption')?.textContent===l,label);assert.deepEqual(await show(),[label,alt]);assert(!/\bAI\b|generated|Amanda|uses?\b|loves?/i.test(label+alt));assert.match(await page.locator('#shop-disclosure').textContent(),/^Affiliate link: Amanda may earn a commission if you buy through this button, at no additional cost to you\. It opens through ShopMy\.$/)}
  // The campaign ends while the page is open in the background.
  const back=()=>page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
  v.state.answer=null;await back();await page.locator('.map-campaign').waitFor({state:'detached'});await page.locator('#shopping-app .map-tile').first().waitFor();assert.equal(await dom(page),baseline);assert.deepEqual(v.errors,[]);await v.context.close();
@@ -70,13 +72,13 @@ async function visitors(width){
 async function elsewhere(){
  const context=await browser.newContext(),calls=[];await context.route(isApi,r=>{calls.push(new URL(r.request().url()).pathname);return r.fulfill({status:200,headers:cors,contentType:'application/json',body:'[]'})});
  for(const name of ['index.html','shop.html','brand.html?brand=qa','product.html?id=not-an-id']){const page=await context.newPage();await page.goto(base+name);await page.waitForTimeout(400);await page.close()}
- assert(calls.length>3);assert.deepEqual(calls.filter(c=>/campaign/.test(c)),[]);await context.close();pass('homepage, listings and invalid product addresses never ask for a campaign');
+ assert(calls.length>3);assert.deepEqual(calls.filter(c=>/campaign/.test(c)),[]);await context.close();pass('pages without products, and invalid product addresses, never ask for a campaign');
 }
 
 // ---------- Administrator ----------
 async function admin(width,over={}){
  const context=await browser.newContext({viewport:{width,height:900}});
- const b={installed:true,releasable:true,file:png,live:null,plan:null,objects:new Map(),log:[],fail:{},lapsed:false,n:0,refs:{'likeness.png':Buffer.from('another photo')},...over};
+ const b={installed:true,releasable:true,file:png,live:null,plan:null,objects:new Map(),log:[],fail:{},lapsed:false,n:0,refs:{'likeness.png':variant(png,'another photo')},...over};
  const file=()=>[...b.objects.keys()].filter(k=>k!==b.live?.path&&k!==b.plan?.path);
  const publication=()=>!b.installed?{available:false,owner_decisions:['public_artwork_hosting']}:{channel:'website',social:'not_built',state:b.live?(b.lapsed?'lapsed':'live'):b.plan?'preparing':'none',available:b.releasable&&!(b.live&&!b.lapsed),release_id:(b.live||b.plan)?.id||null,public_path:(b.live||b.plan)?.path||null,published_at:b.live?'2026-12-22T12:00:00Z':null};
  const plan=()=>b.plan||={id:'release-'+(++b.n),path:String(b.n).repeat(64)+'.png'};
@@ -91,7 +93,7 @@ async function admin(width,over={}){
   if(name==='rose_exec_tasks')return send([{campaign_id:CID,kind:'distribution',status:b.live?'done':'blocked',reason:b.live?'Published to the website only. Social posting is not built.':'Requires verified website/social publishing adapters',output:{}}]);
   if(name==='rose_exec_publication_queue')return send([{campaign_id:CID,ready:true,approved:true,releasable:b.releasable,release_blockers:b.releasable?[]:['not_published'],state:'ready',fingerprint:FP,missing:[],review:null,preview:{product_id:PID,name:product.name,retailer_url:RETAILER,affiliate_url:LINK,caption:'Synthetic caption',image_type:'photo',artwork_path:'campaigns/'+CID+'/art.png'},publication:publication()}]);
   if(name==='rose_exec_release_problems'){if(!b.installed)return send({code:'PGRST202',message:'Could not find the function'},404);if(body().p_after)return send({files:[{path:'9'.repeat(64)+'.png',release_id:'old',product:'Older Coat',reason:'lapsed'}],next:null});return send({files:file().map(path=>({path,release_id:null,product:product.name,reason:'ended'})),next:b.more||null})}
-  if(name==='rose_exec_assets')return answer(assetRows([{id:'art',kind:'campaign_image',object_path:'campaigns/'+CID+'/art.png',reference_id:'ref'},{id:'ref',kind:'likeness',object_path:'references/likeness.png'}],new URL(req.url())));
+  if(name==='rose_exec_assets')return answer(assetRows([{id:'art',kind:'campaign_image',object_path:'campaigns/'+CID+'/art.png',reference_id:'ref',image_type:'photo',...b.art},{id:'ref',kind:'likeness',object_path:'references/likeness.png'}],new URL(req.url())));
   if(p.endsWith('/object/list/rose-executive-assets')){b.listed=body();return answer(b.list||fileList(Object.entries(b.refs).map(([k,v])=>['references/'+k,v])))}
   if(p.includes('/authenticated/rose-executive-assets/references/')){b.log.push('compared');return b.unreadable?send({message:'boom'},500):route.fulfill({contentType:'image/png',headers:cors,body:b.refs[name]})}
   if(p.includes('/authenticated/rose-executive-assets/'))return route.fulfill({contentType:'image/png',headers:cors,body:b.file});
@@ -127,9 +129,10 @@ async function administrator(width){
  pass(width+'px admin: publish once on a double click with identical bytes, then take down and delete');
 
  for(const [what,extra] of [['location data',chunk('eXIf','GPS')],['a prompt',chunk('tEXt','parameters\0private prompt')]]){
-  b=await admin(width,{file:Buffer.concat([png.subarray(0,33),extra,png.subarray(33)])});await b.press('Publish to website');await b.says('Not published. This file contains');
+  b=await admin(width,{file:Buffer.concat([png.subarray(0,33),extra,png.subarray(33)])});await b.press('Publish to website');await b.says('Not published. This picture carries hidden details');
+  assert.equal(await b.page.locator('#status a',{hasText:'Make a clean copy'}).getAttribute('href'),'executive-creative.html#artwork='+CID);
   assert.deepEqual([b.count('rose_exec_release_prepare'),b.count('POST')],[0,0],what);
-  await b.page.locator('summary',{hasText:'Review exact'}).click();await b.press('Load private artwork');await b.page.locator('.review .note',{hasText:'cannot be made public'}).waitFor();await b.end();
+  await b.page.locator('summary',{hasText:'Review exact'}).click();await b.page.locator('.review .note',{hasText:'cannot be made public'}).waitFor();assert.equal(await b.page.locator('.review .note a').getAttribute('href'),'executive-creative.html#artwork='+CID);assert(await b.page.getByRole('button',{name:'Approve campaign'}).isDisabled(),'a review that cannot lead to publishing');await b.end();
  }
  b=await admin(width,{file:png.subarray(0,png.length-5)});await b.press('Publish to website');await b.says('damaged or incomplete');assert.equal(b.count('rose_exec_release_prepare'),0);await b.end();
  pass(width+'px admin: files with metadata or damage are refused before anything is reserved, and flagged during review');
@@ -150,16 +153,20 @@ async function administrator(width){
  pass(width+'px admin: undeleted, lapsed and replaced files are shown and removed');
 
  // The private reference photo is never published, and neither is artwork that could not be compared with it.
- const twin=Buffer.from(png);twin[twin.length-1]^=1;
- for(const [what,over,says] of [['the likeness',{refs:{'likeness.png':png}},'identical to a private reference photo'],['a second reference',{refs:{'likeness.png':twin,'pose.png':png}},'identical to a private reference photo'],
+ const twin=variant(png,'twin');
+ b=await admin(width,{art:{source_note:'My photo, use agreed [Clean copy. Removed: content credentials. The file says it was made or changed with AI.]'}});await b.press('Publish to website');await b.says('said it was made or changed with AI');assert.equal(b.count('rose_exec_release_prepare'),0);await b.end();
+ b=await admin(width,{art:{image_type:'ai',source_note:'Synthetic [Clean copy. The file says it was made or changed with AI.]'}});await b.press('Publish to website');await b.says('Published to the website');await b.end();
+ for(const [what,over,says] of [['the likeness',{refs:{'likeness.png':png}},'same picture as a private reference photo'],['a second reference',{refs:{'likeness.png':twin,'pose.png':png}},'same picture as a private reference photo'],
   ['a failed list',{fail:{'rose-executive-assets':['offline']}},'could not be compared'],['a refused list',{fail:{'rose-executive-assets':[{message:'no',status:403}]}},'could not be compared'],['an empty list',{refs:{}},'could not be compared'],['a malformed list',{list:{}},'could not be compared'],
-  ['a missing asset record',{fail:{rose_exec_assets:[{message:'no',status:500}]}},'could not be compared'],['an unreadable reference',{refs:{'likeness.png':twin},unreadable:true},'could not be compared']]){
+  ['a missing asset record',{fail:{rose_exec_assets:[null,{message:'no',status:500}]}},'could not be compared'],['an unreadable reference',{refs:{'likeness.png':twin},unreadable:true},'could not be compared']]){
   b=await admin(width,over);await b.press('Publish to website');await b.says(says);assert.deepEqual([b.count('rose_exec_release_prepare'),b.count('POST'),b.objects.size],[0,0,0],what);if(what==='the likeness')await shot(b.page,'admin-reference-'+width);await b.end()}
- // Nothing is downloaded unless a reference has exactly the same size; then the bytes decide.
- b=await admin(width);await b.page.locator('summary',{hasText:'Review exact'}).click();assert.match(await b.page.locator('form.review').innerText(),/must not be the private reference photo.*not one that was cropped, resized or exported again/);await shot(b.page,'admin-review-'+width);
- await b.press('Publish to website');await b.says('Published to the website');assert.equal(b.count('compared'),0);assert.equal(b.count('rose-executive-assets'),1);assert.equal(b.listed.prefix,'references');await b.end();
+ // A private photo with camera data, and the clean copy of it as artwork.
+ {const photo=intoPng(png,chunk('eXIf','GPS'));for(const refs of [{'likeness.png':photo},{'likeness.png':twin,'pose.png':Buffer.concat([png,Buffer.from('trailing')])}]){b=await admin(width,{refs});await b.press('Publish to website');await b.says('same picture as a private reference photo');assert.equal(b.count('rose_exec_release_prepare'),0);await b.end()}}
+ // Each reference is loaded once.
+ b=await admin(width);await b.page.locator('summary',{hasText:'Review exact'}).click();assert.match(await b.page.locator('form.review').innerText(),/must not be the private reference photo.*does not recognize a cropped, edited or recolored copy/);await shot(b.page,'admin-review-'+width);
+ await b.press('Publish to website');await b.says('Published to the website');assert.equal(b.count('compared'),1);assert.equal(b.count('rose-executive-assets'),1);assert.equal(b.listed.prefix,'references');await b.end();
  b=await admin(width,{refs:{'likeness.png':twin,'pose.png':twin}});await b.press('Publish to website');await b.says('Published to the website');assert.equal(b.count('compared'),2);await b.end();
- pass(width+'px admin: an exact copy of any private reference, or artwork that cannot be compared, is refused before anything is reserved');
+ pass(width+'px admin: the same picture as any private reference, also without its hidden data, or artwork that cannot be compared, is refused before anything is reserved');
 
  b=await admin(width,{installed:false});assert.match(await b.panel.innerText(),/not installed yet/);assert.equal(await b.page.getByRole('button',{name:/Publish to website|Take down/}).count(),0);assert.match(await b.page.locator('#website-status').textContent(),/Not installed/);await b.end();
  b=await admin(width,{releasable:false});assert.match(await b.panel.innerText(),/once the product is releasable/);assert.equal(await b.page.getByRole('button',{name:'Publish to website'}).count(),0);await b.end();

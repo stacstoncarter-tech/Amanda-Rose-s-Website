@@ -5,49 +5,14 @@
 # PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres bash tests/db/rehearsal-failures.sh
 set -uo pipefail
 source "$(dirname "$0")/rehearsal-lib.sh"
-split(){ python3 - "$1" "$2" <<'PY'
-import re,sys
-src=open(sys.argv[1]).read(); out=[]; cur=''; i=0; tag=None
-while i<len(src):
-    if tag:
-        j=src.index(tag,i); cur+=src[i:j+len(tag)]; i=j+len(tag); tag=None; continue
-    if src.startswith('--',i): j=src.find('\n',i); j=len(src) if j<0 else j; i=j; continue
-    if src[i]=="'": j=i+1
-    if src[i]=="'":
-        while True:
-            j=src.index("'",j)
-            if src[j:j+2]=="''": j+=2; continue
-            break
-        cur+=src[i:j+1]; i=j+1; continue
-    m=re.match(r'\$[a-z_]*\$',src[i:])
-    if m: cur+=m[0]; i+=len(m[0]); tag=m[0]; continue
-    cur+=src[i]
-    if src[i]==';': out.append(cur.strip()); cur=''
-    i+=1
-assert not cur.strip(),cur
-assert out[0].lower()=='begin;' and out[-1].lower()=='commit;'
-for n,s in enumerate(out[1:-1],1): open('%s.%03d'%(sys.argv[2],n),'w').write(s+'\n')
-print(len(out)-2)
-PY
-}
 old=${pre}_old; gated=${pre}_gated; new=${pre}_new; ungated=${pre}_ungated
 make "$old"; base "$old" $CORE $LEDGER; confirm "$old"; psql -X -q -U postgres -d "$old" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1; pause "$old"
 make "$gated" "$old"; own "$gated" -f $GATE; make "$new" "$gated"; own "$new" -f $REL; make "$ungated" "$new"; own "$ungated" -f $UNREL
-declare -A S; for x in "$old" "$gated" "$new" "$ungated"; do S[$x]=$(shape "$x"); done
+for x in "$old" "$gated" "$new" "$ungated"; do S[$x]=$(shape "$x"); done
 # Can a visitor or an ordinary account reach something that this release creates and later closes?
 OPEN="select (select count(*) from pg_proc p where p.pronamespace='public'::regnamespace and p.prosecdef and p.proname<>'rose_public_campaign' and p.proname like 'rose_exec_%' and has_function_privilege('anon',p.oid,'execute'))
  +(select count(*) from pg_class c where c.oid in (to_regclass('public.rose_exec_reviews'),to_regclass('public.rose_exec_releases'),to_regclass('public.rose_exec_worker_failures')) and not c.relrowsecurity and has_table_privilege('anon',c.oid,'select'))"
 
-# file, database before, wanted database after, label, check that must stop on a partial state
-try(){ local f=$1 from=$2 to=$3 label=$4 n k g x t; t="$tmp/$(basename "$f")"; n=$(split "$f" "$t"); x=${pre}_x; make "$x" "$from"; g=$(sum_ "$x"); local moved=0 killed=0
- for k in $(seq "$n"); do
-  { echo 'begin;'; for j in $(seq "$k"); do cat "$t.$(printf %03d "$j")"; done; } >"$t.part"
-  own "$x" -c "$(cat "$t.part") select 1/0; commit;" >/dev/null 2>&1 && moved=$((moved+1))
-  own "$x" -c "$(cat "$t.part") select pg_terminate_backend(pg_backend_pid()); commit;" >/dev/null 2>&1 && killed=$((killed+1))
- done
- same "$label: error after each of $n statements, then a lost connection after each, changes nothing" "$moved/$killed/$(shape "$x")/$(sum_ "$x")" "0/0/${S[$from]}/$g"
- editor "$x" "$f" >/dev/null 2>&1; same "$label: the retry then completes" "$(shape "$x")" "${S[$to]}"; drop "$x"
-}
 # One statement at a time without begin and commit. After each: is anything open, does the worker still run,
 # is it noticed, and does running the whole file afterwards repair it?
 bare(){ local f=$1 from=$2 to=$3 label=$4 n k x y t open=0 idle=0 missed=0 wrong=0 first=''; t="$tmp/$(basename "$f")"; n=$(split "$f" "$t"); x=${pre}_x; y=${pre}_y; make "$x" "$from"; resume "$x"

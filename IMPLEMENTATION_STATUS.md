@@ -581,9 +581,112 @@ Outcome: an administrator can record private photos in batches, sort them, and t
 
 ## First campaign fixes — 2026-12-23 (branch claude/first-campaign-fixes)
 
-Found by acceptance testing of the released version. No database change.
+Found by acceptance testing of the released version. This first part changes no database; the second part below does.
 
 - IMPLEMENTED: Shop Manager records today's date when a price or currency changes; before, the new price kept the old date and shoppers saw it. Creative Production no longer asks for an untrue statement when the image is a product photo without Amanda, and it asks about permission to use the image. Artwork with location, camera or other hidden data is refused at import; before, only publishing refused it, after the review.
 - TESTED locally, synthetic data: the Shop Manager form, and the Creative Production, single reference, links, session, publishing and image type browser suites at 390 and 1440 px, and all Node tests. Test pictures with bytes after the image were replaced by clean ones.
 - DEPLOYED: no. Independent QA pending.
 - FOUND, not changed: if the campaign photo is also the shop picture, shoppers see it twice. A ShopMy link to another product is accepted, so a person must open it. Saving an unchanged price keeps its earlier date.
+
+### Second part — 2026-12-24: artwork that stays "blocked", product-only pictures, corrections, sideways scrolling
+
+Cause of "blocked", reproduced with the released pages and SQL and the live recurring schedule fix:
+
+1. **Missing next step and unclear reason; the block itself was right.** Importing only stores a picture. It still has to be opened and attached, but the page kept saying "Requires likeness and artwork". After attaching, the worker marks the waiting review "blocked" although only the ShopMy link or the combined review, on another page, is outstanding.
+2. **Real defect.** Saving accepted a note of 20 characters including repeated spaces; the publication check counts readable text. Such a campaign said "Ready for the combined review" while the check said the evidence was missing, and the note could not be corrected.
+
+- IMPLEMENTED: both pages say per campaign what is missing and what to do next. The person importing chooses "No person is shown" or "Amanda is shown"; someone else is refused. The answer is stored, shown and confirmed in the review, and part of the approval. Only "no person" works without a likeness reference; artwork without an answer keeps the earlier rule. Administrators can correct the note, image type, people and reference of artwork, and disable a reference for new use. Nothing is deleted, the old value is logged, a live campaign is named before it would leave the website, and old views are refused. New files: `database/executive_artwork_people*.sql` (update, pre-flight, verify, rollback) and `rose-executive-next.js`. Long text wraps, and fields are 16 px, on Creative Production, Command Center and Shop Manager. "Ready for the combined review" is shown only when the database says a review is possible; an expired or withdrawn product and an unanswered check are named instead (found by independent QA).
+- TESTED locally, synthetic data, PostgreSQL 16 with the Supabase stub and Chromium: `tests/db/artwork-people.sh` (over live-like data, failure at every statement, rollback, races, broken rules noticed), `tests/db/artwork-pages.sh` (real pages on real SQL before and after the update, 390 and 1440 px), `tests/executive-layout-browser.cjs` (70 measurements at 320, 375, 390, 414, 768, 1024 and 1440 px; before the change, up to 2977 px wide on a phone), and the existing suites.
+- DEPLOYED: no. No migration has been applied to production. Order and steps: EXECUTIVE_PUBLICATION_RUNBOOK.md, "Artwork update".
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not on a preview or a phone.
+- NOT TESTED: Safari and a real iPhone (WebKit is not installed here), hosted Supabase. Whether the answer about people is true: a person must check that.
+- Independent QA pending.
+
+## Clean copy of finished artwork — 2026-12-24 (branch claude/artwork-publication-derivative)
+
+Cause: the check before publishing was right that the files carried more than the picture, though its words are broader than what it can know (any editing block is called "IPTC or Photoshop"). Nothing on the site removed that data, so people had to export by hand, and an exporting program may write such data again. The check itself is unchanged and stays the last line. This is read from the source and reproduced with synthetic files; the files from the report were not inspected.
+
+- IMPLEMENTED: `rose-image-prepare.js` makes a clean, upright, full-size copy when finished artwork is chosen, and verifies it (nothing hidden, decodes, same size, looks the same). JPEG, PNG and WebP keep their picture data untouched unless they must be turned or are too large. Only the copy is saved; the person's file is not changed. The kinds of removed data, never values, follow the private source note. A file that says it was made or changed with AI can only be recorded as AI, also in later corrections, in a clean copy, and at publishing.
+- IMPLEMENTED: `rose-executive-reference.js` compares what pictures look like instead of their bytes, at import and at publishing, so a private photo is found without its hidden data, turned, resized or saved again. Any failure refuses.
+- IMPLEMENTED: "Make a clean copy" for artwork saved earlier, linked from the refusal in Command Center. The old record, file and answers stay; the copy must be looked at, attached and reviewed. Attaching other artwork to a live campaign names that campaign first. The free text when attaching is optional; the ticked statement is what is recorded. No SQL change.
+- TESTED locally, synthetic data, Chromium, PostgreSQL 16 with the Supabase stub: `tests/image-prepare.test.cjs`, `tests/image-prepare-browser.cjs`, `tests/db/artwork-clean.cjs` (real pages on real SQL, 390 and 1440 px, started by `tests/db/artwork-pages.sh`), and the existing suites with private photos that are now real, different pictures.
+- DEPLOYED: no.
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not on a preview or a phone.
+- NOT TESTED: Safari, a real iPhone, real HEIC files (an AVIF file stands in), partial downloads from hosted Storage (without them whole files are loaded).
+- LIMITS: this runs in the browser; the database does not enforce it. A cropped or edited private photo is not found, so the reviewer remains the real safeguard. No AI mark proves nothing, so the question stays. Compressed content credentials are removed but not read. HDR brightness data is lost. A very large sideways photo may be saved smaller where the browser limits drawing. Reference photos are still stored exactly as chosen.
+
+### After the first QA round — 2026-12-24
+
+- IMPLEMENTED: once the comparison has failed, found something or been stopped, nothing else starts and no progress replaces the message. A private photo whose file has another size than listed, or cannot be opened, is refused, named by its note and date, with a remedy that works; disabling it does not help.
+- IMPLEMENTED: new artwork is also compared with saved AI artwork of every campaign, at import, when an image type is corrected, and at publishing. A match is recorded as AI. When only a person had said so, correcting the first record frees the second. Damaged AI artwork is named, noted in the record and skipped, because one lost draft must not stop all work.
+- IMPLEMENTED: only digital source types, generator settings and names in fields that programs fill in fix the answer to AI. A name elsewhere only selects it. Content credentials without a readable answer are mentioned and nothing is selected. More generators are known (Gemini, Grok, Ideogram, Leonardo, FLUX, "Edited with Google AI", "AI-generated").
+- IMPLEMENTED: a private photo is also found after its colour profile was lost. Pictures whose camera data announces another display size are prepared. Data behind the end of a colour profile is removed.
+- FOUND AND FIXED: the browser sometimes declines to decode a good large picture (`decode()` on GitHub's Chromium, 19 megapixels). The page then made a needlessly small copy or called the picture damaged. It now checks such a picture a second way. A picture that is drawn empty is an error, never "another picture".
+- FOUND AND FIXED: when a chosen picture was ready, the answers below its note moved by about one row, so a tap at that moment could choose another answer. They cannot be pressed until the picture is ready.
+- IMPLEMENTED: plainer words for the ShopMy link; corrections are folded below "Attach"; the review picture loads when the review is opened, and Approve stays off until it is shown.
+- TESTED locally as above, with a test for each item, at 390 and 1440 px.
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 px with synthetic pictures. Not on a preview or a phone.
+- LIMITS: the comparison with AI artwork finds the same picture, not a cropped or edited one. A real photo that differs from its AI-edited version only in tiny details is treated as the same picture and recorded as AI.
+
+### After the second QA round — 2026-12-24
+
+- FOUND AND FIXED: two records of the same picture that were AI only because people said so refused each other's correction for ever. FOUND AND FIXED: a real photo could be locked as AI because of the file of a different, similar picture.
+- IMPLEMENTED: when artwork looks like saved AI artwork, a person sees both pictures side by side and answers "Same picture" or "Different pictures", at import, in corrections and at publishing. "Different" keeps the own answer, is written into the private note with the record it was compared with, ends an approval, is shown in the combined review, and is not asked again for that pair. "Same" as a file that said AI stays AI. "Same" where only people said AI corrects all these records after one question that names live campaigns. No answer changes nothing. Private photos have no such way out.
+- IMPLEMENTED: a saved AI file whose size differs from Storage's list, or that is not in the list, counts as unreadable. A failed second look at a picture is an error, never "another picture". Publishing asks about AI artwork that could not be compared before anything is public.
+- TESTED locally, synthetic data, Chromium, PostgreSQL 16 with the Supabase stub: both ways into the deadlock, two administrators, lost replies, with and without the artwork database update, on the real pages and real SQL at 390 and 1440 px (`tests/db/artwork-clean.cjs`), and the existing suites.
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. Not on a preview or a phone.
+- LIMITS: without `database/executive_artwork_people.sql` a saved note cannot be changed, so "Different pictures" can only be recorded at import; the page says so. Records of one picture are corrected one after another, not in one database step; if it stops halfway, it says where, and saving again finishes it.
+- KNOWN, not changed in this round: the list of generator names is not complete, so other AI programs may go unnoticed; pictures whose camera data announces a display size with another shape may not be compared well; about 100 saved pictures of the same shape make the comparison slow.
+- Independent QA pending.
+
+## Campaign picture first on the storefront — 2026-12-25 (branch claude/storefront-campaign-image)
+
+- IMPLEMENTED: `rose-campaign-image.js` is the one place that asks `rose_public_campaign`, loads the picture and knows the labels. The homepage finds, all shop cards and the product page use it. The retailer picture shows at once; the campaign picture and its label take exactly its place only after the picture has loaded, and leave together. Card links are unchanged and carry no affiliate link. No SQL change; the saved retailer picture is never changed.
+- IMPLEMENTED: only cards near the screen are asked about, at most three at once, once per product per page view. A shown campaign is asked about again when the shopper comes back to the page. Any failure means the retailer picture.
+- IMPLEMENTED: product page: the campaign picture has a fixed 4:5 frame, so nothing moves; the retailer picture stands there until it has loaded and is then the second picture. A lookup that takes 1.5 seconds longer than the product itself shows the ordinary page first (before: up to 4 seconds without any page); see the follow-up below.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px: `tests/storefront-campaign-browser.cjs` and the existing browser and unit suites. Ordinary pages stay identical to the earlier fixture.
+- DEPLOYED: no.
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not with the real campaign, on a preview or a phone.
+- NOT TESTED: Safari, a real iPhone, hosted Supabase, screen reader software.
+- LIMITS: a page that stays open in front is not asked again until the shopper leaves and returns. Cards without a retailer picture stay without a picture. On cards the campaign picture is smaller than the retailer picture, because the label needs room. The full-size file is loaded for a card.
+- Independent QA pending.
+
+### After the first QA round — 2026-12-25
+
+- FOUND AND FIXED: a campaign answer that came more than 1.5 seconds after the product was ignored for that visit, so a slow phone lost the ShopMy link and disclosure. The lookup now has the same 4 seconds as before, and a late answer changes picture, label, link and disclosure in one step. The picture and label use the exact place of the retailer photo, which is then not shown a second time. The disclosure goes above the button when the button is still below the screen, otherwise directly under it, so the button never moves in view. Under the button it must be fully inside the visible part of the screen (toolbars and zoom counted); if not, the page stays the ordinary one until the shopper scrolls or the size changes and it fits. On a screen too small, or with text too large, for button and disclosure together, it stays ordinary. FOUND by QA and fixed: at 390x664 and similar sizes the ShopMy link could appear with its disclosure just below the screen. Nothing changes during a press or within 0.4 seconds of a press, key or scroll, nor while the button is above the screen.
+- As before this branch: a broken campaign picture gives the ordinary page with the retailer link and no disclosure; a picture that hangs keeps the ShopMy link and disclosure. Now the retailer photo is shown meanwhile. For a late answer the page waits up to 4 seconds for the picture first.
+- FOUND AND FIXED: a card that comes back after searching, filtering or paging is asked about again when its answer is older than a minute.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`; answers after 2.5 and 3.8 seconds also compared with the script of main (`MAIN_SHOPPING=<file>`, not part of the GitHub run).
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: as above.
+
+## Short tag on campaign pictures of cards — 2026-12-26 (branch claude/campaign-image-tag)
+
+- IMPLEMENTED: on the homepage and all shop cards the text under the campaign picture is replaced by a tag in its lower left corner: "AI-generated" or "Edited image". A real campaign photo has no tag on cards. The product page keeps its full wording for every type. Picture and tag still appear and leave together; an unknown type shows no campaign picture.
+- IMPLEMENTED: the picture has the whole box of the retailer picture. It is never cropped; a soft, blurred copy of the same picture fills the space beside it instead of empty bands.
+- For screen readers the description says "AI-generated illustration for …", so the AI tag is not read a second time; "Edited image" is read.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`: three types, light, dark and busy pictures, portrait, square and landscape, text twice as large, broken pictures.
+- DEPLOYED: no. (The storefront pictures above went live with main 80dcfe1, as reported by the coordinator.)
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real campaign picture, screen reader software.
+
+## Campaign picture for products without a retailer picture — 2026-12-27 (branch claude/campaign-image-no-photo)
+
+- FOUND AND FIXED: a card without a retailer picture was never asked about, so its live campaign picture did not show. Such cards (picture missing, empty, or refused by the address check) now stay exactly as before until an approved live campaign picture has loaded. Then picture and tag appear in the same box a picture card has. When the campaign ends, the card returns to its form without a picture.
+- IMPLEMENTED: nothing moves under the shopper. Below the screen the picture is placed at once; these cards are asked about 900 px ahead, others 300 px. Otherwise the card waits until nothing was pressed, typed, scrolled or pointed at for 0.4 seconds. If its top is above the screen, the page is scrolled by the same amount, so what is on the screen stays. A card fully on the screen grows downwards once: 252 px on a phone; on a wide screen the page grows only when no card in that row has a picture.
+- IMPLEMENTED: a card that comes back within a minute after searching or paging has its picture from the start.
+- IMPLEMENTED: product page without a retailer picture: the campaign picture is first only when it is loaded within 1.5 seconds after the product. Otherwise the ordinary page shows, and picture, label, link and disclosure are added in one step: beside the text on a wide screen, under the button on a phone. No empty frame.
+- A retailer picture that does not load is replaced by the campaign picture on cards, and is not shown beside it on the product page. After a late answer on a phone it stays where it was, and the campaign picture is under the button.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` and all existing page suites.
+- DEPLOYED: no. (The tag above went live with main b4d5d90, as reported by the coordinator.)
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
+
+## Cards keep their size on the screen — 2026-12-27 (branch claude/campaign-image-reserved-space)
+
+Replaces how the section above handled movement. That version was merged but never live; on a slow connection a visible card grew by 252 px.
+
+- IMPLEMENTED: a list that contains products without a usable retailer picture waits at most 1 second for the campaign answers of only those products before it is shown. Lists without such products do not wait. With a valid campaign the card has the box of a picture card from the start: plain, empty and silent. The picture and its tag fade in together.
+- IMPLEMENTED: a card on the screen never changes its size. A picture that fails, or a campaign that ends, leaves an empty box; it is taken away once the card is more than 300 px below the screen, or on the next visit. An answer after the second only changes cards more than 300 px below the screen. Cards above the screen are left alone, so the page never has to scroll by itself and nothing waits for the mouse.
+- IMPLEMENTED: when such a list is opened with the back button, the page returns to the place where it was left, unless the shopper has already pressed or scrolled. The live version often misses it, because the browser follows other content while the list loads.
+- IMPLEMENTED: the product page without a retailer picture no longer waits for the picture. The frame is reserved at once, as on the live version; a picture that fails gives the ordinary page.
+- TESTED locally, synthetic data, Chromium, 320, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` records every frame and allows no visible card or link to move by more than 1 px, for answers after 0, 0.1, 0.5, 1.5, 3 seconds and never. Compared with b4d5d90 for delay and back button (`LIVE_DIR=<folder>`, not part of the GitHub run).
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
+- KNOWN, not changed: on the homepage the banners above the finds load on their own and can move the whole section, as on the live version.

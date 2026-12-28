@@ -46,7 +46,9 @@ select pg_temp.run('M6 client privileges on review sequence',$t$do $x$ declare r
 end $x$$t$);
 select pg_temp.run('M7 whitespace is not evidence',$t$do $x$ declare c uuid:=pg_temp.make('m7'); w text; ok boolean; begin
  foreach w in array array[repeat(E'\n\t',15),repeat(U&'\00A0\200B',15)] loop ok:=false; begin perform pg_temp.review(c,'approved',w); exception when raise_exception then ok:=true; end; perform pg_temp.want(ok,'blank review accepted'); end loop;
- perform public.rose_exec_attach_affiliate(c,'https://go.shopmy.us/p/TEST-FIXTURE',repeat(E'\n\t',15)); perform pg_temp.want(public.rose_exec_publication_status(c)->>'fingerprint' is null,'blank attribution is reviewable');
+ -- Refused when saved (executive_artwork_people.sql) or, before that file, saved but never reviewable.
+ ok:=false; begin perform public.rose_exec_attach_affiliate(c,'https://go.shopmy.us/p/TEST-FIXTURE',repeat(E'\n\t',15)); exception when raise_exception then ok:=true; end;
+ perform pg_temp.want(ok or public.rose_exec_publication_status(c)->>'fingerprint' is null,'blank attribution is reviewable');
 end $x$$t$);
 select pg_temp.run('M8 one damaged campaign does not break others',$t$do $x$ declare c uuid:=pg_temp.make('m8a'); d uuid:=pg_temp.make('m8b'); q jsonb; begin
  perform pg_temp.review(c); perform pg_temp.review(d); update public.rose_exec_campaigns set status='queued',product=product||'{"source_updated_at":"garbage"}' where id=d;

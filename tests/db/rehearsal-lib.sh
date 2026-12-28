@@ -6,6 +6,8 @@ unset PGSERVICE PGSERVICEFILE PGHOSTADDR PGDATABASE; export PGHOST="${PGHOST:-12
 GATE=database/executive_publication_gate.sql; REL=database/executive_publication_release.sql
 UNGATE=database/executive_publication_gate_rollback.sql; UNREL=database/executive_publication_release_rollback.sql
 PRE=database/executive_publication_preflight.sql; POST=database/executive_publication_verify.sql
+PEOPLE=database/executive_artwork_people.sql; UNPEOPLE=database/executive_artwork_people_rollback.sql
+PEOPLEPRE=database/executive_artwork_people_preflight.sql; PEOPLEPOST=database/executive_artwork_people_verify.sql
 pre="rose_exec_test_$$"; dbs=(); fails=0; passes=0; tmp=$(mktemp -d)
 cleanup(){ wait; for d in "${dbs[@]}"; do dropdb --if-exists --force "$d"; done; rm -rf "$tmp"; }
 trap cleanup EXIT
@@ -50,7 +52,7 @@ create or replace function rehearsal.diff(a text,b text) returns setof text lang
  select line||' x'||count(*) from (
   select coalesce(o.tbl,n.tbl)||case when o.pk is null then ' ADDED' when n.pk is null then ' REMOVED' else ' CHANGED '||(select string_agg(k,',' order by k collate \"C\") from jsonb_object_keys(o.row||n.row) k where o.row->>k is distinct from n.row->>k) end as line
   from (select * from rehearsal.snap where step=a) o full join (select * from rehearsal.snap where step=b) n on n.tbl=o.tbl and n.pk=o.pk
-  where o.row is distinct from (n.row-coalesce((select array_agg(k) from unnest(array['gate_checked_at','image_type']) k where o.row is not null and not o.row ? k and n.row->>k is null),'{}'))) x group by line order by line collate \"C\" \$f\$;"
+  where o.row is distinct from (n.row-coalesce((select array_agg(k) from unnest(array['gate_checked_at','image_type','people','disabled_at','disabled_by']) k where o.row is not null and not o.row ? k and n.row->>k is null),'{}'))) x group by line order by line collate \"C\" \$f\$;"
 snap(){ su_ "$1" -c "select rehearsal.take('$2')" >/dev/null; }
 diff_(){ su_ "$1" -c "select rehearsal.diff('$2','$3')"; }
 sum_(){ snap "$1" now; su_ "$1" -c "select md5(string_agg(tbl||n||sum,'' order by tbl)) from rehearsal.sums where step='now'"; }
@@ -77,3 +79,40 @@ CORE='admin_catalog scalable_catalog scalable_catalog_readonly catalog_stored_se
 LEDGER='executive_operations_ledger executive_operations_checkpoint executive_operations_scoped_claim'
 pause(){ own "$1" -c "update public.rose_exec_settings set paused=true where id=true"; }
 resume(){ own "$1" -c "update public.rose_exec_settings set paused=false where id=true"; }
+# One file per statement, without begin and commit. Prints how many.
+split(){ python3 - "$1" "$2" <<'PY'
+import re,sys
+src=open(sys.argv[1]).read(); out=[]; cur=''; i=0; tag=None
+while i<len(src):
+    if tag:
+        j=src.index(tag,i); cur+=src[i:j+len(tag)]; i=j+len(tag); tag=None; continue
+    if src.startswith('--',i): j=src.find('\n',i); j=len(src) if j<0 else j; i=j; continue
+    if src[i]=="'": j=i+1
+    if src[i]=="'":
+        while True:
+            j=src.index("'",j)
+            if src[j:j+2]=="''": j+=2; continue
+            break
+        cur+=src[i:j+1]; i=j+1; continue
+    m=re.match(r'\$[a-z_]*\$',src[i:])
+    if m: cur+=m[0]; i+=len(m[0]); tag=m[0]; continue
+    cur+=src[i]
+    if src[i]==';': out.append(cur.strip()); cur=''
+    i+=1
+assert not cur.strip(),cur
+assert out[0].lower()=='begin;' and out[-1].lower()=='commit;'
+for n,s in enumerate(out[1:-1],1): open('%s.%03d'%(sys.argv[2],n),'w').write(s+'\n')
+print(len(out)-2)
+PY
+}
+declare -A S # shape of each named database
+# file, database before, wanted database after, label, check that must stop on a partial state
+try(){ local f=$1 from=$2 to=$3 label=$4 n k g x t; t="$tmp/$(basename "$f")"; n=$(split "$f" "$t"); x=${pre}_x; make "$x" "$from"; g=$(sum_ "$x"); local moved=0 killed=0
+ for k in $(seq "$n"); do
+  { echo 'begin;'; for j in $(seq "$k"); do cat "$t.$(printf %03d "$j")"; done; } >"$t.part"
+  own "$x" -c "$(cat "$t.part") select 1/0; commit;" >/dev/null 2>&1 && moved=$((moved+1))
+  own "$x" -c "$(cat "$t.part") select pg_terminate_backend(pg_backend_pid()); commit;" >/dev/null 2>&1 && killed=$((killed+1))
+ done
+ same "$label: error after each of $n statements, then a lost connection after each, changes nothing" "$moved/$killed/$(shape "$x")/$(sum_ "$x")" "0/0/${S[$from]}/$g"
+ editor "$x" "$f" >/dev/null 2>&1; same "$label: the retry then completes" "$(shape "$x")" "${S[$to]}"; drop "$x"
+}
