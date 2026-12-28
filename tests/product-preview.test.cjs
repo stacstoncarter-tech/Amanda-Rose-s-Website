@@ -1,0 +1,161 @@
+// The preview function against a local TLS server and a made-up resolver. Nothing leaves this machine:
+// every checked public address is dialled on 127.0.0.1 instead, and the dialled address is recorded.
+const {test,before,after}=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),https=require('node:https'),zlib=require('node:zlib'),{execFileSync}=require('node:child_process'),{pathToFileURL}=require('node:url');
+const root=path.join(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'preview-'));
+const PUBLIC='93.184.215.14',PUBLIC2='151.101.1.195',V6='2606:2800:21f:cb07:6820:80da:af6b:8b2c';
+let api,ca,server,pages={},seen=[],dialled=[];
+const html=(body,headers={},status=200)=>(req,res)=>{res.writeHead(status,{'content-type':'text/html; charset=utf-8',...headers});res.end(body)};
+const go=(to,status=302)=>(req,res)=>{res.writeHead(status,{location:to});res.end()};
+before(async()=>{
+ fs.copyFileSync(path.join(root,'api/product-preview.js'),path.join(dir,'preview.mjs'));
+ api=await import(pathToFileURL(path.join(dir,'preview.mjs')));
+ const names=['*.store-fixture.com','store-fixture.com','www.anthropologie.com','www.fashionnova.com','www.ae.com','amzn.to','www.amazon.com'].map(n=>'DNS:'+n).join(',');
+ execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN=Fixture','-addext','subjectAltName='+names,'-keyout',dir+'/key.pem','-out',dir+'/cert.pem'],{stdio:'ignore'});
+ ca=fs.readFileSync(dir+'/cert.pem');
+ server=https.createServer({key:fs.readFileSync(dir+'/key.pem'),cert:ca},(req,res)=>{seen.push({host:req.headers.host,url:req.url,headers:req.headers,sni:req.socket.servername});(pages[req.headers.host+req.url]||html('missing',{},404))(req,res)});
+ server.on('tlsClientError',()=>{});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+});
+after(()=>{server.closeAllConnections();server.close();fs.rmSync(dir,{recursive:true,force:true})});
+async function call(url,{dns={},limits,admin=async()=>'admin',method='POST',headers={},handler}={}){
+ seen=[];dialled=[];const lookups=[];
+ handler||=api.createHandler({admin,limits,ca,dial:address=>{dialled.push(address);return {host:'127.0.0.1',port:server.address().port}},resolve:async host=>{lookups.push(host);const a=dns[host];if(a==='none')throw Error('ENOTFOUND');return typeof a==='function'?a():a||[PUBLIC]}});
+ const out={lookups};
+ const res={setHeader(){},status(s){out.status=s;return this},json(b){out.body=b;return out}};
+ await handler({method,body:{url},headers},res);return out;
+}
+const refused=(r,code,status)=>{assert.equal(r.body.code,code);assert.equal(r.status,status||422);assert(r.body.error.length>20)};
+const ld=o=>'<script type="application/ld+json">'+JSON.stringify(o)+'</script>';
+
+test('address rules: only public unicast passes',()=>{
+ for(const a of [PUBLIC,PUBLIC2,'8.8.8.8','172.15.0.1','172.32.0.1','100.63.0.1','100.128.0.1',V6,'2a00:1450::1'])assert(api.publicAddress(a),a);
+ for(const a of ['0.0.0.0','10.1.2.3','100.64.0.1','127.0.0.1','127.9.9.9','169.254.169.254','168.63.129.16','172.16.0.1','172.31.255.255','192.0.0.170','192.0.2.1','192.88.99.1','192.168.1.1','198.18.0.1','198.19.255.255','198.51.100.1','203.0.113.1','224.0.0.1','239.1.1.1','240.0.0.1','255.255.255.255',
+  '::','::1','::ffff:8.8.8.8','::ffff:127.0.0.1','::8.8.8.8','64:ff9b::a9fe:a9fe','64:ff9b:1::1','100::1','2001::1','2001:20::1','2001:db8::1','2002:7f00:1::','3fff::1','5f00::1','fc00::1','fd00:ec2::254','fe80::1','fe80::1%eth0','fec0::1','ff02::1','','localhost','1.2.3'])assert(!api.publicAddress(a),a);
+});
+test('link rules: odd notations, ports, user names and local names are refused before any lookup',async()=>{
+ for(const u of ['http://www.store-fixture.com/p','ftp://www.store-fixture.com/','https://www.store-fixture.com:8443/','https://u:p@www.store-fixture.com/','https://u@www.store-fixture.com/','https://93.184.215.14/','https://2130706433/','https://0x7f.1/','https://0177.0.0.1/','https://127.1/','https://１２７.0.0.1/','https://127。0。0。1/','https://[::1]/','https://[::ffff:127.0.0.1]/','https://localhost/','https://localhost./','https://intranet/','https://db.internal/','https://printer.local/','https://a.localhost/','https://router.home.arpa/','https://www.store-fixture.com./','javascript:alert(1)','not a link','','https://www.store-fixture.com/'+'a'.repeat(5000)]){
+  const r=await call(u);refused(r,'invalid_url',400);assert.deepEqual(r.lookups,[],u);assert.deepEqual(dialled,[],u);
+ }
+});
+test('DNS: private, mixed, mapped, empty and failing answers never connect',async()=>{
+ for(const a of [['10.0.0.1'],['127.0.0.1'],[PUBLIC,'169.254.169.254'],[PUBLIC,'::1'],['::ffff:10.0.0.1'],['64:ff9b::7f00:1'],[V6,'fd00::1']]){const r=await call('https://www.store-fixture.com/p',{dns:{'www.store-fixture.com':a}});refused(r,'unsafe',400);assert.deepEqual(dialled,[]);assert.equal(seen.length,0)}
+ for(const a of ['none',()=>[]])refused(await call('https://www.store-fixture.com/p',{dns:{'www.store-fixture.com':a}}),'not_found');
+});
+test('rebinding: one lookup per request, and the connection goes to exactly that checked address',async()=>{
+ pages={'www.store-fixture.com/p':html(ld({'@type':'Product',name:'Pinned'}))};let n=0;
+ const r=await call('https://www.store-fixture.com/p',{dns:{'www.store-fixture.com':()=>n++?['127.0.0.1']:[PUBLIC2]}});
+ assert.equal(r.body.name,'Pinned');assert.equal(n,1);assert.deepEqual(dialled,[PUBLIC2]);assert.equal(seen[0].sni,'www.store-fixture.com');
+ const again=await call('https://www.store-fixture.com/p',{dns:{'www.store-fixture.com':[V6]}});assert.equal(again.status,200);assert.deepEqual(dialled,[V6]);
+});
+test('the real dial target is the checked IP itself on port 443, not the host name',async()=>{
+ const original=https.request,calls=[];
+ https.request=o=>{calls.push(o);throw Error('stopped by test')};
+ try{refused(await call('https://www.store-fixture.com/p',{handler:api.createHandler({admin:async()=>'a',resolve:async()=>[PUBLIC]})}),'unreachable')}finally{https.request=original}
+ assert.equal(calls.length,1);const o=calls[0];assert.equal(o.host,PUBLIC);assert.equal(o.port,443);assert.equal(o.servername,'www.store-fixture.com');assert.equal(o.rejectUnauthorized,true);assert.equal(o.agent,false);assert.equal(o.lookup,undefined);
+});
+test('TLS: a certificate for another name or from an unknown issuer is refused',async()=>{
+ const r=await call('https://www.other-fixture.com/p');refused(r,'unreachable');assert.equal(seen.length,0);assert.deepEqual(dialled,[PUBLIC]);
+ const plain=api.createHandler({admin:async()=>'a',dial:()=>({host:'127.0.0.1',port:server.address().port}),resolve:async()=>[PUBLIC]});
+ refused(await call('https://www.store-fixture.com/p',{handler:plain}),'unreachable');assert.equal(seen.length,0);
+});
+test('redirects: each hop is checked again',async()=>{
+ pages={'go.store-fixture.com/a':go('https://www.store-fixture.com/p?utm_source=x'),'www.store-fixture.com/p?utm_source=x':html(ld({'@type':'Product',name:'Landed'}))};
+ let r=await call('https://go.store-fixture.com/a',{dns:{'www.store-fixture.com':[PUBLIC2]}});
+ assert.equal(r.body.name,'Landed');assert.equal(r.body.url,'https://go.store-fixture.com/a');assert.equal(r.body.product_url,'https://www.store-fixture.com/p');assert.deepEqual(dialled,[PUBLIC,PUBLIC2]);
+ for(const to of ['http://www.store-fixture.com/p','https://127.0.0.1/','https://[::1]/','https://2852039166/latest/meta-data/','https://www.store-fixture.com:8443/','//localhost/','https://x:y@www.store-fixture.com/','file:///etc/passwd']){pages={'go.store-fixture.com/a':go(to)};refused(await call('https://go.store-fixture.com/a'),'unsafe');assert.equal(seen.length,1,to)}
+ pages={'go.store-fixture.com/a':go('https://inside.store-fixture.com/')};r=await call('https://go.store-fixture.com/a',{dns:{'inside.store-fixture.com':['192.168.0.1']}});refused(r,'unsafe',400);assert.deepEqual(dialled,[PUBLIC]);
+ let n=0;pages={'go.store-fixture.com/a':go('/b'),'go.store-fixture.com/b':html('late')};r=await call('https://go.store-fixture.com/a',{dns:{'go.store-fixture.com':()=>n++?['127.0.0.1']:[PUBLIC]}});refused(r,'unsafe',400);assert.equal(seen.length,1);
+ pages={'go.store-fixture.com/a':go('/a')};refused(await call('https://go.store-fixture.com/a'),'redirects');assert.equal(seen.length,6);
+});
+test('nothing of the caller is forwarded and cookies are not kept',async()=>{
+ pages={'www.store-fixture.com/p':(q,s)=>{s.writeHead(302,{location:'/q','set-cookie':'a=b'});s.end()},'www.store-fixture.com/q':html(ld({'@type':'Product',name:'X'}))};
+ await call('https://www.store-fixture.com/p',{headers:{authorization:'Bearer a.b.c',cookie:'c=d','x-forwarded-for':'1.1.1.1'}});
+ assert.equal(seen.length,2);for(const s of seen)assert.deepEqual(Object.keys(s.headers).sort(),['accept','accept-encoding','connection','host','user-agent']);
+});
+test('size: long pages and compressed bombs are cut off at the limit',async()=>{
+ const start=ld({'@type':'Product',name:'Early'}),big=start+' '.repeat(200e6);let sent=0;
+ for(const [encoding,body] of [['gzip',zlib.gzipSync(big)],['br',zlib.brotliCompressSync(big,{params:{[zlib.constants.BROTLI_PARAM_QUALITY]:1}})]]){
+  pages={'www.store-fixture.com/p':html(body,{'content-encoding':encoding})};const before=process.memoryUsage().rss,r=await call('https://www.store-fixture.com/p');
+  assert.equal(r.body.name,'Early',encoding+JSON.stringify(r.body));assert(process.memoryUsage().rss-before<120e6,encoding);
+ }
+ pages={'www.store-fixture.com/p':(q,s)=>{s.writeHead(200,{'content-type':'text/html'});s.write(start);const more=()=>{while(!s.destroyed&&s.write(Buffer.alloc(65536,32)))sent+=65536};s.on('drain',more);more()}};
+ assert.equal((await call('https://www.store-fixture.com/p')).body.name,'Early');assert(sent<20e6);
+ pages={'www.store-fixture.com/p':html(zlib.gzipSync(zlib.gzipSync('x')),{'content-encoding':'gzip, gzip'})};refused(await call('https://www.store-fixture.com/p'),'unreadable');
+ pages={'www.store-fixture.com/p':html('not gzip',{'content-encoding':'gzip'})};refused(await call('https://www.store-fixture.com/p'),'unreachable');
+});
+test('time: a silent, dripping or slow-to-resolve store ends at the total limit',async()=>{
+ const limits={page:300};let timer;
+ const slow=[()=>{},(q,s)=>{s.writeHead(200,{'content-type':'text/html'});timer=setInterval(()=>s.write(' '),20);s.on('close',()=>clearInterval(timer))}];
+ for(const page of slow){pages={'www.store-fixture.com/p':page};const t=Date.now();refused(await call('https://www.store-fixture.com/p',{limits}),'timeout');assert(Date.now()-t<2000)}
+ refused(await call('https://www.store-fixture.com/p',{limits,dns:{'www.store-fixture.com':()=>new Promise(()=>{})}}),'timeout');
+});
+test('only web pages are read, and refusals are named',async()=>{
+ for(const type of ['application/json','image/png','text/plain','application/pdf','text/htmlx','']){pages={'www.store-fixture.com/p':html('{}',{'content-type':type})};refused(await call('https://www.store-fixture.com/p'),'not_html')}
+ for(const s of [401,403,429,500,503]){pages={'www.store-fixture.com/p':html(ld({'@type':'Product',name:'No'}),{},s)};refused(await call('https://www.store-fixture.com/p'),'blocked');assert.equal(seen.length,1)}
+ pages={};refused(await call('https://www.store-fixture.com/p'),'missing_page');
+ for(const t of ['Access Denied','Just a moment...','Robot Check']){pages={'www.store-fixture.com/p':html('<title>'+t+'</title><meta property="og:title" content="'+t+'">')};const r=await call('https://www.store-fixture.com/p');refused(r,'blocked');assert.match(r.body.error,/browser.*by hand/)}
+});
+
+test('callers: only a verified administrator gets anything fetched',async()=>{
+ const token='aa.bb.cc',id='00000000-0000-4000-8000-000000000001',reply=(status,body)=>({status,ok:status<300,json:async()=>body});
+ const run=async(auth,answers)=>{const asked=[],ask=async(u,o)=>{asked.push([u,o]);const a=answers.shift();if(!a)throw Error('offline');return a};const r=await call('https://www.store-fixture.com/p',{headers:auth?{authorization:auth}:{},admin:q=>api.requireAdmin(q,ask)});return {r,asked}};
+ for(const auth of ['','Basic aa.bb.cc','Bearer x','Bearer '+api.SUPABASE.key,'Bearer aa.bb.cc\nX: y']){const {r,asked}=await run(auth,[]);refused(r,'sign_in',401);assert.equal(asked.length,0);assert.equal(r.lookups.length,0)}
+ for(const [answers,code,status] of [[[reply(403,{})],'sign_in',401],[[reply(200,{id}),reply(401,{})],'sign_in',401],[[reply(200,{id}),reply(200,[])],'not_admin',403],[[reply(200,{id}),reply(200,[{user_id:'other'}])],'not_admin',403],[[reply(200,{id}),reply(200,null)],'not_admin',403],[[reply(200,{})],'sign_in_unavailable',503],[[reply(500,{})],'sign_in_unavailable',503],[[],'sign_in_unavailable',503]]){const {r}=await run('Bearer '+token,answers);refused(r,code,status);assert.equal(r.lookups.length,0)}
+ pages={'www.store-fixture.com/p':html(ld({'@type':'Product',name:'Allowed'}))};
+ const {r,asked}=await run('Bearer '+token,[reply(200,{id}),reply(200,[{user_id:id}])]);assert.equal(r.body.name,'Allowed');
+ assert(asked.every(([u,o])=>u.startsWith(api.SUPABASE.url+'/')&&o.headers.Authorization==='Bearer '+token&&o.redirect==='error'));
+ assert.equal((await call('x',{method:'GET'})).status,405);
+ const config=fs.readFileSync(path.join(root,'rose-supabase.js'),'utf8');assert(config.includes('"'+api.SUPABASE.url+'"')&&config.includes('"'+api.SUPABASE.key+'"'));
+});
+test('a runaway caller is slowed down, others are not',async()=>{
+ let who='one';const handler=api.createHandler({admin:async()=>who,limits:{perMinute:2}});
+ assert.equal((await call('bad',{handler})).status,400);assert.equal((await call('bad',{handler})).status,400);refused(await call('bad',{handler}),'busy',429);who='two';assert.equal((await call('bad',{handler})).status,400);
+});
+
+const group={'@context':'https://schema.org','@graph':[{'@type':'BreadcrumbList'},{'@type':['Product'],url:'/shop/fixture-dress',name:'The Fixture &amp; Midi Dress',description:'<p>Soft <b>cotton</b></p>',brand:{'@type':'Brand',name:'Fixture Label'},image:['data:image/png;base64,xx','//images.store-fixture.com/dress.jpg'],offers:{'@type':'AggregateOffer',lowPrice:'168.00',highPrice:'168.00',priceCurrency:'USD'}}]};
+test('unknown store, Anthropologie-like: all details, own link untouched, clean address apart',async()=>{
+ const link='https://www.anthropologie.com/shop/fixture-dress?color=011&utm_source=aff&ranMID=123&u1=Amanda%20Rose';
+ pages={'www.anthropologie.com/shop/fixture-dress?color=011&utm_source=aff&ranMID=123&u1=Amanda%20Rose':html('<!doctype html><title>x</title><link rel="canonical" href="https://www.anthropologie.com/shop/fixture-dress"><!-- '+ld({'@type':'Product',name:'Commented'})+' -->'+ld(group))};
+ const {status,body:b}=await call(link);assert.equal(status,200);
+ assert.deepEqual([b.name,b.description,b.brand,b.price,b.currency,b.image],['The Fixture & Midi Dress','Soft cotton','Fixture Label','168.00','USD','https://images.store-fixture.com/dress.jpg']);
+ assert.equal(b.url,link);assert.equal(b.product_url,'https://www.anthropologie.com/shop/fixture-dress');assert.deepEqual(b.missing,[]);
+});
+const at=(page,url='https://www.store-fixture.com/products/p')=>api.extract(page,new URL(url));
+test('another unknown store: Open Graph only',async()=>{
+ pages={'shop.store-fixture.com/item/7?ref=me':html(`<META content='Lamp "Luna" &#8211; blue' property=og:title><meta property="og:image" content="/lamp.jpg?a=1&amp;b=2"><meta name=description content="A > B"><meta property="product:price:amount" content="45.5"><meta property="product:price:currency" content="eur">`)};
+ const {body:b}=await call('https://shop.store-fixture.com/item/7?ref=me');
+ assert.deepEqual([b.name,b.image,b.description,b.price,b.currency,b.brand],['Lamp "Luna" – blue','https://shop.store-fixture.com/lamp.jpg?a=1&b=2','A > B','45.5','EUR','']);
+ assert.deepEqual(b.missing,['brand']);assert.match(b.message,/Not found on the page: brand\./);
+});
+test('missing data is reported, never invented',async()=>{
+ pages={'www.store-fixture.com/p':html('<title>Shop</title><div id=root></div>')};const {status,body:b}=await call('https://www.store-fixture.com/p');
+ assert.equal(status,200);assert.deepEqual(b.missing,['name','brand','price','image','description']);for(const k of b.missing)assert.equal(b[k],'');assert.match(b.message,/does not state any product details.*browser.*by hand/);
+});
+test('prices: ranges, missing currency, zero, several currencies and formatted text stay empty',()=>{
+ const price=(offers,url)=>at(ld({'@type':'Product',name:'P',offers}),url).price;
+ for(const o of [{lowPrice:1,highPrice:2,priceCurrency:'USD'},{lowPrice:5,priceCurrency:'USD'},{price:'10'},{price:0,priceCurrency:'USD'},{price:'$10',priceCurrency:'USD'},{price:'1,299.00',priceCurrency:'USD'},[{price:1,priceCurrency:'USD'},{price:1,priceCurrency:'EUR'}],[{price:1,priceCurrency:'USD'},{price:2,priceCurrency:'USD'}],[]])assert.equal(price(o),'',JSON.stringify(o));
+ assert.equal(price([{price:'19.90',priceCurrency:'usd'},{price:19.9,priceCurrency:'USD'}]),'19.90');
+ assert.equal(price({priceSpecification:{price:'12.00',priceCurrency:'GBP'}}),'12.00');
+ assert.equal(price({'@type':'AggregateOffer',offers:[{price:7,priceCurrency:'USD'}]}),'7');
+ const g=ld({'@type':'ProductGroup',name:'G',hasVariant:[{'@type':'Product',name:'Red',offers:{url:'?variant=1',price:1,priceCurrency:'USD'}},{'@type':'Product',name:'Blue',offers:{url:'?variant=2',price:2,priceCurrency:'USD'}}]});
+ assert.deepEqual([at(g).name,at(g).price],['G','']);const blue=at(g,'https://www.store-fixture.com/products/p?variant=2');assert.deepEqual([blue.name,blue.price],['Blue','2']);assert.equal(at(g,'https://www.store-fixture.com/products/p?variant=9').price,'');
+ const others=at(ld([{'@type':'Product',name:'Other A',url:'/products/a',offers:{price:1,priceCurrency:'USD'}},{'@type':'Product',name:'Other B',url:'/products/b'}]));assert.equal(others.price,'');assert.equal(others.warnings.length,1);
+ assert.equal(at(ld([{'@type':'Product',name:'Other',url:'/products/a'},{'@type':'Product',name:'Mine',url:'/products/p/'}])).name,'Mine');
+});
+test('page text is untrusted: no markup, only public https images, clean address stays on the store',()=>{
+ const o=at('<link rel=canonical href="https://evil.store-fixture.net/x">'+ld({'@type':'Product',name:'<img src=x onerror=alert(1)>Dress&lt;script&gt;',description:'a\u0000b<i>x</i>',brand:'<b>B</b>',image:'http://www.store-fixture.com/a.jpg'}),'https://www.store-fixture.com/products/p?utm_medium=x&size=2#top');
+ assert.equal(o.name,'Dress');assert(!/[<>]/.test(o.name+o.brand+o.description));assert.equal(o.image,'');assert.equal(o.product_url,'https://www.store-fixture.com/products/p?size=2');
+ for(const image of ['javascript:alert(1)','data:image/svg+xml,x','https://127.0.0.1/a.jpg','https://localhost/a.jpg','https://u:p@cdn.store-fixture.com/a.jpg',{url:5},[[[[[[['https://cdn.store-fixture.com/a.jpg']]]]]]]])assert.equal(at(ld({'@type':'Product',name:'P',image})).image,'');
+ assert.equal(at('<script type="application/ld+json">{broken</script>'+ld({'@type':'Product',name:'Next'})).name,'Next');
+});
+test('hostile pages are read in linear time',()=>{
+ for(const unit of ['<meta ','<script ','<script type="application/ld+json">','<a "','<!--','<','< ','<meta a=','<title>','<meta content="'+'<'.repeat(50)+'">']){const t=Date.now();at(unit.repeat(Math.floor(3e6/unit.length)));assert(Date.now()-t<4000,unit+(Date.now()-t))}
+ assert.equal(at('<script type="application/ld+json">'+'['.repeat(1e6)+'</script>').name,'');
+});
+test('the first ten stores keep working: brand fallback, American Eagle image, short links',async()=>{
+ const og='<meta property="og:title" content="Known item"><meta property="og:image" content="https://cdn.store-fixture.com/k.jpg"><img class="header-logo" src="/logo.svg">';
+ pages={'www.fashionnova.com/products/p':html(og)};let b=(await call('https://www.fashionnova.com/products/p')).body;assert.deepEqual([b.name,b.image,b.brand,b.brand_logo,b.partial],['Known item','https://cdn.store-fixture.com/k.jpg','fashionnova.com','https://www.fashionnova.com/logo.svg',false]);
+ const item='https://www.ae.com/us/en/p/dress/0395_1234_567';pages={[item.slice(8)]:html('no',{},403)};const r=await call(item);assert.equal(r.status,200);b=r.body;assert.equal(b.image,'https://s7d2.scene7.com/is/image/aeo/0395_1234_567_of?$pdp-mdg-opt$&fmt=webp');assert.match(b.warnings[0],/did not allow/);
+ pages={'amzn.to/abc':go('https://www.amazon.com/dp/FIXTURE?tag=amanda-20',301),'www.amazon.com/dp/FIXTURE?tag=amanda-20':html(og)};b=(await call('https://amzn.to/abc')).body;assert.equal(b.url,'https://amzn.to/abc');assert.equal(b.product_url,'https://www.amazon.com/dp/FIXTURE');assert.equal(b.brand,'amzn.to');
+});
