@@ -30,7 +30,9 @@ export function publicAddress(address){
 const localNames=/(^|\.)(localhost|localdomain|local|internal|intranet|private|corp|home|lan|arpa|onion|invalid)$/;
 // The URL parser already turns decimal, octal, hex and short IPv4 notations into dotted form.
 export function safeUrl(raw,base){
+ if(typeof raw!=='string'||raw.length>LIMITS.url)return null;
  let url;try{url=new URL(raw,base)}catch{return null}
+ if(url.href.length>3*LIMITS.url)return null;
  const host=url.hostname.toLowerCase();
  if(url.protocol!=='https:'||url.username||url.password||url.port)return null;
  if(host.startsWith('[')||net.isIP(host)||!/^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/.test(host)||host.length>253||localNames.test(host))return null;
@@ -59,6 +61,9 @@ function open(url,address,net_,signal){
  return new Promise((resolve,reject)=>{
   const req=https.request({...net_.dial(address),ca:net_.ca,servername:url.hostname,rejectUnauthorized:true,agent:false,maxHeaderSize:65536,signal,method:'GET',path:url.pathname+url.search,
    headers:{Host:url.hostname,'User-Agent':'Mozilla/5.0',Accept:'text/html','Accept-Encoding':'gzip, deflate, br'}},resolve);
+  // A store that switches protocols never sends a page. Node reports that apart from normal answers.
+  req.on('upgrade',(res,socket)=>{socket.destroy();reject(new PreviewError('blocked','The store did not allow its page to be read automatically.'+MANUAL))});
+  req.on('close',()=>reject(Error('Connection closed without an answer')));
   req.on('error',reject);req.end();
  });
 }
@@ -93,12 +98,13 @@ export async function fetchPage(start,net_,signal){
  for(let hop=0;;hop++){
   const addresses=await checkedAddresses(url.hostname,net_,signal);
   let res,problem;
-  for(const address of addresses){try{res=await open(url,address,net_,signal);break}catch(e){if(signal.aborted)throw e;problem=e}}
+  for(const address of addresses){try{res=await withDeadline(open(url,address,net_,signal),signal);break}catch(e){if(signal.aborted||e instanceof PreviewError)throw e;problem=e}}
   if(!res)throw problem;
   const status=res.statusCode;
   if([301,302,303,307,308].includes(status)&&res.headers.location){
    res.destroy();
    if(hop>=LIMITS.redirects)fail('redirects','This link redirects too many times.'+MANUAL);
+   if(res.headers.location.length>LIMITS.url)fail('redirects','This link redirects to an address that is too long.'+MANUAL);
    url=safeUrl(res.headers.location,url)||fail('unsafe','This link redirects to an address that is not a secure public website, so it was not opened. Paste the link of the product page itself, or fill in the details by hand.');
    continue;
   }
@@ -118,6 +124,8 @@ const decode=s=>String(s).replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(amp|quot|apo
  return code>0&&code<=0x10ffff&&!(code>=0xd800&&code<=0xdfff)?String.fromCodePoint(code):all;
 });
 const text=(v,max)=>typeof v==='string'?decode(v.slice(0,20000)).replace(/<[^<>]*>/g,' ').replace(/[\s\u0000-\u001f\u007f]+/g,' ').trim().slice(0,max):'';
+const wantedTags=new Set(['meta','img','link']),rawTags=Object.fromEntries(['script','style','title','textarea','template'].map(n=>[n,new RegExp('</'+n,'gi')]));
+const wantedAttrs=new Set(['property','name','content','rel','href','src','data-src','alt','class','id','itemprop','type']);
 export function scan(html){
  const tags=[],scripts=[];let title='',at=0;
  const find=(re,from)=>{re.lastIndex=from;return re.exec(html)};
@@ -137,13 +145,13 @@ export function scan(html){
     if(quote==='"'||quote==="'"){const end=html.indexOf(quote,i+1);if(end<0){i=html.length;break}value=html.slice(i+1,end);i=end+1}
     else{value=find(/[^\s>]*/y,i)[0];i+=value.length}
    }
-   const k=key[0].toLowerCase();if(!Object.hasOwn(attrs,k))attrs[k]=value;
+   const k=key[0].toLowerCase();if(wantedAttrs.has(k)&&!Object.hasOwn(attrs,k))attrs[k]=value;
   }
   if(!closed)break;
   at=i;
-  if(['meta','img','link'].includes(name)&&tags.length<20000)tags.push({name,attrs});
-  if(['script','style','title','textarea','template'].includes(name)){
-   const end=find(new RegExp('</'+name,'gi'),at);if(!end)break;
+  if(wantedTags.has(name)&&tags.length<20000)tags.push({name,attrs});
+  if(Object.hasOwn(rawTags,name)){
+   const end=find(rawTags[name],at);if(!end)break;
    if(name==='script'&&/^\s*application\/ld\+json/i.test(attrs.type||''))scripts.push(html.slice(at,end.index));
    if(name==='title'&&!title)title=text(html.slice(at,end.index),200);
    at=end.index+2;
@@ -153,44 +161,83 @@ export function scan(html){
 }
 const isObject=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const list=v=>[].concat(v??[]).filter(isObject);
-const types=v=>[].concat(v?.['@type']||[]).map(t=>String(t).split(/[/#]/).pop().toLowerCase());
+const types=v=>[].concat(v?.['@type']||[]).map(t=>String(t).split(/[/#:]/).pop().toLowerCase());
+// Some stores wrap the data in CDATA marks or leave raw line breaks inside texts.
+function parseData(script){
+ try{return JSON.parse(script)}catch{}
+ let from=script.indexOf('<![CDATA['),to=script.lastIndexOf(']]>');
+ from=from<0||from>20?0:from+9;if(to<from)to=script.length;
+ let body=script.slice(from,to).trim();
+ if(from){if(body.startsWith('*/'))body=body.slice(2);if(body.endsWith('//')||body.endsWith('/*'))body=body.slice(0,-2)}
+ try{return JSON.parse(body.replace(/[\u0000-\u001f]+/g,' '))}catch{return null}
+}
 function structured(scripts){
  const products=[],groups=[],organizations=[];let visited=0;
  const walk=(v,depth)=>{
   if(!v||typeof v!=='object'||depth>10||++visited>5000)return;
-  if(Array.isArray(v)){for(const x of v)walk(x,depth+1);return}
+  if(Array.isArray(v)){for(const x of v){if(visited>5000)break;walk(x,depth+1)}return}
   const t=types(v);
   if(t.includes('product'))products.push(v);
   if(t.includes('productgroup'))groups.push(v);
   if(t.includes('organization')||t.includes('brand'))organizations.push(v);
   walk(v['@graph'],depth+1);walk(v.mainEntity,depth+1);
  };
- for(const script of scripts)try{walk(JSON.parse(script.trim()),0)}catch{}
+ for(const script of scripts){if(visited>5000)break;walk(parseData(script),0)}
  return {products,groups,organizations};
 }
-function imageUrl(v,base,depth=0){
- if(!v||depth>5)return '';
- if(Array.isArray(v)){for(const x of v.slice(0,50)){const u=imageUrl(x,base,depth+1);if(u)return u}return ''}
- if(typeof v==='object')return imageUrl(v.url,base,depth+1)||imageUrl(v.contentUrl,base,depth+1);
- if(typeof v!=='string'||!v.trim()||v.length>4096)return '';
+function imageUrl(v,base,depth=0,tries={left:100}){
+ if(!v||depth>5||tries.left<=0)return '';
+ if(Array.isArray(v)){for(const x of v.slice(0,50)){const u=imageUrl(x,base,depth+1,tries);if(u)return u}return ''}
+ if(typeof v==='object')return imageUrl(v.url,base,depth+1,tries)||imageUrl(v.contentUrl,base,depth+1,tries);
+ tries.left--;
+ if(typeof v!=='string'||v.length>LIMITS.url||!v.trim())return '';
  return safeUrl(decode(v.trim()),base)?.href||'';
 }
 // A price counts only when amount and currency are both stated and there is no range.
+// "1,299.00" is clear because both separators are there; "1,299" could mean two things.
 function exactPrice(price,currency){
- price=String(price??'').trim();currency=String(currency??'').trim().toUpperCase();
+ if(!['string','number'].includes(typeof price)||typeof currency!=='string')return null;
+ price=String(price).slice(0,30).trim();currency=currency.slice(0,9).trim().toUpperCase();
+ if(/^\d{1,3}(,\d{3})+\.\d{2}$/.test(price))price=price.replaceAll(',','');
+ else if(/^\d{1,3}(\.\d{3})+,\d{2}$/.test(price))price=price.replaceAll('.','').replace(',','.');
  return /^\d{1,8}(\.\d{1,2})?$/.test(price)&&Number(price)>0&&/^[A-Z]{3}$/.test(currency)?{price,currency}:null;
 }
-const agreed=prices=>prices.length&&prices.every(p=>p&&Number(p.price)===Number(prices[0].price)&&p.currency===prices[0].currency)?prices[0]:null;
+const samePrice=(a,b)=>!!a&&!!b&&Number(a.price)===Number(b.price)&&a.currency===b.currency;
+const agreed=prices=>prices.length&&prices.every(p=>samePrice(p,prices[0]))?prices[0]:null;
+// Whether a stated period covers today: true, false, or null when it cannot be read. A plain date has
+// no time zone, so it is given a day of room on either side.
+function current(from,until){
+ const moment=v=>{const t=typeof v==='string'&&v.length<60?Date.parse(v.trim()):NaN;return {t,room:Number.isFinite(t)&&!/\d[T ]\d/.test(v)?864e5:0}};
+ const now=Date.now();
+ if(from){const {t,room}=moment(from);if(!Number.isFinite(t))return null;if(t-room>now)return false}
+ if(until){const {t,room}=moment(until);if(!Number.isFinite(t))return null;if(t+2*room<now)return false}
+ return true;
+}
+const most=500;
 function offerPrice(o,currency,depth=0){
  if(depth>3)return null;
  currency=o.priceCurrency||currency;
  if(o.lowPrice!=null||o.highPrice!=null||types(o).includes('aggregateoffer')){
-  if(o.lowPrice!=null&&o.highPrice!=null)return Number(o.lowPrice)===Number(o.highPrice)?exactPrice(o.lowPrice,currency):null;
-  const inner=list(o.offers);return o.lowPrice==null&&o.highPrice==null?agreed(inner.map(x=>offerPrice(x,currency,depth+1))):null;
+  if(o.lowPrice!=null&&o.highPrice!=null)return agreed([exactPrice(o.lowPrice,currency),exactPrice(o.highPrice,currency)]);
+  const inner=list(o.offers);return o.lowPrice==null&&o.highPrice==null&&inner.length<=most?agreed(inner.map(x=>offerPrice(x,currency,depth+1))):null;
  }
- if(o.price!=null&&o.price!=='')return exactPrice(o.price,currency);
- const specs=list(o.priceSpecification);
- return specs.length===1?exactPrice(specs[0].price,specs[0].priceCurrency||currency):null;
+ if(current(null,o.priceValidUntil)!==true)return null;
+ const stated=o.price!=null&&o.price!=='',specs=list(o.priceSpecification);
+ if(specs.length>most)return null;
+ // Only a price without a type, or a sale price, is what a shopper pays now. List, crossed-out and
+ // recommended prices are not; neither are member prices and prices per unit of measure.
+ const plain=[],sale=[];
+ for(const s of specs){
+  if(s.validForMemberTier||s.referenceQuantity)continue;
+  const type=s.priceType==null||s.priceType===''?'':String(s.priceType).slice(-60).split(/[/#:]/).pop().toLowerCase();
+  if(type&&type!=='saleprice')continue;
+  const valid=current(s.validFrom,s.validThrough);
+  if(valid===null)return null;
+  if(valid)(type?sale:plain).push(exactPrice(s.price,s.priceCurrency||currency));
+ }
+ if(sale.length)return agreed(sale);
+ if(stated)plain.push(exactPrice(o.price,currency));
+ return agreed(plain);
 }
 function logoFromTags(tags,base){
  let best={url:'',score:-1};
@@ -215,36 +262,65 @@ function cleanAddress(tags,page){
  for(const key of [...clean.searchParams.keys()])if(tracking.test(key))clean.searchParams.delete(key);
  return clean.href;
 }
-const challenge=/access (to this page has been )?denied|just a moment|attention required|robot check|are you (a )?(robot|human)|pardon our interruption|verify (that )?you are (a )?human|security check|captcha|request blocked|unusual traffic/i;
+// The whole title, or a whole part of it, must be such a phrase: products can have similar names.
+const challenge=/(?:^|[|–—:-]\s)\s{0,9}(?:access (?:to this page has been )?denied|just a moment|attention required|robot check|robot or human|are you (?:a )?(?:robot|human)|pardon our interruption|verify (?:that )?you are (?:a )?human|security check|captcha|request blocked|unusual traffic)(?:\s{0,9}$|\s{0,9}[^\w\s])/i;
 export function extract(html,page){
  const {tags,scripts,title}=scan(html),{products,groups,organizations}=structured(scripts);
- const meta=(...keys)=>{for(const key of keys)for(const t of tags)if(t.name==='meta'&&(t.attrs.property||t.attrs.name||'').toLowerCase()===key&&t.attrs.content?.trim())return t.attrs.content;return ''};
- const path=u=>u.pathname.replace(/\/$/,''),clean=cleanAddress(tags,page);
- const here=v=>{if(typeof v!=='string'||!v)return false;const u=safeUrl(v,page);return !!u&&bareHost(u)===bareHost(page)&&[path(page),path(new URL(clean))].includes(path(u))};
+ // Read once: the page decides how many tags there are.
+ const metas=new Map();
+ for(const {name,attrs:a} of tags){
+  const key=name==='meta'&&(a.property||a.name||'').slice(0,60).toLowerCase();if(!key||!a.content?.trim())continue;
+  const values=metas.get(key);if(!values)metas.set(key,[a.content]);else if(values.length<20&&!values.includes(a.content))values.push(a.content);
+ }
+ const meta=(...keys)=>{for(const key of keys)if(metas.has(key))return metas.get(key)[0];return ''};
+ const path=u=>u.pathname.replace(/\/$/,''),clean=cleanAddress(tags,page),paths=[path(page),path(new URL(clean))];
+ const here=v=>{if(typeof v!=='string'||!v)return false;const u=safeUrl(v,page);return !!u&&bareHost(u)===bareHost(page)&&paths.includes(path(u))};
  const wanted=page.searchParams.get('variant');
- const variantOf=v=>{try{return new URL(v,page).searchParams.get('variant')}catch{return null}};
+ // Remembered per address and limited: a page may list any number of them.
+ const seen=new Map();let tooMany=false;
+ const variantOf=v=>{
+  if(seen.has(v))return seen.get(v);
+  if(seen.size>=2000||v.length>LIMITS.url){tooMany=true;return null}
+  let id=null;try{id=new URL(v,page).searchParams.get('variant')}catch{}
+  seen.set(v,id);return id;
+ };
  const chosen=x=>!!wanted&&[x.url,...list(x.offers).map(o=>o.url)].some(u=>typeof u==='string'&&variantOf(u)===wanted);
  const group=groups.find(g=>here(g.url))||(groups.length===1&&!products.length?groups[0]:null);
  const matching=products.filter(p=>here(p.url));
  const certain=group||matching.find(chosen)||(matching.length===1||matching.length&&!wanted?matching[0]:null)||(products.length===1&&!products[0].url?products[0]:null);
  const product=certain||products[0]||groups[0];
  const nameTag=meta('og:title','twitter:title');
- if(!product&&challenge.test(title+' '+nameTag))fail('blocked','The store showed a security check instead of the product.'+MANUAL);
+ if(!product&&!meta('og:image','product:price:amount','og:price:amount')&&[title,decode(nameTag.slice(0,300))].some(t=>challenge.test(t)))fail('blocked','The store showed a security check instead of the product.'+MANUAL);
  const variants=group?list(group.hasVariant):[],picked=variants.filter(chosen),variant=picked.length===1?picked[0]:null;
- const metaPrice=()=>exactPrice(meta('product:price:amount','og:price:amount'),meta('product:price:currency','og:price:currency'));
- const priceOf=p=>{
-  const offers=list(p.offers),mine=wanted?offers.filter(o=>typeof o.url==='string'&&variantOf(o.url)===wanted):[];
-  if(wanted&&!mine.length&&offers.some(o=>typeof o.url==='string'&&variantOf(o.url)))return null;
-  return agreed((mine.length?mine:offers).map(o=>offerPrice(o,meta('product:price:currency','og:price:currency'))));
+ const currency=meta('product:price:currency','og:price:currency');
+ // Open Graph may state a sale price next to the regular one. null means: stated, but not clearly.
+ const metaPrices=()=>{
+  const all=(kind,unit)=>['product:','og:'].flatMap(p=>metas.get(p+kind)||[]).map(v=>exactPrice(decode(v.slice(0,60)),unit));
+  const regular=all('price:amount',currency),sale=all('sale_price:amount',meta('product:sale_price:currency','og:sale_price:currency')||currency);
+  if(!sale.length)return {regular:agreed(regular),now:agreed(regular)};
+  const price=agreed(sale),usual=regular.length?agreed(regular):price,valid=current(meta('product:sale_price_dates:start'),meta('product:sale_price_dates:end'));
+  if(valid===false)return {regular:usual,now:regular.length?usual:null};
+  const clear=valid&&price&&usual&&price.currency===usual.currency&&Number(price.price)<=Number(usual.price);
+  return {regular:usual,sale:true,now:clear?price:null};
  };
- let price=null;
- if(variants.length){if(!wanted||picked.length)price=agreed((picked.length?picked:variants).map(priceOf))}
- else if(certain)price=list(certain.offers).length?priceOf(certain):metaPrice();
- else if(!product)price=metaPrice();
+ const priceOf=p=>{
+  const offers=list(p.offers);if(offers.length>most)return null;
+  const ids=wanted?offers.map(o=>typeof o.url==='string'?variantOf(o.url):null):[],mine=offers.filter((o,i)=>ids[i]===wanted&&wanted);
+  if(wanted&&!mine.length&&ids.some(Boolean))return null;
+  return agreed((mine.length?mine:offers).map(o=>offerPrice(o,currency)));
+ };
+ let price=null;const tags_=metaPrices();
+ if(variants.length){if((!wanted||picked.length)&&variants.length<=most)price=agreed((picked.length?picked:variants).map(priceOf))}
+ else if(certain)price=list(certain.offers).length?priceOf(certain):tags_.now;
+ else if(!product)price=tags_.now;
+ // A sale price in the tags also corrects data that still carries the regular price; other conflicts stay open.
+ if(price&&tags_.sale&&!samePrice(price,tags_.now))price=samePrice(price,tags_.regular)?tags_.now:null;
+ if(tooMany)price=null;
  const brandValue=[].concat(variant?.brand||product?.brand||[])[0];
  const brand=text(typeof brandValue==='string'?brandValue:brandValue?.name,100)||text(meta('product:brand','og:brand'),100);
  const warnings=[];
  if(product&&!certain)warnings.push('The store did not mark clearly which product this page is about. Check that these details describe the right one.');
+ if(!price&&(variants.length||list(product?.offers).length||[...metas.keys()].some(k=>/^(product|og):(sale_)?price:amount$/.test(k))))warnings.push('The store does not state clearly which price applies now, so the price was left empty.');
  return {
   name:text(variant?.name,100)||text(product?.name,100)||text(nameTag,100),
   description:text(variant?.description,350)||text(product?.description,350)||text(meta('og:description','description'),350),
@@ -295,7 +371,7 @@ export function createHandler({admin=requireAdmin,resolve=resolveAll,dial=addres
    const fallbackImage=ae?'https://s7d2.scene7.com/is/image/aeo/'+ae[1]+'_of?$pdp-mdg-opt$&fmt=webp':'';
    const signal=AbortSignal.timeout(Math.max(1,Math.min(time.page,time.total-(Date.now()-started))));
    let found,problem;
-   try{const page=await fetchPage(url,{resolve,dial,ca},signal);found=extract(page.html,page.url)}
+   try{const page=await withDeadline(fetchPage(url,{resolve,dial,ca},signal),signal);found=extract(page.html,page.url)}
    catch(e){
     problem=e instanceof PreviewError?e:signal.aborted?new PreviewError('timeout','The store took too long to answer.'+MANUAL):new PreviewError('unreachable','The store page could not be opened securely.'+MANUAL);
     if(!fallbackImage||problem.code==='unsafe')throw problem;
