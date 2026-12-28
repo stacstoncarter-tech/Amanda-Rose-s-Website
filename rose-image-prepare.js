@@ -305,7 +305,8 @@ async function prepare(file){
 }
 
 // ---- The line added to the private note of a clean copy. It keeps what was removed and what the file said about AI. ----
-const line=/\s*\[(?:Clean copy|Compared\. A person)[^\]]*\]\s*$/,AI='The file says it was made or changed with AI.';
+// Before it: that a person said no child is shown (rose-executive-reference.js).
+const NO_CHILD='[No child is shown.]',line=/\s*(?:\[No child is shown\.\]|(?:\[No child is shown\.\]\s*)?\[(?:Clean copy|Compared\. A person)[^\]]*\])\s*$/,AI='The file says it was made or changed with AI.';
 // The same picture was found among saved AI artwork. Firm when that file said so itself; otherwise a person said so.
 const TWIN_SAID='The same picture was saved before, and its file said it was made or changed with AI.',TWIN='The same picture was already saved as AI.';
 // A person looked at both pictures and said that they are different. Such a pair is not asked again.
@@ -313,7 +314,8 @@ const PAIRS=/ A person compared it with saved AI pictures? ([0-9a-f, ]+): differ
 const differs=text=>PAIRS.exec(added(text))?.[1].split(', ')||[],pairs=ids=>ids.length?' A person compared it with saved AI picture'+(ids.length===1?' ':'s ')+ids.join(', ')+': different pictures.':'';
 const answers={photo:'real photo',layout:'layout',ai:'AI'};
 const upper=t=>t[0].toUpperCase()+t.slice(1);
-function note(text,{removed=[],changes=[],ai=false,of='',word=false,credentials=false,twin='',type='',skipped=0,different=[]}={}){
+function note(text,{removed=[],changes=[],ai=false,of='',word=false,credentials=false,twin='',type='',skipped=0,different=[],child=false}={}){
+ if(child){const end=note(text,{removed,changes,ai,of,word,credentials,twin,type,skipped,different}).slice(-1500),tail=' '+NO_CHILD+added(end),words=own(end);return (words.length+tail.length>1500?words.slice(0,1499-tail.length).trimEnd()+'…':words)+tail}
  if(!removed.length&&!changes.length&&!ai&&!of&&!word&&!credentials&&!twin&&!skipped&&!different.length)return text;
  const extra=' [Clean copy'+(of?' of '+of.slice(0,8):'')+'.'+(removed.length?' Removed: '+removed.join(', ')+'.':'')+(changes.length?' '+upper(changes.join(', '))+'.':'')+(ai?' '+AI:'')+(word?' The file mentions an AI tool. Answer given: '+(answers[type]||'none')+'.':'')+(credentials?' It carried content credentials that could not be read.':'')+(twin==='said'?' '+TWIN_SAID:twin?' '+TWIN:'')+(skipped?' Not compared with '+skipped+' saved AI picture'+(skipped===1?'':'s')+' that could not be opened.':'')+pairs([...new Set(different.map(short))])+']';
  return (text.length+extra.length>1500?text.slice(0,1499-extra.length).trimEnd()+'…':text)+extra;
@@ -323,7 +325,7 @@ const own=text=>String(text||'').replace(line,''),added=text=>line.exec(String(t
 function amend(text,{words=own(text),different=[],drop=false}={}){
  const ids=[...new Set([...differs(text),...different.map(short)])];let end=added(text).trimEnd().replace(PAIRS,'');
  if(drop)for(const t of [TWIN_SAID,TWIN])end=end.replace(' '+t,'');
- if(ids.length)end=end?end.slice(0,-1)+pairs(ids)+']':' [Compared.'+pairs(ids)+']';
+ if(ids.length)end=end&&!end.endsWith(NO_CHILD)?end.slice(0,-1)+pairs(ids)+']':end+' [Compared.'+pairs(ids)+']';
  return words+end;
 }
 const saysAI=text=>[AI,TWIN_SAID].some(t=>added(text).includes(t)),itself=text=>added(text).includes(AI),copyOf=(text,id)=>added(text).includes('[Clean copy of '+id.slice(0,8)+'.');

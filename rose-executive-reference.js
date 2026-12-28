@@ -10,7 +10,7 @@ const seen=new Map(),shapes=new Map();
 let round=0;
 // An open question shows private pictures, so it closes as well, without an answer.
 let close=null;
-const forget=()=>{round++;seen.clear();shapes.clear();close?.()};
+const forget=()=>{round++;seen.clear();shapes.clear();sure.clear();close?.()};
 const same=async(a,b)=>{if(a.size!==b.size)return false;const [x,y]=await Promise.all([a,b].map(async f=>new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer())).join()));return x===y};
 // unreadable: trying again will not help, because the stored file itself is damaged or gone.
 const unreadable=(path,why)=>Object.assign(Error(why),{path,unreadable:true});
@@ -121,5 +121,52 @@ async function decide(matches,blob,{name,hide,until=()=>true}){
  return {same,different};
 }
 const describe=a=>'“'+own(a.source_note).slice(0,60)+'”, saved '+new Date(a.created_at).toLocaleString();
-window.RoseReferenceCheck=Object.freeze({matches,savedAI,decide,forget});
+// ---- Children. The one check for every way in which a picture becomes a reference or artwork, or goes on to the website. ----
+// The Private Image Library decides about a picture it knows: only "Amanda alone" passes. About any other picture a person
+// is asked, unless nobody is shown (person: false) or it was answered before (answered). No answer counts as "a child".
+const CHILD='A picture that shows, or might show, a child cannot be used.',NO_CHILD='[No child is shown.]';
+// Answers of this visit, by the checksum of the exact file, so that a retry does not ask again.
+const sure=new Set(),clearAnswer=()=>sure.clear();
+const sha=async file=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
+const says=text=>String(text||'').includes(NO_CHILD);
+// The answer is kept in the picture's own note, or in the record of attaching it.
+const answered=(a,tasks)=>says(window.RoseImagePrepare.added(a.source_note))||tasks.some(t=>t.kind==='image'&&t.output?.asset_id===a.id&&says(t.output.evidence));
+function askChild(file){
+ return new Promise((done,fail)=>{
+  const make=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n},box=make('dialog','','compare child');let answer='';
+  if(!box.showModal){fail(Error('This browser cannot show the question. Update it, then try again.'));return}
+  const title=make('h2','Does it show, or might it show, a child?'),img=make('img'),warning=make('p','Loading the picture…','note'),actions=make('div','','actions'),url=URL.createObjectURL(file);
+  title.id='child-title';title.tabIndex=-1;box.setAttribute('aria-labelledby',title.id);img.alt='The picture you are asked about';img.src=url;
+  const button=(text,value,cls)=>{const b=make('button',text,cls);b.type='button';b.disabled=!!value;b.onclick=()=>{answer=value;box.close()};actions.append(b);return b},choices=[button('No child','no'),button('Yes','yes'),button('Not sure','unsure')];button('Not now','','secondary');
+  box.append(title,img,make('p','A child in the background, in a mirror or on a photo also counts.'),warning,actions);
+  box.onclose=()=>{close=null;URL.revokeObjectURL(url);box.remove();done(answer)};close=()=>{answer='';box.close()};
+  document.body.append(box);box.showModal();title.focus();
+  img.decode().catch(e=>{if(!img.complete||!img.naturalWidth)throw e}).then(()=>{warning.textContent='';for(const b of choices)b.disabled=false},()=>{warning.textContent='The picture could not be shown, so no answer is possible now.'});
+ });
+}
+// files: the picture that is used, then other copies of it, such as the chosen file before cleaning. send(name,body) calls
+// one database function and fails with its status and code. direct: a new reference; a photo of the library becomes one only
+// there, with its permission. bad(reason) makes the error; kept ends the sentence "could not be checked, so …".
+// True when a person or the library said that no child is shown.
+async function mayUse(files,{send,person=true,answered=false,direct=false,bad=Error,kept='nothing was changed.'}){
+ const mine=round,hashes=[...new Set(await Promise.all(files.map(sha)))],running=()=>{if(mine!==round)throw Error('Stopped')},unknown='the Private Image Library could not be checked, so '+kept+' Try again in a minute; if this stays, tell the person who runs the website.';
+ const known=await send('rose_private_image_lookup',{p_hashes:hashes}).catch(e=>{
+  running();if(e.stopped)throw e;
+  // The live website has no library yet. Only this very answer says so; anything else means: not checked.
+  if(e.status===404&&e.code==='PGRST202'&&e.message.includes('public.rose_private_image_lookup(p_hashes)'))return [];
+  throw bad(e.status===401||/jwt|claim timestamp/i.test(e.message)?'the sign-in was no longer accepted, so '+kept+' Try again.':unknown);
+ });
+ running();if(!Array.isArray(known)||known.some(r=>!hashes.includes(r?.sha256)||typeof r.status!=='string'))throw bad(unknown);
+ if(known.some(r=>['deleted','deleting'].includes(r.status)))throw bad('it was deleted from the Private Image Library. '+(direct?'To use it, import it there again.':'Choose another picture.'));
+ if(direct&&known.length)throw bad('it is in the Private Image Library. Make it a reference there, so that its permission is recorded.');
+ if(known.some(r=>r.people_ok!==true))throw bad('the Private Image Library does not say that it shows only Amanda, so it might show a child or someone else. Choose another picture. If it shows only Amanda, mark it that way in the library first.');
+ if(known.length)return person;
+ if(!person)return false;
+ if(answered||sure.has(hashes[0]))return true;
+ const answer=await askChild(files[0]);running();
+ if(!answer)throw bad('the question whether it shows a child was not answered, so '+kept);
+ if(answer!=='no')throw bad(CHILD[0].toLowerCase()+CHILD.slice(1)+' Choose another picture.');
+ sure.add(hashes[0]);return true;
+}
+window.RoseReferenceCheck=Object.freeze({matches,savedAI,decide,forget,mayUse,answered,says,clearAnswer,NO_CHILD});
 })();

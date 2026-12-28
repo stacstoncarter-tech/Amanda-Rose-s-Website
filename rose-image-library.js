@@ -39,12 +39,13 @@ async function perform(fn,done){
  finally{if(!signal.aborted)busy=false}
 }
 const filters=()=>Object.fromEntries([...document.querySelectorAll('[data-filter]')].map(n=>[n.dataset.filter,n.type==='checkbox'?n.checked||'':n.value]).filter(([,v])=>v));
+const showFilters=()=>{const n=Object.keys(filters()).length;$('filter-box').firstElementChild.textContent='Filters'+(n?' ('+n+' on)':'')};
 async function refresh(){
  const signal=stop.signal,mine=++loading,[next,all]=await Promise.all([rpc('browse',{p_filter:filters(),p_limit:size,p_offset:offset}),rpc('overview',{})]);
  if(signal.aborted)throw stopped();if(mine!==loading)return;
  if(offset&&!next.rows.length&&next.total){offset=Math.floor((next.total-1)/size)*size;return refresh()}
  page=next;overview=all;for(const [id] of known)if(!next.rows.some(r=>r.id===id)&&all.deleting.some(d=>d.id===id)){known.delete(id);chosen.delete(id)}
- for(const r of page.rows)known.set(r.id,r);render();
+ for(const r of page.rows)known.set(r.id,r);render();showFilters();
  compare().catch(e=>{if(!signal.aborted)say(e.message)});
 }
 // References made directly in Creative Production whose file has the size and type of a photo here. Its bytes decide.
@@ -211,6 +212,8 @@ $('login').onsubmit=e=>{e.preventDefault();perform(async()=>{try{await session.s
 $('retry').onclick=()=>perform(async()=>await enter()?'Ready.':session.problem()||'Sign in required.');
 $('logout').onclick=async()=>{lock();$('email').focus();await session.signOut();mark=session.mark();$('retry').hidden=true;say('Signed out.')};
 // Locking the page also resets the filters, and must not load anything.
+// On a phone the filters are folded, so that the photos come first.
+$('filter-box').open=!matchMedia('(max-width:540px)').matches;
 $('filters').onchange=()=>{if(!owner)return;offset=0;refresh().catch(e=>{if(e.name!=='AbortError')say(e.message)})};
 $('filters').onreset=()=>setTimeout(()=>$('filters').onchange());$('filters').onsubmit=e=>e.preventDefault();
 const move=by=>()=>{offset=Math.max(0,offset+by);perform(refresh,'Page loaded.').then(()=>$('photos-title').focus())};$('previous').onclick=move(-size);$('next').onclick=move(size);

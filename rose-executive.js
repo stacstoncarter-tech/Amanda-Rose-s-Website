@@ -23,7 +23,7 @@ function who(s){
 }
 const names={creative:'Creative direction',copy:'Campaign copy',affiliate:'Affiliate link',image:'Image production',quality:'Quality review',distribution:'Distribution'};
 async function request(path,method='GET',body,prefer){return call('/rest/v1/'+path,{method,headers:{...(body?{'Content-Type':'application/json'}:{}),...(prefer?{Prefer:prefer}:{})},body:body?JSON.stringify(body):undefined},async r=>{
- const payload=await r.json().catch(()=>null);if(!r.ok)throw Object.assign(Error(payload?.message||'Executive request failed ('+r.status+')'),{answered:true});return payload})}
+ const payload=await r.json().catch(()=>null);if(!r.ok)throw Object.assign(Error(payload?.message||'Executive request failed ('+r.status+')'),{answered:true,status:r.status,code:payload?.code});return payload})}
 async function call(path,options,read){
  if(!token)throw Error('Administrator session required');
  const mine=epoch;
@@ -69,6 +69,11 @@ async function isReference(art,blob){
  const saved=await request('rose_exec_assets?select=object_path&kind='+(none?'in.(likeness,pose)&limit=1000':'eq.likeness&id=eq.'+encodeURIComponent(art.reference_id)));
  return window.RoseReferenceCheck.matches(blob,none?saved.map(a=>a.object_path):saved[0].object_path,comparing('your private photos'));
 }
+// Artwork may have been attached before Creative Production asked about children. A live campaign is left as it is.
+const childNoted=(c,art)=>window.RoseReferenceCheck.answered(art,data.tasks.filter(t=>t.campaign_id===c))||(g=>!!g?.review?.matches&&window.RoseReferenceCheck.says(g.review.evidence))(data.gates.get(c));
+async function mayUse(c,art,blob,what){
+ const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),person:art.people!=='none',answered:childNoted(c,art),bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
+}
 // The same picture may be saved as AI elsewhere, for example when its clean copy was downloaded and imported again. A person
 // compares each pair that was not compared before. Answers false when the review must be done again first.
 async function notAI(id,art,blob){
@@ -101,6 +106,7 @@ async function publishCampaign(id,fingerprint,path){
  if(found.length)throw Object.assign(Error('Not published. '+extrasText),{link:cleanLink(id)});
  let same,art;try{[art]=await request('rose_exec_assets?select=*&kind=eq.campaign_image&object_path=eq.'+encodeURIComponent(path));same=await isReference(art,blob)}catch(e){alive(mine);const why=await cannotCompare(e);alive(mine);throw Error('Not published. '+why)}
  alive(mine);if(same)throw Error('Not published. The artwork is the same picture as a private reference photo. Reject this campaign, then import the finished artwork in Creative Production.')
+ await mayUse(id,art,blob,'Not published');
  // Removing hidden data must never turn a picture that said it was AI into a photo.
  if(window.RoseImagePrepare.saysAI(art.source_note)&&art.image_type!=='ai')throw Object.assign(Error('Not published. The file of this artwork said it was made or changed with AI, but it is recorded as something else. Correct the image type, then review it again.'),{link:studio('Correct it in Creative Production',id,'artwork')});
  if(art.image_type!=='ai'&&!await notAI(id,art,blob))return;
@@ -189,18 +195,19 @@ function gatePanel(c){
  const made=Object.hasOwn(imageTypes,v.image_type||'')?imageTypes[v.image_type]:null,d=document.createElement('details');d.append(text('summary','Review exact campaign evidence'),field('Product',v.name),field('Retailer link (unchanged)',v.retailer_url,true),field('ShopMy link',v.affiliate_url,true),field('Caption',v.caption),field('People',next.people[v.people]?next.people[v.people]+'.':'Not recorded, so the likeness reference applies'),field('Image type',made?made.is+'.':'Not recorded'),compared,field('Label visitors will see',made?.seen));
  const form=text('form','','review'),load=text('button','Load the picture','secondary'),img=document.createElement('img');load.type='button';img.alt='Private campaign artwork under review';img.hidden=true;
  const approve=text('button','Approve campaign'),reject=text('button','Reject','secondary');approve.type=reject.type='button';approve.disabled=true;
- const warning=text('p','','note');load.onclick=async()=>{if(load.disabled)return;load.disabled=load.hidden=true;warning.textContent='Loading the picture…';try{if(!saved){await verified();[saved]=await request('rose_exec_assets?select=*&object_path=eq.'+encodeURIComponent(v.artwork_path));if(!saved)throw Error('The saved record of this artwork could not be read. Refresh and try again.');record(saved)}const {url,blob}=await artwork(v.artwork_path);img.src=url;await img.decode().catch(e=>{if(!img.complete||!img.naturalWidth)throw e});img.hidden=false;warning.textContent='';try{const {found}=await extras(blob);if(found.length)warning.replaceChildren(extrasText+' ',cleanLink(c.id));else approve.disabled=false}catch(e){warning.textContent='This file cannot be published: '+e.message}}catch(e){load.disabled=load.hidden=false;warning.textContent='';await report(e)}};
+ let seen=null;const warning=text('p','','note');load.onclick=async()=>{if(load.disabled)return;load.disabled=load.hidden=true;warning.textContent='Loading the picture…';try{if(!saved){await verified();[saved]=await request('rose_exec_assets?select=*&object_path=eq.'+encodeURIComponent(v.artwork_path));if(!saved)throw Error('The saved record of this artwork could not be read. Refresh and try again.');record(saved)}const {url,blob}=await artwork(v.artwork_path);img.src=url;await img.decode().catch(e=>{if(!img.complete||!img.naturalWidth)throw e});img.hidden=false;warning.textContent='';try{const {found}=await extras(blob);if(found.length)warning.replaceChildren(extrasText+' ',cleanLink(c.id));else{seen=blob;approve.disabled=false}}catch(e){warning.textContent='This file cannot be published: '+e.message}}catch(e){load.disabled=load.hidden=false;warning.textContent='';await report(e)}};
  // Opening the review shows the picture. Approve stays off until exactly this file is on the page.
  d.firstChild.onclick=()=>{if(!d.open&&img.hidden)load.onclick()};
  form.append(load,img,warning,text('p','The artwork must not be the private reference photo. Publishing refuses the same picture, but does not recognize a cropped, edited or recolored copy of a private photo, so compare them yourself.'));const boxes={};
  // Which questions apply depends on who is shown. Artwork without that answer keeps the earlier five.
  const asked=Object.entries(checks).filter(([k])=>k==='people_shown'?!!v.people:k!=='authorized_likeness'||v.people!=='none');
  for(const [k,label] of asked){const l=text('label','','exec-check'),i=document.createElement('input');i.type='checkbox';i.name=k;boxes[k]=i;l.append(i,document.createTextNode(k==='image_type'?label+': '+(made?made.is:'not recorded'):k==='people_shown'?label+': '+(next.people[v.people]||'not recorded'):label));form.append(l)}
- const l=text('label','What did you check?'),note=document.createElement('textarea');note.name='evidence';note.minLength=20;note.maxLength=1500;l.append(note);
+ const l=text('label','What did you check?'),note=document.createElement('textarea');note.name='evidence';note.minLength=20;note.maxLength=1470;l.append(note);
  const key=c.id+' '+g.fingerprint,draft=drafts.get(key);if(draft){note.value=draft.evidence;for(const k of draft.checked)if(boxes[k])boxes[k].checked=true;d.open=true}
  form.oninput=()=>drafts.set(key,{evidence:note.value,checked:Object.keys(boxes).filter(k=>boxes[k].checked)});
  const send=decision=>perform(async()=>{links.refuse(note.value);if(!next.readable(note.value))throw Error('Describe the review in at least 20 characters. Repeated spaces and symbols alone do not count');if(decision==='approved'&&!Object.values(boxes).every(b=>b.checked))throw Error('Confirm every check before approving');if(decision==='approved'&&!made)throw Error('Record the image type in Creative Production before approving');
-  const result=await rpc('review_campaign',{p_campaign:c.id,p_fingerprint:g.fingerprint,p_decision:decision,p_checks:Object.fromEntries(Object.entries(boxes).map(([k,b])=>[k,b.checked])),p_evidence:note.value.trim()});drafts.delete(key);
+  const noted=childNoted(c.id,saved||{}),child=decision==='approved'&&g.publication?.state!=='live'&&await mayUse(c.id,saved,seen,'Not approved')&&!noted;
+  const result=await rpc('review_campaign',{p_campaign:c.id,p_fingerprint:g.fingerprint,p_decision:decision,p_checks:Object.fromEntries(Object.entries(boxes).map(([k,b])=>[k,b.checked])),p_evidence:note.value.trim()+(child?' '+window.RoseReferenceCheck.NO_CHILD:'')});drafts.delete(key);
   if(decision==='approved'&&result?.ready!==true)throw Error('Approval was not confirmed. Refresh and check the campaign.');say(decision==='approved'?'Campaign approved. Nothing was published.':'Campaign rejected.')});
  form.onsubmit=e=>e.preventDefault();approve.onclick=()=>send('approved');reject.onclick=()=>send('rejected');
  const actions=text('div','','actions');actions.append(approve,reject);form.append(l,actions);d.append(form);box.append(d);return box

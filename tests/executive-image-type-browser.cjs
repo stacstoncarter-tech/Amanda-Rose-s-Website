@@ -67,7 +67,7 @@ async function shown(b,type){
 }
 async function journey(width,type){
  const b=await world(width);let page=await b.go('executive-creative.html');await page.locator('#likeness option').nth(1).waitFor({state:'attached'});
- await page.check('#people [value=amanda]');await page.check('#child [value=no]');await page.selectOption('#likeness','like');await page.setInputFiles('#image-file',{name:'a.png',mimeType:'image/png',buffer:png});await page.fill('#image-note',NOTE);
+ await page.check('#people [value=amanda]');await page.selectOption('#likeness','like');await page.setInputFiles('#image-file',{name:'a.png',mimeType:'image/png',buffer:png});await page.fill('#image-note',NOTE);
  assert.equal(await page.locator('#image-type input:checked').count(),0,'a type is preselected');await page.check('#image-type [value='+type+']');await b.fits(page);await b.shot(page,'type-import-'+type);
  await page.click('#image-form button');await b.says(page,'Image stored privately.');assert.equal(b.assets.at(-1).image_type,type);assert.equal(await page.locator('#image-type input:checked').count(),0,'the last choice stays selected for the next image');
  await attach(b,page);await shown(b,null);await review(b,type);await shown(b,type);

@@ -68,7 +68,7 @@ async function requirements(browser,width){
  t.s.assets=[];const saved=await reference('likeness');await page.waitForFunction(()=>!document.querySelector('#image-form button').disabled);
  assert.deepEqual(Object.keys(saved).sort(),['p_campaign','p_kind','p_note','p_path','p_reference']);assert.equal(saved.p_note,note);assert.match(saved.p_path,/^references\/[0-9a-f-]{36}\.png$/);
  const upload=t.writes.filter(w=>w.path.startsWith('/storage/'));assert.equal(upload.length,2);assert(upload[1].body.equals(png),'the chosen file is stored unchanged');assert(!t.sent.join('\n').includes('private-file-name'),'the file name must not be sent');
- await page.check('#people [value=amanda]');await page.check('#child [value=no]');await page.selectOption('#likeness',{index:1});await page.locator('#image-file').setInputFiles({...file('art.png'),buffer:variant(png,'artwork')});await page.locator('#image-note').fill(note);await page.check('#image-type [value=photo]');
+ await page.check('#people [value=amanda]');await page.selectOption('#likeness',{index:1});await page.locator('#image-file').setInputFiles({...file('art.png'),buffer:variant(png,'artwork')});await page.locator('#image-note').fill(note);await page.check('#image-type [value=photo]');
  const imported=await t.saves(()=>button.click(),'/rose_exec_register_asset');assert.equal(imported.p_reference,t.s.assets[0].id);assert.equal(imported.p_kind,'campaign_image');
  const [download]=await Promise.all([page.waitForEvent('download'),page.locator('#packet').click()]),brief=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
  assert.deepEqual(Object.keys(brief),['campaign_id','product','creative_brief','caption','authorized_reference_ids','instructions']);assert.deepEqual(brief.authorized_reference_ids,[t.s.assets[0].id]);assert(!JSON.stringify(brief).includes('references/'));assert(!JSON.stringify(brief).includes(note));
@@ -79,7 +79,7 @@ async function creative(browser,width){
  await page.locator('#artwork button').click();await page.locator('#attach-form').waitFor();
  for(const [kind,link] of Object.entries(links)){
   const text='Synthetic note with '+link+' in it';
-  await page.check('#people [value=amanda]');await page.check('#child [value=no]');
+  await page.check('#people [value=amanda]');
   await page.locator('#reference-file').setInputFiles(file('a.png'));await page.locator('#reference-note').fill(text);await page.locator('#reference-confirm').check();await t.refused('reference source note',kind,()=>page.locator('#reference-form button').click());
   if(!await page.locator('#attach-form').isVisible()){await page.locator('#artwork button').first().click();await page.locator('#attach-form').waitFor()}
   await page.locator('#image-evidence').fill(text);await page.locator('#image-confirm').check();await t.refused('image review evidence',kind,()=>page.locator('#attach-form button').click());
