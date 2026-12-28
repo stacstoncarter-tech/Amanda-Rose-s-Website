@@ -643,6 +643,50 @@ Cause: the check before publishing was right that the files carried more than th
 - KNOWN, not changed in this round: the list of generator names is not complete, so other AI programs may go unnoticed; pictures whose camera data announces a display size with another shape may not be compared well; about 100 saved pictures of the same shape make the comparison slow.
 - Independent QA pending.
 
+## Standalone affiliate matching logic (2026-12-22)
+
+Command `AR-AFFILIATE-MATCH-1222-12`. Branch `claude/affiliate-matching`, on top of `2e793bd`. It includes draft PR #30 (`5300fb4`) and the fixes from an independent review of it.
+
+- **IMPLEMENTED:** `rose-affiliate-match.js`, two-way matching between captured products and recorded ShopMy links. A match needs the same product page, brand, name and variant, plus usable provenance on the link record. Anything missing, ambiguous or conflicting returns a reason and no link. It stores nothing. Since 2026-12-25 Creative Production loads the file for earlier links (see the ShopMy section of that date); the strict two-way index itself is not connected.
+- **TESTED:** `node --test tests/affiliate-match.test.cjs`, 30 of 30 pass with synthetic data only. The existing `site-map-checks.yml` workflow also runs it, through `tests/*.test.cjs`.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable, nothing is visible.
+- **NOT TESTED:** real captures, real ShopMy links or a ShopMy account, and a real browser (script loading was checked in a Node sandbox only).
+
+A match means that someone recorded evidence for the link. It does not mean that the link was opened, works or earns commission.
+
+Limits:
+
+- The variant must be stated, selected by `?variant=` in the page address, or replaced by `single_variant: true`. Both sides must state it the same way. The importer emits neither field, so its captures match only on pages with a `?variant=` value.
+- Unknown address parameters and fragments are kept because they may select a variant. A retailer's own referral parameter, such as `affiliate=`, must therefore be the same on both sides.
+- Names and brands of 100 characters or more are refused, because the capture tool cuts them there.
+- A ShopMy storefront or collection link cannot be told apart from a product link by its address. The person recording it has to check that.
+
+Integration point: `RoseAffiliateMatch.createIndex(captures, links)`, then `linkFor(capture)` or `productFor(link)`. Load `rose-product-import.js` first. A later connection needs:
+
+1. A variant field in the capture and in the saved product, or an administrator's confirmation that there is only one variant.
+2. Stored link records with `affiliate_url`, `product_url`, `name`, `brand`, `variant` and `provenance` (`source`, `recorded_by`, `recorded_at`, `evidence`). The current affiliate task stores only the link, evidence, time and method.
+3. The complete set of products and link records on every build. A partial set can hide a conflict.
+4. A person's confirmation before a matched link is submitted through the existing attribution step. The database rules still decide what is published.
+
+## ShopMy link offered and confirmed on one card (2026-12-25)
+
+Branch `claude/affiliate-matching`, with `main` at `ddf7ee9` (merged in on 2026-12-28). Pages only: no database change, and `rose_exec_attach_affiliate` is used as it is.
+
+- **IMPLEMENTED:** `rose-executive-shopmy.js`, the ShopMy step in Creative Production.
+  - It offers the link that an administrator approved earlier for the same product (from the combined reviews), with the date.
+  - If the shop address, name, picture, description, brand, color or size changed since, it says "Possible match" and names the changes. Price and category do not count.
+  - Several earlier links are listed and none is chosen. Without one: "We couldn't find one sure link. Paste it below."
+  - "Yes, this is the right product" works only after the link was opened from that card. It is the only confirmation. The page writes the note, which says only what happened. A pasted link uses the same card.
+  - An earlier link that was replaced after its approval says so on the card. If the replacement never reached a review, the page only knows that a link was saved again, and says that.
+  - ShopMy is not told the address of the admin page. After a blocked pop-up, the plain link counts as opened only if the page goes to the background within 3 seconds of the press.
+  - A link that another product uses is named, also in another spelling. Before saving, everything is looked up again, so a change by someone else stops the save. A live campaign is named before it comes down.
+- **TESTED** (synthetic data, invented links, Chromium, PostgreSQL 16 with the Supabase stub): `tests/affiliate-match.test.cjs`, `tests/db/shopmy-pages.sh` (real pages on real SQL, 390 and 1440 px, two administrators, lost replies, blocked pop-ups) and the existing page suites, adapted to the new form.
+- **FOUND AND FIXED while testing:** a link offered after another card was closed could be confirmed without being opened; an old link saved without a usable note was offered but could not be confirmed.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** developer looked at local Chromium screenshots at 390 and 1440 px. Not on a preview or a phone.
+- **NOT TESTED:** Safari, a real iPhone, hosted Supabase, real ShopMy links. Independent QA pending.
+- **LIMITS:** the page cannot see what the opened link shows. A link that was saved but never approved in a combined review is not offered after the product changes. If two administrators save at the same moment, the last one wins, as before.
+- **OPEN:** importing a file from ShopMy, until its real column headings are known.
+
 ## Campaign picture first on the storefront — 2026-12-25 (branch claude/storefront-campaign-image)
 
 - IMPLEMENTED: `rose-campaign-image.js` is the one place that asks `rose_public_campaign`, loads the picture and knows the labels. The homepage finds, all shop cards and the product page use it. The retailer picture shows at once; the campaign picture and its label take exactly its place only after the picture has loaded, and leave together. Card links are unchanged and carry no affiliate link. No SQL change; the saved retailer picture is never changed.
@@ -694,3 +738,28 @@ Replaces how the section above handled movement. That version was merged but nev
 - TESTED locally, synthetic data, Chromium, 320, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` records every frame and allows no visible card or link to move by more than 1 px, for answers after 0, 0.1, 0.5, 1.5, 3 seconds and never. Compared with b4d5d90 for delay and back button (`LIVE_DIR=<folder>`, not part of the GitHub run).
 - DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
 - KNOWN, not changed: on the homepage the banners above the finds load on their own and can move the whole section, as on the live version.
+
+## Product import from any public store — 2026-12-28 (branch claude/universal-importer, not merged, not deployed)
+- CAUSE: `api/product-preview.js` accepted ten store domains only. The extension and the phone capture never had such a list and are unchanged, so nothing has to be reinstalled.
+- IMPLEMENTED: any public `https://` store is accepted. Title, brand, price with currency, description and image come from schema.org Product data, then Open Graph, then the earlier fallbacks. Missing details are named and never guessed: price ranges and prices without a currency stay empty. The pasted link is saved unchanged; the clean product address is shown separately, only for reference and the duplicate check.
+- IMPLEMENTED: when a store refuses, Shop Manager explains why and offers: open the product page, capture from computer or iPhone, fill in by hand with the link kept. Imports stay drafts.
+- SECURITY: the function was open to anyone; it now requires a signed-in administrator, checked like `rose-admin-session.js` (sign-in plus `shop_admins`), without new secrets. Standard port only, no IP addresses, user names or local names. Every DNS answer must be public, and the connection goes to that checked IP address with the certificate verified for the store's name. Each of at most 5 redirects is checked again. 6.5 seconds, 3 MB after decompression, HTML only, no cookies, nothing of the caller forwarded, 30 requests a minute per administrator and running copy.
+- TESTED locally, made-up data: `tests/product-preview.test.cjs` (local TLS server, fake resolver) and `tests/product-preview-browser.cjs` at 390 and 1440 px.
+- NOT TESTED: a real store page, Anthropologie included, the function inside Vercel, and the live administrator check. DEPLOYED: no. VISUALLY VERIFIED: local screenshots only.
+- LIMITS: stores with bot protection or pages that need scripts will still refuse or show little; this is not bypassed. Links that pass through an `http://` redirect are not followed. Reading an affiliate link opens it once from the server, which some networks may count as a click.
+- CORRECTED after independent QA (four defects): (1) an import never removes or replaces a person's own entries; it fills empty fields, says what was kept, and asks before clearing entries for another product. (2) A hostile 3 MB page took minutes; page metadata is now read once and offers, addresses and images are limited, so the worst tested page takes under one second. Redirect addresses over 4,096 characters are refused. (3) A store answering "101 Switching Protocols" left the function waiting; the deadline now covers every wait, and both pages stop after 20 seconds with a message. (4) A list, crossed-out or expired price is no longer taken as the current one; a clearly stated, valid sale price is used, otherwise the price stays empty with a reason.
+- ALSO: product data in CDATA or with raw line breaks, `schema:Product`, prices such as "1,299.00", the status text after a session ends, and products named like a security check.
+- LEFT: the extension and phone shortcut use their own reader, which does not know Open Graph sale prices and may capture the regular price; correcting it needs a reinstall. "1,299" without decimals stays empty because it is ambiguous.
+- PRICE, new design after a third QA: the preview service never writes a price into a form. A likely price is shown beside the Price field with one button, "Use USD 40.00"; only pressing it fills price and currency. When there is no clear price the page says why. Contradictory, conditional, ended or not yet started prices, prices for another option than the page address names, and prices from a data block that names another product are not suggested. This replaces every earlier statement above about prices being filled in. Prices captured by the extension or the phone shortcut follow the same rule since the next step below.
+- FINISHED before the preview: after accepting a price the focus rests on the message, so Enter cannot save the form; a link opens the store page; used items are named; a page title that is only the shop's name is not compared with the product. A preview uses the same database as the live site: save drafts only there.
+- ALSO: values that were entered, saved or accepted by a person count as own even when they equal the store's; a data block that names another product than the page title is pointed out; a second share on the phone asks before replacing entries; odd data blocks are skipped.
+- CHECK ON A PREVIEW: Vercel chooses the Node version, because the project states none. The function uses only long-standing built-in modules. Try one import there before release.
+
+### After a refusal: capture in the browser, and back to the right address — 2026-12-28 (same branch, not merged, not deployed)
+- IMPLEMENTED: after a refusal there is one main button, "Open store page", in three numbered steps for the device in use: Safari's Share menu on an iPhone or iPad, the extension on a computer, by hand on other phones. The other ways and the installation are smaller links. The link is kept.
+- IMPLEMENTED: prices from the shortcut, the extension and the extension's batch are only suggested, with the "Use USD ..." button; a batch saves a price only after that press. The receiving pages do this alone, so an installed shortcut or extension stays as it is.
+- IMPLEMENTED: the link a search started with is kept for at most two hours in that browser and offered unchanged beside the captured store address, with the time of the search and "only if this is the same product". It is not offered for another product page of the same store, and is forgotten after its first capture, on Discard and on Clear form. A description that reads like shop advertising is marked to be checked.
+- RETURN ADDRESS: `rose-capture-target.js` holds the only list: `amandarose.co`, `amanda-rose-website.vercel.app` and this project's preview addresses, `https` only; everything else means the live site. The normal shortcut script and extension are unchanged and open the live site. For a preview there is a separate test shortcut, whose script is shown on that preview's own phone page with that one address written into it, and a separate test extension (not part of the site; built with `scripts/package-product-import.py --test <file.zip>`) in which the person enters the address. On any other address, such as a Vercel branch address, the phone page says that the script opens the live site. The store page and the captured data never take part in the choice. Captured details travel only after the `#` of the address.
+- LIMITS: it is not confirmed that nobody else could register a vercel.app name of the preview form; that is why the form alone never selects an address. Each preview has its own address, so the test shortcut must be updated for each one. The kept link is offered only when search and capture use the same address in the same browser.
+- TESTED locally, made-up data: `tests/capture-return.test.cjs`, `tests/capture-return-browser.cjs` (390 and 1440 px; live, preview and look-alike addresses, hostile data, today's shortcut script and extension data, no save without a press).
+- NOT TESTED: a real iPhone, Safari's Share menu, a real store. DEPLOYED: no. VISUALLY VERIFIED: local screenshots only.

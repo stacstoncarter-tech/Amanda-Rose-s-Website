@@ -1,10 +1,10 @@
 name: Executive database checks
 on:
   pull_request:
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-affiliate-match.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
   push:
     branches: [main]
-    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
+    paths: ['database/**', 'tests/*.sql', 'tests/db/**', 'tests/fixtures/editor-publish.json', 'tests/editor-publish-payload.cjs', 'tests/executive-browser-support.cjs', 'executive*.html', 'rose-executive*.*', 'rose-image-*.js', 'rose-affiliate-match.js', 'rose-admin-session.js', 'tests/image-fixtures.cjs', 'product.html', 'rose-shopping.js', 'offer-editor.html', 'rose-batch-import.js', 'rose-product-import*.js', '.github/workflows/executive-database.yml']
 permissions:
   contents: read
 jobs:
@@ -73,6 +73,12 @@ jobs:
           npm install --no-save --no-audit --no-fund playwright@1.57.0
           npx playwright install --with-deps chromium
       - run: bash tests/db/artwork-pages.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+      # The ShopMy step: earlier, possible, several and pasted links.
+      - run: bash tests/db/shopmy-pages.sh
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'

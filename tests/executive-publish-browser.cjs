@@ -90,6 +90,7 @@ async function admin(width,over={}){
   if(name==='user')return send({id:'one',email:'one@x.test'});if(name==='shop_admins')return send([{user_id:'one'}]);
   const none=require('./executive-no-library.cjs')(new URL(req.url()));if(none)return send(none,404);
   if(name==='rose_exec_settings')return send([{id:true,paused:false,additional_budget_cents:0}]);if(name==='rose_exec_agents'||name==='rose_exec_events'||name==='rose_offer_catalog')return send([]);
+  if(name==='rose_exec_reviews')return send([]);
   if(name==='rose_exec_campaigns')return send([{id:CID,product_id:PID,status:'ready',product:{name:product.name},created_at:'2026-12-22T10:00:00Z'}]);
   if(name==='rose_exec_tasks')return send([{campaign_id:CID,kind:'distribution',status:b.live?'done':'blocked',reason:b.live?'Published to the website only. Social posting is not built.':'Requires verified website/social publishing adapters',output:{}}]);
   if(name==='rose_exec_publication_queue')return send([{campaign_id:CID,ready:true,approved:true,releasable:b.releasable,release_blockers:b.releasable?[]:['not_published'],state:'ready',fingerprint:FP,missing:[],review:null,preview:{product_id:PID,name:product.name,retailer_url:RETAILER,affiliate_url:LINK,caption:'Synthetic caption',image_type:'photo',artwork_path:'campaigns/'+CID+'/art.png'},publication:publication()}]);

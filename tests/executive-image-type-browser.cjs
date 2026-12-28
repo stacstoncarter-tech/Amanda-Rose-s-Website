@@ -23,6 +23,7 @@ async function world(width){
   if(name==='user')return send({id:'one',email:'one@x.test'});if(name==='shop_admins')return send([{user_id:'one'}]);
   if(name==='rose_public_catalog')return send([product]);if(name==='rose_public_campaign'){const v=isLive()?{artwork:b.live.path,shop_url:LINK,image_type:art().image_type}:null;b.anonymous.push(v);return send(v)}
   if(name==='rose_exec_settings')return send([{id:true,paused:false,additional_budget_cents:0}]);
+  if(name==='rose_exec_reviews')return send([]);
   if(name==='rose_exec_campaigns')return send([{id:CID,product_id:PID,status:ready()?'ready':'blocked',product:{name:product.name,url:product.url,source_updated_at:REV},created_at:REV}]);
   if(name==='rose_exec_tasks')return send([['creative','done'],['copy','done'],['affiliate','done',{evidence:NOTE}],['image',b.image?'done':'blocked',b.image],['quality',ready()?'done':'blocked'],['distribution',b.live?'done':'blocked']].map(([kind,status,output])=>({campaign_id:CID,kind,status,reason:'',output:output||{}})));
   if(name==='rose_exec_publication_queue')return send([gate()]);if(name==='rose_exec_release_problems')return send({files:[],next:null});

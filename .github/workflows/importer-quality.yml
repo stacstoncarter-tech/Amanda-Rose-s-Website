@@ -4,6 +4,13 @@ on:
     paths:
       - 'extension/product-importer/**'
       - 'offer-editor.html'
+      - 'api/product-preview.js'
+      - 'rose-mobile-capture.js'
+      - 'rose-capture-*.js'
+      - 'extension/test-target.js'
+      - 'tests/capture-*.cjs'
+      - 'mobile-capture.html'
+      - 'tests/product-preview*.cjs'
       - 'rose-admin-session.js'
       - 'rose-product-import*.js'
       - 'rose-batch-import*.js'
@@ -17,6 +24,13 @@ on:
     paths:
       - 'extension/product-importer/**'
       - 'offer-editor.html'
+      - 'api/product-preview.js'
+      - 'rose-mobile-capture.js'
+      - 'rose-capture-*.js'
+      - 'extension/test-target.js'
+      - 'tests/capture-*.cjs'
+      - 'mobile-capture.html'
+      - 'tests/product-preview*.cjs'
       - 'rose-admin-session.js'
       - 'rose-product-import*.js'
       - 'rose-batch-import*.js'
@@ -39,6 +53,8 @@ jobs:
           npm install --no-save --no-audit --no-fund playwright@1.57.0
           npx playwright install --with-deps chromium
       - run: node tests/importer-batch-browser.cjs
+      - run: node tests/product-preview-browser.cjs
+      - run: node tests/capture-return-browser.cjs
   native-extension:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
