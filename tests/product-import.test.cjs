@@ -67,3 +67,10 @@ test('popup captures only the active tab and hands off the reviewed payload',asy
  assert.equal(JSON.parse(decodeURIComponent(url.hash.slice('#rose-import='.length))).url,result.url);
  assert.equal(calls[3],'close');
 });
+test('extension and phone capture work on a store nobody prepared for',()=>{
+ const url='https://www.anthropologie.com/shop/fixture-dress?color=011&ranMID=1',product={'@type':'Product',name:'Fixture dress',brand:{name:'Fixture Label'},image:['//images.fixture.invalid/a.jpg'],offers:{price:'168.00',priceCurrency:'USD'}};
+ const o=importer.normalize(JSON.parse(JSON.stringify(capture({url,product}))));
+ assert.deepEqual([o.name,o.brand,o.price,o.currency,o.image,o.url],['Fixture dress','Fixture Label','168.00','USD','https://images.fixture.invalid/a.jpg',url]);
+ const shared=require('../rose-mobile-capture.js').parseFragment('#rose-url='+encodeURIComponent(url));assert.equal(shared.data.url,url);
+ const empty=capture({url:'https://shop.fixture-two.com/item/7',product:{},h1:'Plain page'});assert.equal(empty.name,'Plain page');assert.equal(empty.price,'');assert.equal(empty.brand,'');assert(empty.warnings.some(w=>/Missing image/.test(w)));
+});

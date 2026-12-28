@@ -39,10 +39,12 @@ const capture=id=>({version:1,name:'QA '+id,brand:'Fixture',url:'https://vendor.
    await page.locator('#email').fill('qa@example.com');await page.locator('#password').fill('test-only');await page.locator('#login button').click();
    await page.locator('#workspace').waitFor({state:'visible'});await page.locator('#offer-form input[name=name]').fill('Unsaved existing form');
    await btn.click();await panel.getByText('1 verified draft(s) · 1 existing product(s) · 1 failed.',{exact:false}).waitFor();
-   assert.equal(rows.length,2);assert.equal(rows[0].name,'Original existing');assert.equal(rows[1].status,'draft');assert.equal(rows[1].featured,false);assert.equal(rows[1].url,capture('new').url);assert.equal(rows[1].catalog.imported_price,'19.99');
+   assert.equal(rows.length,2);assert.equal(rows[0].name,'Original existing');assert.equal(rows[1].status,'draft');assert.equal(rows[1].featured,false);assert.equal(rows[1].url,capture('new').url);assert.equal(rows[1].catalog.imported_price,null);
    assert.equal(await page.locator('#offer-form input[name=name]').inputValue(),'Unsaved existing form');
-   await page.reload();await panel.getByText('Draft saved and verified.').waitFor();await page.locator('#workspace').waitFor({state:'visible'});await btn.click();
-   await panel.getByText('1 verified draft(s) · 0 existing product(s) · 0 failed.',{exact:false}).waitFor();assert.equal(rows.length,3);assert.equal(inserts,2);
+   await page.reload();await panel.getByText('Draft saved and verified.').waitFor();await page.locator('#workspace').waitFor({state:'visible'});
+   // A price is saved only after its own button; the choice survives a reload.
+   await panel.getByRole('button',{name:'Use USD 19.99',exact:true}).click();assert.equal(inserts,1);await page.reload();await panel.getByText('USD 19.99 will be saved with this product.').waitFor();await page.locator('#workspace').waitFor({state:'visible'});await btn.click();
+   await panel.getByText('1 verified draft(s) · 0 existing product(s) · 0 failed.',{exact:false}).waitFor();assert.equal(rows.length,3);assert.equal(inserts,2);assert.equal(rows[2].catalog.imported_price,'19.99');
    assert.ok(rows.slice(1).every(x=>x.status==='draft'&&x.featured===false));
    const overflow=await page.evaluate(()=>({scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth}));assert.equal(overflow.scroll,overflow.client);assert.deepEqual(errors,[]);
    await panel.getByRole('button',{name:'Close batch'}).click();await page.reload();assert.equal(await panel.count(),0);
