@@ -1,7 +1,7 @@
 // Private photo links typed into any saved field are never sent, stored, logged or shown again, and what
 // Creative Production needs, stores and sends about references. Every link and record here is synthetic.
 // SITE_ROOT can point at another copy of the site, to show what an earlier version did.
-const {launch,fileList,variant,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {enterShopmy,openShopmy,launch,fileList,variant,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(process.env.SITE_ROOT||path.join(__dirname,'..')),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
 const served=[],server=http.createServer((req,res)=>{served.push(req.url);const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const SECRET='BEARERFAKE',album='https://www.icloud.com/sharedalbum/#'+SECRET;
@@ -37,6 +37,7 @@ async function open(browser,name,width,state={}){
   if(p.endsWith('/rose_exec_agents'))return ok(s.agents);
   if(p.endsWith('/rose_exec_events'))return ok(s.events);
   if(p.endsWith('/rose_offer_catalog'))return ok([]);
+  if(p.endsWith('/rose_exec_reviews'))return ok([]);
   if(p.endsWith('/rose_exec_campaigns'))return ok([{id:cid,product_id:user,product:s.product,status:'blocked',created_at:rev}]);
   if(p.endsWith('/rose_exec_tasks'))return ok([task('creative','done',{shots:['Full look']}),task('copy','done',{caption:'QA caption'}),task('affiliate','done',{url:'https://go.shopmy.us/p/TEST-FIXTURE',...s.output}),task('image','blocked')]);
   if(p.endsWith('/rose_exec_assets')){const old=noPeople(new URL(req.url()));if(old)return ok(old,400)}if(p.endsWith('/rose_exec_assets')){const path=new URL(req.url()).searchParams.get('object_path');return ok(path?[{id:'art',kind:'campaign_image',source_note:'Synthetic imported artwork',object_path:path.slice(3)}]:s.assets)}
@@ -82,16 +83,15 @@ async function creative(browser,width){
   if(!await page.locator('#attach-form').isVisible()){await page.locator('#artwork button').first().click();await page.locator('#attach-form').waitFor()}
   await page.locator('#image-evidence').fill(text);await page.locator('#image-confirm').check();await t.refused('image review evidence',kind,()=>page.locator('#attach-form button').click());
   await page.check('#people [value=amanda]');await page.selectOption('#likeness','likeness-1');await page.locator('#image-file').setInputFiles(file('a.png'));await page.locator('#image-note').fill(text);await page.check('#image-type [value=ai]');await t.refused('artwork provenance',kind,()=>page.locator('#image-form button').click());
-  await page.locator('#affiliate-url').fill('https://go.shopmy.us/p/TEST-FIXTURE');await page.locator('#affiliate-note').fill(text);await page.locator('#affiliate-confirm').check();await t.refused('ShopMy evidence',kind,()=>page.locator('#affiliate-form button').click());
-  await page.locator('#affiliate-url').fill('https://go.shopmy.us/p/x?u='+encodeURIComponent(link));await page.locator('#affiliate-note').fill(note);await page.locator('#affiliate-confirm').check();await t.refused('ShopMy address',kind,()=>page.locator('#affiliate-form button').click());
+  await page.locator('#affiliate-url').fill('https://go.shopmy.us/p/x?u='+encodeURIComponent(link));await t.refused('ShopMy address',kind,()=>page.locator('#affiliate-form button').click());
  }
  // A file can be named after a link; the message about a bad file must not repeat it.
  await page.locator('#reference-file').setInputFiles({name:encodeURIComponent(album)+'.png',mimeType:'image/png',buffer:Buffer.from('not an image')});await page.locator('#reference-note').fill(note);await page.locator('#reference-confirm').check();
  await page.evaluate(()=>{said.length=0;document.querySelector('#status').textContent=''});await page.locator('#reference-form button').click();await page.waitForFunction(()=>/was not saved/.test(document.querySelector('#status').textContent));problem(!(await page.evaluate(()=>said.join(' '))).includes(SECRET),t.where+': a status message repeated a file name holding a link');
  if(process.env.SHOT_DIR){await page.locator('#reference-note').fill('See '+album);await page.locator('#reference-file').setInputFiles(file('a.png'));await page.locator('#reference-form button').click();await page.waitForFunction(()=>/Remove the/.test(document.querySelector('#status').textContent));await page.screenshot({path:path.join(process.env.SHOT_DIR,'links-creative-'+width+'.png')})}
- await page.locator('#affiliate-url').fill('https://go.shopmy.us/p/TEST-FIXTURE');await page.locator('#affiliate-note').fill(note);await page.locator('#affiliate-confirm').check();
- await t.saves(()=>page.locator('#affiliate-form button').click(),'/rose_exec_attach_affiliate').then(b=>assert.deepEqual(b,{p_campaign:cid,p_url:'https://go.shopmy.us/p/TEST-FIXTURE',p_evidence:note}),e=>problem(false,t.where+': an ordinary email address was refused'));
- await t.clean();console.log('DONE '+width+'px Creative Production: 5 fields, 6 kinds of link, file name');
+ await enterShopmy(page,'https://go.shopmy.us/p/OTHER');await openShopmy(page);
+ await t.saves(()=>page.click('#shopmy-yes'),'/rose_exec_attach_affiliate').then(b=>{assert.equal(b.p_url,'https://go.shopmy.us/p/OTHER');assert.match(b.p_evidence,/^Pasted by an administrator\. The administrator opened the link/)});
+ await t.clean();console.log('DONE '+width+'px Creative Production: 4 fields, 6 kinds of link, file name');
 }
 async function command(browser,width){
  const t=await open(browser,'executive.html',width),{page}=t;await page.locator('summary',{hasText:'Register specialist'}).click();
