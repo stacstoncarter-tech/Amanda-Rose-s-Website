@@ -194,38 +194,32 @@ function imageUrl(v,base,depth=0,tries={left:100}){
  if(typeof v!=='string'||v.length>LIMITS.url||!v.trim())return '';
  return safeUrl(decode(v.trim()),base)?.href||'';
 }
-// PRICES. A price is taken only when it is plainly the one price a normal shopper pays for one new piece
-// now. Everything has to be recognised: an unknown field, type, condition or date, or two places that
-// disagree, means no price. An empty price is fine, a wrong one is not.
+// PRICES. The result is only a suggestion that a person checks and accepts. There is none when the page
+// contradicts itself, or when the only prices are conditional, over, or not started.
 class Unclear extends Error{}
 const unclear=why=>{throw new Unclear(why)};
-const WHY={several:'the page shows several prices',conflict:'different places on the page state different prices',dates:'it is not certain that the stated price applies today',special:'the stated price may only apply under certain conditions',amount:'the amount or the currency is not clearly stated',stock:'the page does not show the product as available now'};
-const given=v=>v!=null&&v!=='';
-// "1,299.00" is clear because both separators are there; "1,299" could mean two things.
+const WHY={none:'the page does not state a price that can be read',several:'the page states more than one price',dates:'it is not certain that the stated price applies today',special:'the stated price only applies under certain conditions',product:'it is not certain that the price belongs to this product'};
+const given=v=>v!=null&&v!==''&&v!==false;
+// "1,299.00" is clear because both separators are there; "1,299" and "1.299" could mean two things.
 function exactPrice(price,currency){
- if(!['string','number'].includes(typeof price)||typeof currency!=='string')unclear(WHY.amount);
+ if(!['string','number'].includes(typeof price)||typeof currency!=='string')unclear(WHY.none);
  price=String(price).slice(0,30).trim();currency=currency.slice(0,9).trim().toUpperCase();
  if(/^\d{1,3}(,\d{3})+\.\d{2}$/.test(price))price=price.replaceAll(',','');
  else if(/^\d{1,3}(\.\d{3})+,\d{2}$/.test(price))price=price.replaceAll('.','').replace(',','.');
- if(!/^\d{1,8}(\.\d{1,2})?$/.test(price)||!(Number(price)>0)||!/^[A-Z]{3}$/.test(currency))unclear(WHY.amount);
- return {price,currency};
+ const m=/^(\d{1,8})(?:\.(?!\d{3}$)(\d{1,2})0*)?$/.exec(price);
+ if(!m||!(Number(price)>0)||!/^[A-Z]{3}$/.test(currency))unclear(WHY.none);
+ return {price:m[1]+(m[2]?'.'+m[2]:''),currency};
 }
 const samePrice=(a,b)=>Number(a.price)===Number(b.price)&&a.currency===b.currency;
-function agreed(prices,why=WHY.several){
- if(!prices.length)unclear(WHY.amount);
- if(!prices.every(p=>samePrice(p,prices[0])))unclear(why);
- return prices[0];
-}
 // The earliest and latest moment a date can mean. Without a zone it may be meant anywhere from UTC+14 to
 // UTC-12, and a plain date may mean the start or the end of that day.
 const HOUR=36e5;
 function moment(v){
- const m=typeof v==='string'&&v.length<60&&/^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s?(?:(Z)|([+-])(\d\d):?(\d\d))?)?$/i.exec(v.trim());
+ const m=typeof v==='string'&&v.length<60&&/^(\d{4})-(\d\d?)-(\d\d?)(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?\s?(?:(Z)|([+-])(\d\d):?(\d\d))?)?$/i.exec(v.trim());
  if(!m)unclear(WHY.dates);
- const [y,mo,d,h,mi,sec]=m.slice(1,7).map(x=>Number(x||0)),t=Date.UTC(y,mo-1,d,h,mi,sec),back=new Date(t);
- if(back.getUTCFullYear()!==y||back.getUTCMonth()!==mo-1||back.getUTCDate()!==d||back.getUTCHours()!==h||back.getUTCMinutes()!==mi)unclear(WHY.dates);
- if(m[7])return [t,t];
- if(m[8]){const offset=(Number(m[9])*60+Number(m[10]))*6e4;if(offset>14*HOUR||Number(m[10])>59)unclear(WHY.dates);const exact=m[8]==='+'?t-offset:t+offset;return [exact,exact]}
+ const [y,mo,d,h,mi,sec]=m.slice(1,7).map(x=>Number(x||0)),t=Date.UTC(y,mo-1,d,h,mi,sec),offset=(Number(m[9]||0)*60+Number(m[10]||0))*6e4;
+ if(new Date(t).getUTCMonth()!==mo-1||new Date(t).getUTCDate()!==d||offset>14*HOUR)unclear(WHY.dates);
+ if(m[7]||m[8]){const exact=m[8]==='+'?t-offset:t+offset;return [exact,exact]}
  return [t-14*HOUR,t+(m[4]?12:36)*HOUR];
 }
 // True or false only when certain.
@@ -235,73 +229,55 @@ function current(starts,ends){
  if(from.some(([,last])=>last>now)||until.some(([first])=>first<=now))unclear(WHY.dates);
  return true;
 }
-const onlyKnown=(o,known)=>{for(const key of Object.keys(o))if(!known.has(key)&&given(o[key]))unclear(WHY.special)};
-const word=v=>typeof v==='string'?lastWord(v).replace(/[^a-z]/g,''):'?';
-const single=(v,allowed,why)=>{if(given(v)&&!allowed.includes(word(v)))unclear(why)};
-const special=/\b(instal?lments?|payments? of|(per|a|each) (month|week)|monthly|subscri(be|ption)|members?('s)? (price|only)|(delivery|shipping|service) (fee|charge|cost|price)|deposit|rental|lease|bulk|wholesale|with code|coupon|student price)\b|^\W*(delivery|shipping|postage)\b/i;
-const available=['instock','onlineonly','limitedavailability','preorder','backorder','availablefororder','available'];
-const common=['@type','@id','@context','url','name','description','price','priceCurrency','priceType','validFrom','validThrough','eligibleQuantity','valueAddedTaxIncluded'];
-const specKeys=new Set(common),offerKeys=new Set([...common.filter(k=>k!=='priceType'),'priceSpecification','priceValidUntil','availabilityStarts','availabilityEnds','availability','itemCondition','businessFunction','seller','offeredBy','sku','mpn','gtin','gtin8','gtin12','gtin13','gtin14','productID','identifier','image','color','size','brand','itemOffered','shippingDetails','hasMerchantReturnPolicy','inventoryLevel','aggregateRating','review','lowPrice','highPrice','offerCount','offers']);
-function onePiece(o,currency){
- const q=o.eligibleQuantity;
- if(given(q)&&!(Number(isObject(q)?q.value??q.minValue:q)===1&&(!isObject(q)||Object.keys(q).every(k=>['@type','value','minValue'].includes(k)||k==='unitCode'&&['C62','EA','H87'].includes(q[k])))))unclear(WHY.special);
- // Prices without tax are normal for shoppers in the United States and Canada only.
- if(given(o.valueAddedTaxIncluded)&&!/^(.*\/)?true$/i.test(String(['string','boolean'].includes(typeof o.valueAddedTaxIncluded)?o.valueAddedTaxIncluded:'?').slice(-40))&&!['USD','CAD'].includes(currency))unclear(WHY.special);
- if([o.name,o.description].some(t=>typeof t==='string'&&special.test(t.slice(0,2000))))unclear(WHY.special);
-}
 const most=500;
-const objects=v=>{const all=[].concat(v??[]);if(all.length>most)unclear(WHY.several);if(!all.every(isObject))unclear(WHY.amount);return all};
-// Prices next to the current one that a shopper does not pay for the product, or not without a membership.
-const usual=['listprice','strikethroughprice','msrp','srp','regularprice'];
-function offerPrice(o,currency,depth=0){
- if(depth>3)unclear(WHY.several);
- onlyKnown(o,offerKeys);
- const type=types(o);if(given(o['@type'])&&(type.length!==1||!['offer','aggregateoffer'].includes(type[0])))unclear(WHY.special);
- single(o.itemCondition,['newcondition','new'],WHY.special);single(o.businessFunction,['sell'],WHY.special);single(o.availability,available,WHY.stock);
- if(!current([o.validFrom,o.availabilityStarts],[o.priceValidUntil,o.validThrough,o.availabilityEnds]))unclear(WHY.dates);
- const unit=given(o.priceCurrency)?o.priceCurrency:currency,stated=[],above=[];
- if(given(o.lowPrice)||given(o.highPrice)){
-  if(!given(o.lowPrice)||!given(o.highPrice))unclear(WHY.several);
-  stated.push(exactPrice(o.lowPrice,unit),exactPrice(o.highPrice,unit));
- }
- for(const inner of objects(o.offers))stated.push(offerPrice(inner,unit,depth+1));
- if(given(o.price))stated.push(exactPrice(o.price,unit));
- for(const s of objects(o.priceSpecification)){
-  const kind=types(s);
-  if(given(s['@type'])&&kind.length!==1)unclear(WHY.special);
-  if(given(s.validForMemberTier)||given(s.referenceQuantity)||['deliverychargespecification','paymentchargespecification'].includes(kind[0]))continue;
-  if(kind.length&&!['pricespecification','unitpricespecification'].includes(kind[0]))unclear(WHY.special);
-  onlyKnown(s,specKeys);
-  const name=given(s.priceType)?word(s.priceType):'',own=given(s.priceCurrency)?s.priceCurrency:unit;
-  if(name&&name!=='saleprice'&&!usual.includes(name))unclear(WHY.special);
-  if(!current([s.validFrom],[s.validThrough]))continue;
-  const price=exactPrice(s.price,own);onePiece(s,price.currency);
-  (usual.includes(name)?above:stated).push(price);
- }
- const price=agreed(stated);onePiece(o,price.currency);
- if(above.some(p=>p.currency!==price.currency||Number(p.price)<Number(price.price)))unclear(WHY.conflict);
- return price;
+const objects=v=>{const all=[].concat(v??[]);if(all.length>most)unclear(WHY.several);return all.filter(isObject)};
+const word=v=>typeof v==='string'?lastWord(v).replace(/[^a-z]/g,''):'?';
+const special=/\b(instal?lments?|payments? of|(per|a|each) (month|week)|monthly|subscri(be|ption)|members?('s)? (price|only)|(delivery|shipping|service) (fee|charge|cost|price)|deposit|rental|lease|bulk|wholesale|with code|coupon|student price)\b|^\W*(delivery|shipping|postage)\b/i;
+const specialKey=/member|customertype|duration|transactionvolume|addon|billing|instal|lease|subscription|pricecomponent/i;
+function conditional(o){
+ const q=o.eligibleQuantity;
+ return Object.keys(o).some(k=>given(o[k])&&specialKey.test(k))||types(o).some(t=>/lease|demand|delivery|payment|compound/.test(t))
+  ||given(q)&&Number(isObject(q)?q.value??q.minValue??1:q)!==1||given(o.businessFunction)&&!/sell/.test(word(o.businessFunction))
+  ||[o.name,o.description].some(t=>typeof t==='string'&&special.test(t.slice(0,2000)));
 }
-// Open Graph has its own words for a sale price and its period. Returns null when it states no price.
-function tagPrice(metas,marked){
- const values=(...keys)=>['product:','og:'].flatMap(p=>keys.flatMap(k=>metas.get(p+k)||[])).map(v=>decode(v.slice(0,80)).trim());
- const one=(...keys)=>{const all=[...new Set(values(...keys))];if(all.length>1)unclear(WHY.conflict);return all[0]};
- const priced=[...metas.keys()].filter(k=>/^(product|og):.*price/.test(k));
- if(!marked.length&&!priced.some(k=>/amount$/.test(k)&&!/original|standard/.test(k)))return null;
- if(priced.some(k=>!/^(product|og):(price:(amount|currency|standard_amount)|(sale_price|original_price):(amount|currency)|sale_price_dates:(start|end))$/.test(k)))unclear(WHY.special);
- single(one('condition'),['new','newcondition'],WHY.special);single(one('availability'),available,WHY.stock);
- if(!current([],[one('expiration_time')]))unclear(WHY.dates);
- const currency=one('price:currency'),amounts=values('price:amount'),sales=values('sale_price:amount');
- const regular=amounts.length?agreed(amounts.map(v=>exactPrice(v,currency)),WHY.conflict):null;
- let now=regular;
- if(sales.length&&current([one('sale_price_dates:start')],[one('sale_price_dates:end')])){
-  now=agreed(sales.map(v=>exactPrice(v,one('sale_price:currency')??currency)),WHY.conflict);
-  if(regular&&(regular.currency!==now.currency||Number(now.price)>Number(regular.price)))unclear(WHY.conflict);
+const soldOut=o=>{const all=[].concat(o.availability??[]).slice(0,20).map(word);return all.length>0&&all.every(a=>/outofstock|soldout|discontinued/.test(a))};
+// Prices next to the current one that a shopper does not pay.
+const usual=['listprice','strikethroughprice','msrp','srp','regularprice'];
+// Sorts every amount of an offer, of its price notes and of the offers inside it into the lists of 'to'.
+function collect(o,unit,to,why='',depth=0){
+ if(depth>4)unclear(WHY.several);
+ if(!why&&conditional(o))why=WHY.special;
+ if(!why&&!current([o.validFrom,o.availabilityStarts],[o.priceValidUntil,o.validThrough,o.availabilityEnds]))why=WHY.dates;
+ if(given(o.priceCurrency))unit=o.priceCurrency;
+ const kind=given(o.priceType)?word(o.priceType):'saleprice',amounts=[o.price,o.lowPrice,o.highPrice,o.minPrice,o.maxPrice].filter(given);
+ if(!why&&kind!=='saleprice'&&!usual.includes(kind))why=WHY.special;
+ // A price per unit of measure says nothing about the piece.
+ if(!given(o.referenceQuantity))for(const amount of amounts){
+  try{const p=exactPrice(amount,unit);(why?to.excluded:usual.includes(kind)?to.above:soldOut(o)?to.sold:to.stated).push({...p,why})}catch(e){if(!why)throw e}
  }
- // Prices marked in the page itself carry their currency elsewhere, so only the amount is compared.
- if(marked.length){const unit=now?.currency||'XXX',amount=agreed(marked.map(v=>exactPrice(decode(v.slice(0,80)),unit)),WHY.conflict);if(now&&!samePrice(now,amount))unclear(WHY.conflict);now||={price:amount.price,currency:''}}
- if(!now)unclear(WHY.dates);
- return now;
+ if(!why&&(given(o.lowPrice)!==given(o.highPrice)||given(o.minPrice)!==given(o.maxPrice)))unclear(WHY.several);
+ for(const inner of [...to.pick(objects(o.offers),x=>[x.url]),...objects(o.priceSpecification)])collect(inner,unit,to,why,depth+1);
+}
+// Open Graph has its own words for a sale price and its period.
+function collectTags(metas,to){
+ const values=key=>['product:','og:'].flatMap(p=>metas.get(p+key)||[]).map(v=>decode(v.slice(0,80)).trim());
+ const read=(key,list,why)=>{for(const v of values(key+':amount'))list.push({...exactPrice(v,values(key+':currency')[0]||values('price:currency')[0]||to.stated[0]?.currency),why})};
+ const sale=values('sale_price:amount').length>0,now=sale&&current(values('sale_price_dates:start'),values('sale_price_dates:end'));
+ if(sale)read('sale_price',now?to.stated:to.excluded,WHY.dates);
+ read('price',now?to.above:to.stated);
+}
+function suggested(to){
+ const all=to.stated.length?to.stated:to.sold,price=all[0];
+ if(!price)unclear(to.excluded[0]?.why||WHY.none);
+ if(!all.every(p=>samePrice(p,price))||to.above.some(p=>p.currency!==price.currency||Number(p.price)<Number(price.price)))unclear(WHY.several);
+ const same=to.excluded.find(p=>samePrice(p,price));if(same)unclear(same.why);
+ return {price:price.price,currency:price.currency};
+}
+// Whether a product name clearly speaks about something else than the page title.
+const words=v=>new Set(text(v,300).toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').match(/[\p{L}\p{N}]{2,}/gu)||[]);
+function differs(name,title){
+ const a=words(name),b=words(title),shared=[...a].filter(w=>b.has(w)).length;
+ return a.size>0&&b.size>0&&shared/Math.min(a.size,b.size)<=0.5;
 }
 function logoFromTags(tags,base){
  let best={url:'',score:-1};
@@ -340,61 +316,64 @@ export function extract(html,page){
  const meta=(...keys)=>{for(const key of keys)if(metas.has(key))return metas.get(key)[0];return ''};
  const path=u=>u.pathname.replace(/\/$/,''),clean=cleanAddress(tags,page),paths=[path(page),path(new URL(clean))];
  const here=v=>{if(typeof v!=='string'||!v)return false;const u=safeUrl(v,page);return !!u&&bareHost(u)===bareHost(page)&&paths.includes(path(u))};
- const wanted=page.searchParams.get('variant');
- // Remembered per address and limited: a page may list any number of them.
- const seen=new Map();let tooMany=false;
- const variantOf=v=>{
-  if(seen.has(v))return seen.get(v);
-  if(seen.size>=2000||v.length>LIMITS.url){tooMany=true;return null}
-  let id=null;try{id=new URL(v,page).searchParams.get('variant')}catch{}
-  seen.set(v,id);return id;
+ // An address that names another option than the page (color=red, not blue) speaks about something else.
+ const chosen=[...page.searchParams].filter(([k])=>!tracking.test(k)).slice(0,50);let looked=0;
+ const option=urls=>{
+  let best=0;
+  for(const v of urls){
+   if(typeof v!=='string'||!v.includes('?'))continue;
+   if(++looked>2000||v.length>LIMITS.url)unclear(WHY.several);
+   let named;try{named=new Map(new URL(v,page).searchParams)}catch{continue}
+   const shared=chosen.filter(([k])=>named.has(k)),same=shared.every(([k,x])=>named.get(k).toLowerCase()===x.toLowerCase());
+   if(shared.length&&same)return 1;
+   if(!same)best=-1;
+  }
+  return best;
  };
- const chosen=x=>!!wanted&&[x.url,...list(x.offers).map(o=>o.url)].some(u=>typeof u==='string'&&variantOf(u)===wanted);
+ // The entries for exactly this option, or else those that do not name another one.
+ const pick=(all,urls)=>{
+  const fit=all.map(x=>option(urls(x))),top=Math.max(-1,...fit);
+  if(all.length&&top<0)unclear(WHY.product);
+  return all.filter((x,i)=>fit[i]===top);
+ };
+ const variantUrls=v=>[v.url,...list(v.offers).slice(0,most).map(o=>o.url)];
+ const attempt=(read,other)=>{try{return read()}catch(e){if(e instanceof Unclear)return other;throw e}};
+ const heading=text(meta('og:title','twitter:title')||title,300),strange=p=>typeof p.name==='string'&&differs(p.name,heading);
  const group=groups.find(g=>here(g.url))||(groups.length===1&&!products.length?groups[0]:null);
- const matching=products.filter(p=>here(p.url));
- const certain=group||matching.find(chosen)||(matching.length===1||matching.length&&!wanted?matching[0]:null)||(products.length===1&&!products[0].url?products[0]:null);
- const product=certain||products[0]||groups[0];
+ const matching=products.filter(p=>here(p.url)),loose=products.filter(p=>!p.url),fitting=loose.filter(p=>!strange(p));
+ const certain=group||attempt(()=>pick(matching,variantUrls)[0],null)||(products.length===1?loose[0]:fitting.length===1?fitting[0]:null);
+ const product=certain||products[0]||groups[0],other=!!certain&&strange(certain);
  const nameTag=meta('og:title','twitter:title');
  if(!product&&!meta('og:image','product:price:amount','og:price:amount')&&[title,decode(nameTag.slice(0,300))].some(t=>challenge.test(t)))fail('blocked','The store showed a security check instead of the product.'+MANUAL);
- const variants=group?list(group.hasVariant):[],picked=variants.filter(chosen),variant=picked.length===1?picked[0]:null;
- const variantPrice=p=>{
-  const offers=objects(p.offers);
-  if(!wanted)return agreed(offers.map(o=>offerPrice(o,unit)));
-  const ids=offers.map(o=>typeof o.url==='string'?variantOf(o.url):null),mine=offers.filter((o,i)=>ids[i]===wanted);
-  if(!mine.length&&ids.some(Boolean))unclear(WHY.several);
-  return agreed((mine.length?mine:offers).map(o=>offerPrice(o,unit)));
- };
- const groupPrice=g=>{
-  const all=objects(g.hasVariant);if(!all.length)return variantPrice(g);
-  const mine=wanted?all.filter(chosen):all;if(!mine.length)unclear(WHY.several);
-  return agreed(mine.map(variantPrice));
- };
- // Every place that may speak about this product has to state the same price.
- const about=p=>p===certain||p.url==null||here(p.url)&&!(wanted&&![null,wanted].includes(variantOf(p.url)));
- const units=[...new Set(['product:price:currency','og:price:currency'].flatMap(k=>metas.get(k)||[]).map(v=>v.trim().toUpperCase()))],unit=units.length===1?units[0]:undefined;
- let price=null,why='';
+ const variants=group?list(group.hasVariant):[],picked=attempt(()=>pick(variants.slice(0,most),variantUrls),[]),variant=picked.length===1&&(variants.length===1||option(variantUrls(picked[0]))===1)?picked[0]:null;
+ let listed_price=null,price_note='';
  try{
-  if(product&&!certain)unclear(WHY.several);
-  const marked=tags.filter(t=>t.attrs.itemprop==='price'&&t.attrs.content?.trim()).slice(0,most).map(t=>t.attrs.content);
-  const sources=[...groups.filter(g=>about(g)&&(given(g.offers)||given(g.hasVariant))).map(g=>()=>groupPrice(g)),...products.filter(p=>about(p)&&given(p.offers)).map(p=>()=>variantPrice(p))];
-  const stated=sources.map(read=>read()),tagged=tagPrice(metas,marked);
-  // Tags alone do not say which of several variants they mean.
-  if(tagged&&!stated.length&&wanted)unclear(WHY.several);
-  if(tagged){if(stated.length&&!tagged.currency)tagged.currency=stated[0].currency;if(!tagged.currency)unclear(WHY.amount);stated.push(tagged)}
-  if(tooMany)unclear(WHY.several);
-  if(stated.length)price=agreed(stated,WHY.conflict);
- }catch(e){why=e instanceof Unclear?e.message:WHY.special}
+  if(product&&!certain||other)unclear(WHY.product);
+  const to={stated:[],sold:[],excluded:[],above:[],pick},unit=meta('product:price:currency','og:price:currency')||undefined;
+  // Every block that speaks about this product counts, so that contradictions are seen.
+  for(const p of new Set([certain,...groups.filter(g=>here(g.url)),...matching.filter(p=>attempt(()=>option([p.url]),-1)>=0),...fitting])){
+   if(!p)continue;
+   for(const part of [p,...pick(objects(p.hasVariant),variantUrls)])for(const o of pick(objects(part.offers),x=>[x.url]))collect(o,unit,to);
+  }
+  collectTags(metas,to);
+  // Prices marked in the page text are only compared. Several different ones belong to other products.
+  const marked=new Set(tags.filter(t=>t.attrs.itemprop==='price').slice(0,most).map(t=>Number(t.attrs.content)).filter(n=>n>0));
+  listed_price=suggested(to);
+  if(marked.size===1&&!marked.has(Number(listed_price.price)))unclear(WHY.several);
+ }catch(e){listed_price=null;price_note=e instanceof Unclear?e.message:WHY.none}
  const brandValue=[].concat(variant?.brand||product?.brand||[])[0];
  const brand=text(typeof brandValue==='string'?brandValue:brandValue?.name,100)||text(meta('product:brand','og:brand'),100);
  const warnings=[];
  if(product&&!certain)warnings.push('The store did not mark clearly which product this page is about. Check that these details describe the right one.');
- if(why)warnings.push('No price was taken from the store because '+why+'. Check it at the store.');
+ if(other)warnings.push('The product data on this page names "'+text(product.name,100)+'", but the page title is "'+heading.slice(0,100)+'". Check that the details describe the right product.');
+ const first=(...reads)=>{for(const read of other?reads.reverse():reads){const v=read();if(v)return v}return ''};
  return {
-  name:text(variant?.name,100)||text(product?.name,100)||text(nameTag,100),
-  description:text(variant?.description,350)||text(product?.description,350)||text(meta('og:description','description'),350),
-  image:imageUrl(variant?.image,page)||imageUrl(product?.image,page)||imageUrl(meta('og:image','og:image:secure_url'),page)||imageUrl(meta('twitter:image'),page),
+  // When the data names another product, the page's own tags come first.
+  name:first(()=>text(variant?.name,100)||text(product?.name,100),()=>text(nameTag,100)),
+  description:first(()=>text(variant?.description,350)||text(product?.description,350),()=>text(meta('og:description','description'),350)),
+  image:first(()=>imageUrl(variant?.image,page)||imageUrl(product?.image,page),()=>imageUrl(meta('og:image','og:image:secure_url'),page)||imageUrl(meta('twitter:image'),page)),
   brand_logo:imageUrl(organizations.find(o=>o.logo)?.logo,page)||imageUrl(brandValue?.logo,page)||logoFromTags(tags,page),
-  brand,price:price?.price||'',currency:price?.currency||'',product_url:clean,warnings,priceUnclear:!!why};
+  brand,listed_price,price_note,product_url:clean,warnings};
 }
 
 /* ---------- Who may ask ---------- */
@@ -419,7 +398,7 @@ export async function requireAdmin(req,ask=fetch){
 }
 
 /* ---------- The function ---------- */
-const labels={name:'title',brand:'brand',price:'price',image:'image',description:'description'};
+const labels={name:'title',brand:'brand',image:'image',description:'description'};
 export function createHandler({admin=requireAdmin,resolve=resolveAll,dial=address=>({host:address,port:443}),ca,limits={}}={}){
  const time={...LIMITS,...limits},recent=new Map();
  // Per running copy of the function: a brake against runaway use, not an exact quota.
@@ -443,14 +422,14 @@ export function createHandler({admin=requireAdmin,resolve=resolveAll,dial=addres
    catch(e){
     problem=e instanceof PreviewError?e:signal.aborted?new PreviewError('timeout','The store took too long to answer.'+MANUAL):new PreviewError('unreachable','The store page could not be opened securely.'+MANUAL);
     if(!fallbackImage||problem.code==='unsafe')throw problem;
-    found={name:'',description:'',image:'',brand_logo:'',brand:'',price:'',currency:'',product_url:url.origin+url.pathname,warnings:[problem.message]};
+    found={name:'',description:'',image:'',brand_logo:'',brand:'',listed_price:null,price_note:'the page could not be read',product_url:url.origin+url.pathname,warnings:[problem.message]};
    }
    found.image||=fallbackImage;
    const host=bareHost(url);
    if(!found.brand&&firstStores.some(d=>host===d||host.endsWith('.'+d)))found.brand=host;
-   const {priceUnclear,...details}=found,missing=Object.keys(labels).filter(k=>!found[k]),names=missing.filter(k=>k!=='price'||!priceUnclear).map(k=>labels[k]);
-   const message=names.length===5?'The page opened, but it does not state any product details.'+MANUAL:names.length?'Not found on the page: '+names.join(', ')+'. Add what you need by hand, or capture the product from your browser.':missing.length?'The other details were found.':'All main details were found.';
-   return res.status(200).json({...details,url:url.href,missing,message,partial:!found.name||!found.image||!found.brand_logo});
+   const missing=Object.keys(labels).filter(k=>!found[k]);
+   const message=missing.length===4?'The page opened, but it does not state any product details.'+MANUAL:missing.length?'Not found on the page: '+missing.map(k=>labels[k]).join(', ')+'. Add what you need by hand, or capture the product from your browser.':'All main details were found.';
+   return res.status(200).json({...found,url:url.href,missing,message,partial:!found.name||!found.image||!found.brand_logo});
   }catch(e){
    const known=e instanceof PreviewError;
    return res.status(known?e.status:422).json({error:known?e.message:'This product link could not be read.'+MANUAL,code:known?e.code:'unreadable'});
