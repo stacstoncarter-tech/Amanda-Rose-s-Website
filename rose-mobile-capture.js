@@ -17,9 +17,10 @@ function parseStored(raw){
 if(typeof module!=='undefined'){module.exports={parseFragment,parseStored};return}
 const $=id=>document.getElementById(id),form=$('capture-form'),cfg=scope.ROSE_SUPABASE,session=scope.RoseAdminSession;
 let pending=null,token='',busy=false,sessionRevision=0,script='',dirty=false;
+const showPrice=scope.RoseProductImport.priceOffer(form,$('price-offer'),()=>{dirty=true;pending.data.captured_at=new Date().toISOString();persist()});
 const say=message=>{$('status').textContent=message||''};
 function persist(){try{if(pending)sessionStorage.setItem(KEY,JSON.stringify(pending));else sessionStorage.removeItem(KEY)}catch{}}
-function clearCapture(){pending=null;sessionRevision++;persist();form.reset();$('preview').removeAttribute('src');$('preview-box').hidden=true;$('existing').textContent='';$('auth').hidden=true;$('workspace').hidden=true;$('success').hidden=true;$('setup').hidden=false;$('manual').hidden=false}
+function clearCapture(){showPrice();pending=null;sessionRevision++;persist();form.reset();$('preview').removeAttribute('src');$('preview-box').hidden=true;$('existing').textContent='';$('auth').hidden=true;$('workspace').hidden=true;$('success').hidden=true;$('setup').hidden=false;$('manual').hidden=false}
 function readFragment(){
  if(location.hash.startsWith('#rose-')){
   const own=pending&&dirty,hash=location.hash;let next=null,problem='';
@@ -46,14 +47,14 @@ function preview(url){
 function guessCategory(data){try{const h=new URL(data.url).hostname.toLowerCase();if(/(^|\.)(fashionnova\.com|ae\.com|aerie\.com|halara\.com)$/.test(h))return 'fashion';if(/(^|\.)(ulta\.com|sephora\.com)$/.test(h))return 'beauty'}catch{}return ''}
 function showForm(){
  if(!pending)return;
- dirty=false;const d=pending.data;
+ dirty=false;const d=pending.data;showPrice();
  $('auth').hidden=true;$('workspace').hidden=false;$('setup').hidden=true;$('manual').hidden=true;
  for(const key of ['name','brand','url','image','brand_logo','price','currency','description'])form.elements[key].value=d[key]||'';
  form.elements.category.value=guessCategory(d);
  $('source-label').textContent=pending.source==='safari_share'?'Captured from the current Safari page.':'Shared product URL; details may need to be filled in.';
  preview(d.image);
 }
-const labels={name:'title',brand:'brand',image:'image',brand_logo:'logo',price:'price',currency:'',description:'description'};
+const labels={name:'title',brand:'brand',image:'image',brand_logo:'logo',description:'description'};
 async function inspect(){
  const current=pending,revision=sessionRevision;if(!current)return;
  const d=current.data;
@@ -65,19 +66,13 @@ async function inspect(){
    if(!r.ok)throw Error(data.error||'Automatic preview unavailable');
    const found=normalize({version:1,...data,url:d.url,captured_at:new Date().toISOString()}),kept=[];
    if(!dirty){current.data=found;persist();showForm()}
+   // Entries made while the search ran stay; only empty fields are filled.
    else{
-    // Entries made while the search ran stay; only empty fields are filled. Price and currency belong together.
-    const own=Object.fromEntries(Object.keys(labels).map(k=>[k,form.elements[k].value.trim()])),pair=(!own.price||Number(own.price)===Number(found.price))&&(!own.currency||own.currency===found.currency);
-    for(const [key,label] of Object.entries(labels)){
-     const money=key==='price'||key==='currency';
-     if(found[key]&&(money?pair:!own[key]))form.elements[key].value=found[key];
-     else if(found[key]&&own[key]!==found[key]&&label)kept.push(key==='price'?'price (the store shows '+found.currency+' '+found.price+')':label);
-    }
+    for(const [key,label] of Object.entries(labels)){const field=form.elements[key],own=field.value.trim();if(!own)field.value=found[key];else if(found[key]&&own!==found[key])kept.push(label)}
     if(!form.elements.category.value)form.elements.category.value=guessCategory(d);
-    // The time of the price is kept only when the price is the one the store stated.
-    if(found.price&&pair){current.data={...current.data,captured_at:found.captured_at};persist()}
     preview(form.elements.image.value);
    }
+   showPrice(data,d.url);
    say(['Review the captured details.',data.message,kept.length?'Your own entries were kept: '+kept.join(', ')+'.':'',...(data.warnings||[])].filter(Boolean).join(' '));
   }catch(e){if(revision!==sessionRevision||pending!==current)return;say('Automatic preview unavailable. '+(limit.aborted?'The store or the service took too long.':e instanceof TypeError?'The service could not be reached.':e.message||'')+' Your link is kept: enter the product name and any missing details below, or open the product in Safari and use the Share Sheet capture.')}
  }
