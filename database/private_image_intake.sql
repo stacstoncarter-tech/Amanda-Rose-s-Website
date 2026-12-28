@@ -147,14 +147,17 @@ $$;
 
 -- stored=false on a completed row means its object is missing. status 'deleted' needs a deliberate choice to import.
 -- subject is who a person marked in the photo; it exists once private_image_library.sql is applied.
-create function public.rose_private_image_lookup(p_hashes text[]) returns table(sha256 text,status text,stored boolean,subject text)
+-- people_ok answers whether the photo may be used as campaign artwork or sent to an image service, as far as the
+-- people in it are concerned. It is true only for "Amanda alone": a photo that shows a child or other people, that
+-- nobody has marked, or that was deleted counts as one that may show a child. Callers must refuse unless it is true.
+create function public.rose_private_image_lookup(p_hashes text[]) returns table(sha256 text,status text,stored boolean,subject text,people_ok boolean)
 language plpgsql stable security definer set search_path='' as $$
 begin
  perform public.rose_private_image_admin();
  if coalesce(cardinality(p_hashes),0) not between 1 and 500 then raise exception 'Provide 1 to 500 checksums'; end if;
- return query select i.sha256,case when i.status='uploading' and exists(select 1 from public.rose_private_image_deletions d where d.sha256=i.sha256) then 'deleted' else i.status end,public.rose_private_image_stored(i),to_jsonb(i)->>'subject'
+ return query select i.sha256,case when i.status='uploading' and exists(select 1 from public.rose_private_image_deletions d where d.sha256=i.sha256) then 'deleted' else i.status end,public.rose_private_image_stored(i),to_jsonb(i)->>'subject',coalesce(to_jsonb(i)->>'subject'='amanda_alone' and i.status in ('pending','accepted'),false)
    from public.rose_private_images i where i.sha256=any(p_hashes)
-  union all select d.sha256,'deleted',false,null from public.rose_private_image_deletions d where d.sha256=any(p_hashes) and not exists(select 1 from public.rose_private_images i where i.sha256=d.sha256);
+  union all select d.sha256,'deleted',false,null,false from public.rose_private_image_deletions d where d.sha256=any(p_hashes) and not exists(select 1 from public.rose_private_images i where i.sha256=d.sha256);
 end $$;
 
 create function public.rose_private_image_usage() returns jsonb language plpgsql stable security definer set search_path='' as $$
