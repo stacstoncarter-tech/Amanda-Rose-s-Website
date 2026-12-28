@@ -19,7 +19,18 @@ HEIC: a preview needs a browser that can open the photo, which is Safari. Elsewh
 
 A person marks who is in the photo: Amanda alone, other people, a child, or unsure. Nothing is guessed. Only "Amanda alone" with written permission can become a reference, for a likeness or a pose, and the database checks this again when saving. Marking "Amanda alone" a photo that was ever marked a child or other people needs an extra confirmation. Every change of this mark is recorded with the account and time.
 
-Campaign artwork and image services: a photo that shows, or may show, a child must never be used. `rose_private_image_lookup` answers this for a checksum as `people_ok`, which is true only for "Amanda alone". Unmarked, unsure and deleted photos count as "may show a child". Callers must refuse unless it is true. NOT CONNECTED YET: Creative Production still checks only reference uploads.
+Campaign artwork and image services: a photo that shows, or may show, a child must never be used. `rose_private_image_lookup` answers this for a checksum as `people_ok`, which is true only for "Amanda alone". Unmarked, unsure and deleted photos count as "may show a child". Callers must refuse unless it is true.
+
+Creative Production asks it before artwork is uploaded, for the chosen file and for the clean copy that would be saved:
+
+- A file the library knows is refused unless `people_ok` is true.
+- For a picture of Amanda the form also asks "Does it show, or might it show, a child?". No answer, "Yes" and "Not sure" refuse it. "No person is shown" needs no extra answer. The same question is asked before a clean copy of earlier artwork is made, and when a record is corrected to "Amanda is shown".
+- Only the answer that the function `rose_private_image_lookup` does not exist counts as "no library", which is the state of the live website. Any other failure means "could not be checked": nothing is uploaded and the entries are kept.
+- Artwork that is already saved, attached or live is not checked again and stays as it is.
+
+Limits: the check is in the page, so a direct call by an administrator can pass it. A cropped, edited or re-saved copy has another checksum, so the library does not know it and only the person's answer counts. The answer is not stored.
+
+PROPOSAL for a later campaign release, not built: `rose_exec_import_artwork` receives the answer and the checksum of the chosen file, refuses unless the answer is "no" and, when the library knows the checksum, unless `people_ok` is true, and stores both with the artwork; the other ways to register or correct artwork follow the same rule. This needs new campaign check files. It closes direct calls that leave the answer out, not false answers: the database never sees the picture.
 
 A reference is the unchanged original and may hold location data, except a HEIC photo or one over 10 MB, which becomes a clean JPEG copy. Its path is written down before it is sent, so a copy that is never saved is listed at the top of the page. An older reference made in Creative Production is listed for removal when the same file is marked here as a child, other people or unsure. Creative Production refuses a direct reference upload of a photo that is in the library, but that check is only in the page. The database cannot make it without a trigger on the released table `rose_exec_assets`, which the released health check (`executive_publication_verify.sql`) then reports as STOP. It also never sees the file: it could compare only size and type, which refuses an unrelated file by chance and misses a re-saved copy. Closing it properly belongs in a later campaign release, together with new check files.
 

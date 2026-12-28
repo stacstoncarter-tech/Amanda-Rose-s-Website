@@ -576,8 +576,10 @@ Outcome: an administrator can record private photos in batches, sort them, and t
 - KNOWN LIMITS: checksums are made in the browser; "Amanda alone" is a person's statement; the refusal in Creative Production is only in the page, because a database rule would need a trigger that the released health check reports as STOP; earlier database backups still hold deleted records.
 - FOUND, not changed: the campaign pre-flight row "Bulk image intake is not installed" says PASS when this intake is installed, because it looks for other names (`database/executive_publication_preflight.sql`).
 - QA FIXES, stage 1, 2026-12-28, IMPLEMENTED and TESTED locally: planned copies are recorded and deleted with their photo; permission text no longer reaches the campaign history; both intake files stop after 3 seconds instead of holding visitors; a library fault no longer affects other files; older references, confirmation and history of marks, faster repeat filter, skipped file names.
-- STAGE 2, NOT DONE: Creative Production must refuse artwork unless `people_ok` is true, and must treat only a missing `rose_private_image_lookup` as "no library". Until then a photo marked as a child can still be imported there as artwork.
-- NEXT: stage 2, independent QA, then the owner decides where originals are kept.
+- STAGE 2, 2026-12-28, IMPLEMENTED: Creative Production refuses artwork that the library knows unless it is marked "Amanda alone", and asks about a child where Amanda is shown; no answer, "Yes" and "Not sure" refuse. Only a missing `rose_private_image_lookup` counts as "no library". Saved and live artwork is untouched.
+- STAGE 2 TESTED locally, made-up pictures, 390 and 1440 px: `tests/db/artwork-library.cjs` on the real SQL, first without the library and the artwork update, as on the live website, then with both; `tests/executive-single-reference-browser.cjs` with twelve unclear library answers; the other Creative Production suites. DEPLOYED: no. VISUALLY VERIFIED: local Chromium only.
+- STAGE 2 LIMITS: the check is in the page, not the database (proposal in `PRIVATE_IMAGE_LIBRARY.md`); an edited or re-saved copy is not recognised; the live answer for the missing function was not read, only its documented form.
+- NEXT: independent QA, then the owner decides where originals are kept.
 
 ## First campaign fixes — 2026-12-23 (branch claude/first-campaign-fixes)
 
