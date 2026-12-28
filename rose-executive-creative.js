@@ -332,6 +332,7 @@ const CHILD='A picture that shows, or might show, a child cannot be used here.';
 function noChild(name){const answer=picked(name);if(!answer)throw Error('Answer whether the picture shows, or might show, a child. Nothing was saved.');if(answer!=='no')throw Error(CHILD+' Nothing was saved.')}
 // The question is asked only where Amanda is shown: "No person is shown" already answers it.
 function askChild(name,on){const f=$(name);f.hidden=!on;f.disabled=!on||name==='child'&&$('file-note').textContent===PREPARING;f.querySelector('.warn').textContent=['yes','unsure'].includes(picked(name))?CHILD+' Choose another picture.':''}
+{const f=el('fieldset');f.id='child-fix';$('fix-people').after(f)}
 for(const name of ['child','child-fix','child-copy']){
  const f=$(name);f.append(el('legend','Does it show, or might it show, a child?'),el('p','A child in the background, in a mirror or on a photo also counts.','muted'));
  for(const [value,text] of [['no','No.'],['yes','Yes.'],['unsure','Not sure.']]){const l=el('label','','exec-check'),i=document.createElement('input');i.type='radio';i.name=name;i.value=value;i.required=true;l.append(i,' '+text);f.append(l)}

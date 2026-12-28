@@ -1,0 +1,2 @@
+// The live database has no Private Image Library. This is exactly what it answers when the page asks for it.
+module.exports=url=>url.pathname.endsWith('/rpc/rose_private_image_lookup')?{code:'PGRST202',details:'Searched for the function public.rose_private_image_lookup with parameter p_hashes or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.',hint:null,message:'Could not find the function public.rose_private_image_lookup(p_hashes) in the schema cache'}:null;

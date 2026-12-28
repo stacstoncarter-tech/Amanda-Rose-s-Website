@@ -1,4 +1,4 @@
-const {launch,fileList,variant,noPeople,noLibrary}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList,variant,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port+'/executive-creative.html';const browser=await launch();try{
@@ -34,7 +34,7 @@ for(const width of [390,1440]){
   if(p.startsWith('/storage/v1/object/authenticated/rose-executive-assets/')){
    const name=decodeURIComponent(p.split('/rose-executive-assets/')[1]);assert(objects.has(name));return route.fulfill({status:200,contentType:'image/png',headers:cors,body:objects.get(name)});
   }
-  const none=noLibrary(new URL(req.url()));if(none)return ok(none,404);
+  const none=require('./executive-no-library.cjs')(new URL(req.url()));if(none)return ok(none,404);
   if(p.endsWith('/rose_exec_register_asset')){
    const b=req.postDataJSON(),f=hit('register');if(f==='down')return ok({message:'unavailable'},503);if(f==='reject')return ok({message:'Catalog revision changed; refresh the campaign before adding evidence'},400);assert(objects.has(b.p_path));const known=assets.find(a=>a.object_path===b.p_path);if(known)return ok(known.id);const a={id:String(assets.length+1),object_path:b.p_path,kind:b.p_kind,campaign_id:b.p_campaign,reference_id:b.p_reference,source_revision:b.p_campaign?rev:null,source_note:b.p_note,created_at:rev};assets.push(a);if(f==='lost')return route.abort('failed');return ok(a.id);
   }

@@ -1,7 +1,7 @@
 // One image of each type from import to the public product page: Creative Production, the combined review in
 // Executive Command Center, Publish, then a visitor. The stateful stand-in follows the rules of the database
 // file, which tests/executive-image-type.sql tests for real. Synthetic images only.
-const {variant,launch,isApi,fileList,assetRows,noPeople,noLibrary}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {variant,launch,isApi,fileList,assetRows,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const PID='123e4567-e89b-12d3-a456-426614174000',CID='123e4567-e89b-12d3-a456-426614174001',REV='2026-12-20T12:00:00Z',LINK='https://go.shopmy.us/p/TEST-FIXTURE',NOTE='Synthetic note for the image type test',LIKE='references/likeness.png';
@@ -28,7 +28,7 @@ async function world(width){
   if(name==='rose_exec_publication_queue')return send([gate()]);if(name==='rose_exec_release_problems')return send({files:[],next:null});
   if(name==='rose_exec_assets'){const old=noPeople(new URL(req.url()));if(old)return send(old,400)}if(name==='rose_exec_assets')return send(assetRows(b.assets,u));
   if(p.includes('/object/list/'))return send(fileList(b.files));
-  const none=noLibrary(u);if(none)return send(none,404);
+  const none=require('./executive-no-library.cjs')(u);if(none)return send(none,404);
   if(name==='rose_exec_register_asset'){const r=j();let a=b.assets.find(a=>a.object_path===r.p_path);if(!a)b.assets.push(a={id:'art'+b.assets.length,kind:r.p_kind,object_path:r.p_path,campaign_id:r.p_campaign,reference_id:r.p_reference,source_revision:REV,source_note:r.p_note,image_type:null,created_at:REV});return send(a.id)}
   if(name==='rose_exec_set_image_type'){const r=j(),a=b.assets.find(a=>a.id===r.p_asset);if(!Object.hasOwn(types,r.p_type))return send({message:'Choose how the image was made'},400);if(a.image_type&&a.image_type!==r.p_type&&b.image?.asset_id===a.id){b.image=null;b.review=null}a.image_type=r.p_type;return send(r.p_type)}
   if(name==='rose_exec_attach_asset'){b.image={asset_id:j().p_asset,evidence:j().p_evidence,recorded:++b.times};return send(null)}

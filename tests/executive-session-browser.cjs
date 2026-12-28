@@ -1,6 +1,6 @@
 // Session, privacy and recovery behaviour across real browser tabs, against a stateful fake backend.
 // ROOT=<dir> runs the same checks against another checkout.
-const {launch,isApi,fileList,assetRows,noPeople,variant,noLibrary}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,isApi,fileList,assetRows,noPeople,variant}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(process.env.ROOT||path.join(__dirname,'..')),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),KEY='rose_admin_session_v1',C1='123e4567-e89b-12d3-a456-426614174001',C2='123e4567-e89b-12d3-a456-426614174002',REV='2026-12-20T12:00:00Z',NOTE='Synthetic provenance note for tests';
@@ -39,7 +39,7 @@ async function setup({locks=true,viewport,skew=0,life=3600}={}){
    if(name==='put'){if(b.objects.has(key))return ok({statusCode:'409',error:'Duplicate',message:'exists'},400);b.objects.set(key,{body:req.postDataBuffer(),type:req.headers()['content-type']});return ok({})}
    if(name==='delete'){if(b.assets.some(a=>a.object_path===key))return ok({message:'Object not found'},400);b.objects.delete(key);return ok({})}
    const o=b.objects.get(key);return route.fulfill({status:200,headers,contentType:o.type,body:o.body}).catch(()=>{})}
-  const none=noLibrary(new URL(req.url()));if(none)return ok(none,404);
+  const none=require('./executive-no-library.cjs')(new URL(req.url()));if(none)return ok(none,404);
   if(name==='rose_exec_register_asset'){const j=body(),known=b.assets.find(a=>a.object_path===j.p_path);if(known)return ok(known.id);b.asset(j.p_kind,j.p_campaign,j.p_note,j.p_path);return ok('id')}
   if(name==='rose_exec_set_image_type'){const j=body();(b.assets.find(a=>a.id===j.p_asset)||b.assets.at(-1)).image_type=j.p_type;return ok(j.p_type)}
   if(name==='rose_exec_attach_asset'){const j=body();Object.assign(b.tasks.find(t=>t.campaign_id===j.p_campaign&&t.kind==='image'),{status:'done',output:{asset_id:j.p_asset,evidence:j.p_evidence}});return ok(null)}

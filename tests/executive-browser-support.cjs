@@ -19,8 +19,6 @@ async function launch(options={}){
 const fileList=files=>[...files].filter(([path])=>path.startsWith('references/')).map(([path,bytes])=>({name:path.slice(11),id:'object-'+path,metadata:{size:bytes.length,mimetype:'image/png'}}));
 // The released database, without database/executive_artwork_people.sql, has no column that says who is shown.
 const noPeople=url=>url.pathname.endsWith('/rose_exec_assets')&&url.searchParams.get('select')==='people'?{code:'42703',message:'column rose_exec_assets.people does not exist'}:null;
-// The live database has no Private Image Library. This is exactly what it answers when the page asks for it.
-const noLibrary=url=>url.pathname.endsWith('/rpc/rose_private_image_lookup')?{code:'PGRST202',details:'Searched for the function public.rose_private_image_lookup with parameter p_hashes or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.',hint:null,message:'Could not find the function public.rose_private_image_lookup(p_hashes) in the schema cache'}:null;
 const assetRows=(rows,url)=>rows.filter(row=>['id','kind','object_path'].every(k=>{const v=url.searchParams.get(k);return !v?.startsWith('eq.')||row[k]===v.slice(3)}));
 // A clean PNG of the same width and height as png, showing 16 fields in colours derived from the text. Other texts give
 // clearly different pictures; texts of equal length give files of equal size.
@@ -28,4 +26,4 @@ const variant=(png,text)=>{
  const w=png.readUInt32BE(16),h=png.readUInt32BE(20),raw=Buffer.alloc((w+1)*h),hash=[0,1].flatMap(n=>[...crypto.createHash('sha256').update(n+text).digest()]).slice(0,48);
  for(let y=0;y<h;y++)for(let x=0;x<w;x++)raw[y*(w+1)+1+x]=Math.min(3,x*4/w|0)+4*Math.min(3,y*4/h|0);
  const size=png.subarray(16,24);return Buffer.concat([png.subarray(0,8),chunk('IHDR',size,[8,3,0,0,0]),chunk('PLTE',hash),chunk('IDAT',zlib.deflateSync(raw)),...Array(text.length).fill(chunk('IDAT')),chunk('IEND')])};
-module.exports={variant,launch,offlineArgs,isApi,fileList,assetRows,noPeople,noLibrary};
+module.exports={variant,launch,offlineArgs,isApi,fileList,assetRows,noPeople};

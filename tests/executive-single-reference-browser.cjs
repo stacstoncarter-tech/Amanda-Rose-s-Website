@@ -1,6 +1,6 @@
 // One saved likeness through the real Creative Production page: two administrators, two campaigns, a product
 // edit, lost replies, a second save and the size limit. One shared synthetic backend; no real image or link.
-const {launch,fileList,variant,noPeople,noLibrary}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {launch,fileList,variant,noPeople}=require('./executive-browser-support.cjs'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),mime={'.html':'text/html','.js':'text/javascript','.css':'text/css'};
 const server=http.createServer((req,res)=>{const file=path.join(root,new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end()}res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');res.end(fs.readFileSync(file))});
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64'),limit=10485760;
@@ -24,7 +24,7 @@ async function admin(browser,width,s,who){
   if(p.endsWith('/rose_exec_publication_queue'))return ok([]);
   if(p.endsWith('/rose_exec_assets')){const old=noPeople(new URL(req.url()));if(old)return ok(old,400)}if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
   if(p.endsWith('/rpc/rose_private_image_lookup')){const h=req.postDataJSON().p_hashes,l=s.library;assert(h.length&&h.every(x=>/^[0-9a-f]{64}$/.test(x)));s.asked.push(h);
-   return !l?ok(noLibrary(new URL(req.url())),404):l.reply?ok(...l.reply):l.offline?route.abort('failed'):ok([{sha256:h.at(-1),status:'accepted',stored:true,subject:null,people_ok:false,...l}])}
+   return !l?ok(require('./executive-no-library.cjs')(new URL(req.url())),404):l.reply?ok(...l.reply):l.offline?route.abort('failed'):ok([{sha256:h.at(-1),status:'accepted',stored:true,subject:null,people_ok:false,...l}])}
   if(p.includes('/object/list/'))return s.broken==='list'?route.abort('failed'):s.broken==='refused'?ok({message:'no'},403):ok(fileList(s.objects));
   const name=decodeURIComponent(p.split('/rose-executive-assets/')[1]||'');
   if(name&&method==='GET'){s.reads.push(name);if(s.broken==='read'&&name.startsWith('references/'))return ok({message:'boom'},500);return route.fulfill({status:200,contentType:'image/png',headers,body:s.objects.get(name)})}
