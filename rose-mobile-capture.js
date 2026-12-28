@@ -26,9 +26,10 @@ function readFragment(){
   history.replaceState(null,'',location.pathname+location.search);
  }else{try{pending=parseStored(sessionStorage.getItem(KEY))}catch(e){clearCapture();say('An invalid pending capture was discarded.')}}
 }
-async function request(path,method='GET',body){
+const timeLimit=ms=>{const c=new AbortController();setTimeout(()=>c.abort(),ms);return c.signal};
+async function request(path,method='GET',body,signal){
  if(!token)throw Error('Administrator sign-in required');
- const r=await fetch(cfg.url+'/rest/v1/'+path,{method,cache:'no-store',headers:{apikey:cfg.key,Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
+ const r=await fetch(cfg.url+'/rest/v1/'+path,{method,signal,cache:'no-store',headers:{apikey:cfg.key,Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
  const d=await r.json().catch(()=>null);if(!r.ok)throw Error(d?.message||'Capture request failed ('+r.status+')');return d;
 }
 function preview(url){
@@ -45,17 +46,34 @@ function showForm(){
  $('source-label').textContent=pending.source==='safari_share'?'Captured from the current Safari page.':'Shared product URL; details may need to be filled in.';
  preview(d.image);
 }
+const labels={name:'title',brand:'brand',image:'image',brand_logo:'logo',price:'price',currency:'',description:'description'};
 async function inspect(){
  const current=pending,revision=sessionRevision;if(!current)return;
  const d=current.data;
  // URL-only imports ask the preview service, which needs this administrator session; failure is recoverable.
  if(current.source==='mobile_link'&&!d.name){
-  try{say('Finding product details…');const r=await fetch('/api/product-preview',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({url:d.url})});const data=await r.json();if(revision!==sessionRevision||pending!==current)return;
+  const limit=timeLimit(20000);
+  try{say('Finding product details…');const r=await fetch('/api/product-preview',{signal:limit,method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({url:d.url})});const data=await r.json();if(revision!==sessionRevision||pending!==current)return;
    if(!r.ok)throw Error(data.error||'Automatic preview unavailable');
-   if(dirty){say('Preview is available, but your manual edits were preserved.');return;}current.data=normalize({version:1,...data,url:d.url,captured_at:new Date().toISOString()});persist();showForm();say(['Review the captured details.',data.message,...(data.warnings||[])].filter(Boolean).join(' '));
-  }catch(e){if(revision!==sessionRevision||pending!==current)return;say('Automatic preview unavailable. '+(e.message||'')+' Your link is kept: enter the product name and any missing details below, or open the product in Safari and use the Share Sheet capture.')}
+   const found=normalize({version:1,...data,url:d.url,captured_at:new Date().toISOString()}),kept=[];
+   if(!dirty){current.data=found;persist();showForm()}
+   else{
+    // Entries made while the search ran stay; only empty fields are filled. Price and currency belong together.
+    const own=Object.fromEntries(Object.keys(labels).map(k=>[k,form.elements[k].value.trim()])),pair=(!own.price||Number(own.price)===Number(found.price))&&(!own.currency||own.currency===found.currency);
+    for(const [key,label] of Object.entries(labels)){
+     const money=key==='price'||key==='currency';
+     if(found[key]&&(money?pair:!own[key]))form.elements[key].value=found[key];
+     else if(found[key]&&own[key]!==found[key]&&label)kept.push(label);
+    }
+    if(!form.elements.category.value)form.elements.category.value=guessCategory(d);
+    // The time of the price is kept only when the price is the one the store stated.
+    if(found.price&&pair){current.data={...current.data,captured_at:found.captured_at};persist()}
+    preview(form.elements.image.value);
+   }
+   say(['Review the captured details.',data.message,kept.length?'Your own entries were kept: '+kept.join(', ')+'.':'',...(data.warnings||[])].filter(Boolean).join(' '));
+  }catch(e){if(revision!==sessionRevision||pending!==current)return;say('Automatic preview unavailable. '+(limit.aborted?'The store or the service took too long.':e instanceof TypeError?'The service could not be reached.':e.message||'')+' Your link is kept: enter the product name and any missing details below, or open the product in Safari and use the Share Sheet capture.')}
  }
- try{const found=await request('rpc/rose_find_offer_url','POST',{p_url:d.url});if(revision!==sessionRevision||pending!==current)return;if(found?.[0]&&found[0].category!=='codes'){$('existing').textContent='Already saved: '+found[0].name+'. The existing product will be reused, not changed.';if(!form.elements.name.value)form.elements.name.value=found[0].name;if(!form.elements.category.value&&['fashion','beauty','mom'].includes(found[0].category))form.elements.category.value=found[0].category;}}
+ try{const found=await request('rpc/rose_find_offer_url','POST',{p_url:d.url},timeLimit(10000));if(revision!==sessionRevision||pending!==current)return;if(found?.[0]&&found[0].category!=='codes'){$('existing').textContent='Already saved: '+found[0].name+'. The existing product will be reused, not changed.';if(!form.elements.name.value)form.elements.name.value=found[0].name;if(!form.elements.category.value&&['fashion','beauty','mom'].includes(found[0].category))form.elements.category.value=found[0].category;}}
  catch(e){if(revision===sessionRevision)say('Could not check existing products yet; the save transaction will check again.')}
 }
 async function activate(){

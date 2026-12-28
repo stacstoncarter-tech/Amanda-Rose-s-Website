@@ -9,9 +9,9 @@ const refusal={error:'The store did not allow its page to be read automatically.
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port,browser=await launch();
  try{for(const width of [390,1440]){
-  const ctx=await browser.newContext({viewport:{width,height:900},isMobile:width===390,hasTouch:width===390}),errors=[],rows=[],saved=[];let reply=[200,full],asked=[],valid='token-1',renewals=0;
+  const ctx=await browser.newContext({viewport:{width,height:900},isMobile:width===390,hasTouch:width===390}),errors=[],rows=[],saved=[];let hold=null;let reply=[200,full],asked=[],valid='token-1',renewals=0;
   await ctx.route('https://images.fixture.invalid/**',r=>r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'}));
-  await ctx.route('**/api/product-preview',r=>{const auth=r.request().headers().authorization;asked.push([auth,r.request().postDataJSON().url]);return auth==='Bearer '+valid?r.fulfill({status:reply[0],json:reply[1]}):r.fulfill({status:401,json:{error:'Your sign-in has expired. Please sign in again.',code:'sign_in'}})});
+  await ctx.route('**/api/product-preview',async r=>{const auth=r.request().headers().authorization;asked.push([auth,r.request().postDataJSON().url]);if(hold)await hold;return auth==='Bearer '+valid?r.fulfill({status:reply[0],json:reply[1]}):r.fulfill({status:401,json:{error:'Your sign-in has expired. Please sign in again.',code:'sign_in'}})});
   await ctx.route('https://project.supabase.invalid/**',route=>{
    const req=route.request(),u=new URL(req.url()),p=u.pathname,ok=(v,status=200)=>route.fulfill({status,contentType:'application/json',headers:{'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'*','access-control-expose-headers':'content-range','content-range':'0-0/'+rows.length},body:JSON.stringify(v)});
    if(req.method()==='OPTIONS')return ok(null);
@@ -22,7 +22,7 @@ const refusal={error:'The store did not allow its page to be read automatically.
    if(p.endsWith('/shopping_offers')){if(req.method()==='POST'){const row={...req.postDataJSON(),id:'n'+saved.length};saved.push(row);return ok([row],201)}return ok(u.searchParams.get('id')?saved.filter(x=>'eq.'+x.id===u.searchParams.get('id')):[])}
    return ok({message:'Unexpected '+p},404);
   });
-  const page=await ctx.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+  const page=await ctx.newPage();page.on('pageerror',e=>errors.push(e.message));let answer=true,questions=0;page.on('dialog',d=>{questions++;return answer?d.accept():d.dismiss()});
   const field=n=>page.locator('#offer-form [name='+n+']'),value=n=>field(n).inputValue(),note=page.locator('#import-status'),help=page.locator('#import-help');
   const find=async(url,text)=>{await page.fill('#import-url',url);await page.click('#import-product');await note.filter({hasText:text}).waitFor()};
   const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
@@ -48,16 +48,39 @@ const refusal={error:'The store did not allow its page to be read automatically.
   await page.locator('#import-help').scrollIntoViewIfNeeded();if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/shop-'+width+'.png'});
   await page.click('#import-manual');assert.equal(await value('url'),other);assert.equal(await value('name'),'');assert.equal(await value('description'),'');assert.equal(await page.evaluate(()=>document.activeElement.name),'name');
   await field('name').fill('By hand');await page.click('#save');await page.waitForFunction(()=>document.querySelector('#offer-form [name=name]').value==='');assert.equal(saved[1].url,other);assert.equal(saved[1].status,'draft');assert(!await help.isVisible());
+  // Own entries are never lost: with an empty link, while the search runs, and against what the page says.
+  const mine={name:'My title',description:'My words',price:'99.00',currency:'EUR'},put=async o=>{for(const [k,x] of Object.entries(o))await field(k).fill(x)},has=async o=>{for(const [k,x] of Object.entries(o))assert.equal(await value(k),x,k)},reset=()=>page.click('#cancel');
+  questions=0;await reset();await put(mine);reply=[200,{...partial,name:''}];await find(link,'Not found on the page');await has({...mine,url:link});
+  await reset();await put(mine);reply=[200,full];await find(link,'Your own entries were kept: title, description, price.');await has({...mine,url:link,brand:full.brand,image:full.image});
+  await reset();let release;hold=new Promise(r=>release=r);reply=[200,partial];await page.fill('#import-url',link);await page.click('#import-product');await note.filter({hasText:'Looking for'}).waitFor();await put(mine);release();hold=null;await note.filter({hasText:'Your own entries were kept: title.'}).waitFor();await has({...mine,url:link});
+  await reset();await put({price:'168.00'});reply=[200,full];await find(link,'All main details');await has({price:'168.00',currency:'USD'});await reset();await put({price:'20'});await find(link,'Your own entries were kept: price.');await has({price:'20',currency:''});
+  await reset();await put(mine);reply=[422,refusal];await find(link,refusal.error);await has(mine);await page.click('#import-manual');await has({...mine,url:link});assert.equal(questions,0);
+  // Another product in the form: plain imported values go without a question, own entries only after one.
+  await reset();reply=[200,full];await find(link,'All main details');reply=[200,{...partial,url:other,product_url:other}];await find(other,'Not found on the page');await has({name:partial.name,price:'',image:'',url:other});assert.equal(questions,0);
+  await put({description:'Mine for the other'});await field('code').fill('KEEP');answer=false;reply=[200,full];await find(link,'was left as it is');await has({name:partial.name,description:'Mine for the other',code:'KEEP',url:other});assert.equal(questions,1);
+  answer=true;await page.click('#import-product');await note.filter({hasText:'All main details'}).waitFor();await has({name:full.name,description:full.description,code:'',url:link});assert.equal(questions,2);
+  // The same product again with less on the page keeps what was found; an address changed by hand does not.
+  reply=[200,partial];await find(link,'Not found on the page');await has({brand:full.brand,price:full.price});
+  await field('url').fill(other);await find(other,'Not found on the page');await has({name:partial.name,brand:'',price:'',currency:'',image:'',url:other});assert.equal(questions,2);
+  await reset();
   // Not a secure link: no link is offered to open.
   reply=[400,{error:'Paste the full https:// link of a product page on a public store website.'}];await find('javascript:alert(1)','Paste the full https');assert(!await help.isVisible());
   // An expired token is renewed once and the import goes on.
   reply=[200,full];asked=[];valid='elsewhere';await find(link,'All main details were found.');assert.equal(renewals,1);assert.deepEqual(asked.map(a=>a[0]),['Bearer token-1','Bearer token-2']);
+
+  // No answer at all, and a session that ends during a search.
+  await reset();await page.clock.install();hold=new Promise(()=>{});await page.fill('#import-url',link);await page.click('#import-product');await note.filter({hasText:'Looking for'}).waitFor();await page.waitForTimeout(100);await page.clock.fastForward(21000);await note.filter({hasText:'took too long'}).waitFor();assert(await page.locator('#import-product').isEnabled());assert(await help.isVisible());
+  await page.click('#import-product');await note.filter({hasText:'Looking for'}).waitFor();await page.evaluate(()=>{localStorage.removeItem('rose_admin_session_v1');window.dispatchEvent(new StorageEvent('storage',{key:'rose_admin_session_v1'}))});await page.locator('#auth').waitFor();assert.match(await note.textContent(),/search stopped/);hold=null;
+  await page.reload();await page.fill('#email','qa@example.com');await page.fill('#password','x');await page.click('#login button');await page.locator('#workspace').waitFor();
 
   // Phone page, link only.
   const phone=await ctx.newPage(),status=phone.locator('#status');phone.on('pageerror',e=>errors.push(e.message));
   const share=async(url,text)=>{await phone.goto('about:blank');await phone.goto(base+'/mobile-capture.html#rose-url='+encodeURIComponent(url));await status.filter({hasText:text}).waitFor()},v=n=>phone.locator('#capture-form [name='+n+']').inputValue();
   asked=[];await share(link,'All main details were found.');assert.deepEqual(asked,[['Bearer token-2',link]]);assert.equal(await v('name'),full.name);assert.equal(await v('price'),'168.00');assert.equal(await v('url'),link);
   reply=[422,refusal];await share(other,'did not allow its page to be read automatically');assert.match(await status.innerText(),/link is kept.*Share Sheet/);assert.equal(await v('url'),other);assert.equal(await v('name'),'');
+  // Entries made while the search runs stay; empty fields are filled. A silent service ends with a message.
+  hold=new Promise(r=>release=r);reply=[200,full];await phone.goto('about:blank');await phone.goto(base+'/mobile-capture.html#rose-url='+encodeURIComponent(link));await status.filter({hasText:'Finding product'}).waitFor();await phone.locator('#capture-form [name=name]').fill('My title');release();hold=null;await status.filter({hasText:'Your own entries were kept: title.'}).waitFor();assert.equal(await v('name'),'My title');assert.equal(await v('price'),'168.00');assert.equal(await v('brand'),full.brand);
+  await phone.goto('about:blank');await phone.clock.install();hold=new Promise(()=>{});await phone.goto(base+'/mobile-capture.html#rose-url='+encodeURIComponent(link));await status.filter({hasText:'Finding product'}).waitFor();await phone.waitForTimeout(100);await phone.clock.fastForward(21000);await status.filter({hasText:'took too long'}).waitFor();assert.equal(await v('url'),link);hold=null;
   assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),width);if(process.env.SHOTS)await phone.screenshot({path:process.env.SHOTS+'/phone-'+width+'.png'});
   assert.equal(saved.length,2);assert.deepEqual(errors,[]);await ctx.close();console.log('PASS '+width+'px: found, partly found, refused, by hand, renewed sign-in, phone link');
  }}finally{await browser.close();server.close()}
