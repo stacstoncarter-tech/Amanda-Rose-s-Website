@@ -22,9 +22,16 @@ function persist(){try{if(pending)sessionStorage.setItem(KEY,JSON.stringify(pend
 function clearCapture(){pending=null;sessionRevision++;persist();form.reset();$('preview').removeAttribute('src');$('preview-box').hidden=true;$('existing').textContent='';$('auth').hidden=true;$('workspace').hidden=true;$('success').hidden=true;$('setup').hidden=false;$('manual').hidden=false}
 function readFragment(){
  if(location.hash.startsWith('#rose-')){
-  try{pending=parseFragment(location.hash);persist()}catch(e){clearCapture();say('Capture rejected: '+e.message)}
+  const own=pending&&dirty,hash=location.hash;let next=null,problem='';
+  try{next=parseFragment(hash)}catch(e){problem='Capture rejected: '+e.message}
+  // Entries made for the product on this page are given up only after asking.
+  if(own&&(problem||!confirm('You have unsaved entries for the product on this page. Replace them with the newly shared product?'))){
+   history.replaceState(null,'',location.pathname+location.search);say((problem||'The newly shared product was not opened.')+' Your entries are still here.');return false;
+  }
+  if(problem){clearCapture();say(problem)}else{pending=next;persist()}
   history.replaceState(null,'',location.pathname+location.search);
  }else{try{pending=parseStored(sessionStorage.getItem(KEY))}catch(e){clearCapture();say('An invalid pending capture was discarded.')}}
+ return true;
 }
 const timeLimit=ms=>{const c=new AbortController();setTimeout(()=>c.abort(),ms);return c.signal};
 async function request(path,method='GET',body,signal){
@@ -53,7 +60,8 @@ async function inspect(){
  // URL-only imports ask the preview service, which needs this administrator session; failure is recoverable.
  if(current.source==='mobile_link'&&!d.name){
   const limit=timeLimit(20000);
-  try{say('Finding product details…');const r=await fetch('/api/product-preview',{signal:limit,method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({url:d.url})});const data=await r.json();if(revision!==sessionRevision||pending!==current)return;
+  try{say('Finding product details…');const r=await fetch('/api/product-preview',{signal:limit,method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({url:d.url})});const raw=await r.text();if(revision!==sessionRevision||pending!==current)return;
+   let data;try{data=JSON.parse(raw)}catch{throw Error('The preview service returned an error. Try again in a moment.')}
    if(!r.ok)throw Error(data.error||'Automatic preview unavailable');
    const found=normalize({version:1,...data,url:d.url,captured_at:new Date().toISOString()}),kept=[];
    if(!dirty){current.data=found;persist();showForm()}
@@ -63,7 +71,7 @@ async function inspect(){
     for(const [key,label] of Object.entries(labels)){
      const money=key==='price'||key==='currency';
      if(found[key]&&(money?pair:!own[key]))form.elements[key].value=found[key];
-     else if(found[key]&&own[key]!==found[key]&&label)kept.push(label);
+     else if(found[key]&&own[key]!==found[key]&&label)kept.push(key==='price'?'price (the store shows '+found.currency+' '+found.price+')':label);
     }
     if(!form.elements.category.value)form.elements.category.value=guessCategory(d);
     // The time of the price is kept only when the price is the one the store stated.
@@ -113,7 +121,7 @@ async function copy(value){if(navigator.clipboard?.writeText)await navigator.cli
 $('copy-script').onclick=async()=>{try{if(!script)throw Error('Script is still loading; try again.');await copy(script);$('copy-status').textContent='Script copied. Paste it into Run JavaScript on Webpage.'}catch(e){$('copy-status').textContent=e.message}};
 $('copy-prefix').onclick=async()=>{try{await copy($('url-prefix').value);say('URL prefix copied.')}catch(e){say(e.message)}};
 $('setup').querySelector('details').addEventListener('toggle',e=>{if(e.currentTarget.open)getScript().catch(err=>$('copy-status').textContent=err.message)});
-function receive(){if(busy||!location.hash.startsWith('#rose-'))return;readFragment();if(pending)activate().catch(e=>say(e.message));}
+function receive(){if(busy||!location.hash.startsWith('#rose-'))return;if(readFragment()&&pending)activate().catch(e=>say(e.message));}
 window.addEventListener('hashchange',receive);
 readFragment();if(pending)activate().catch(e=>say(e.message));
 else getScript().catch(e=>{$('copy-status').textContent=e.message});

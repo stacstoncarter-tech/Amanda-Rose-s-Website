@@ -6,6 +6,7 @@ let importLink='';
 function importHelp(url){let link=null;try{link=new URL(url)}catch{}importLink=link?.protocol==='https:'?url:'';$('import-help').hidden=!importLink;if(importLink)$('import-open').href=importLink}
 // 'imported' remembers what an import placed in the form. Everything else there was entered by a person.
 const isOwn=key=>{const v=form.elements[key].value.trim();return v!==''&&v!==(imported[key]||'').trim()};
+const isSaved=key=>!!editing&&form.elements[key].value.trim()===String(editingRecord?.catalog?.[key==='price'?'imported_price':'imported_currency']??'');
 const formIsOwn=()=>editing||[...importKeys,'url','code','expires','publish_at','unpublish_at'].some(isOwn)||form.elements.featured.value!=='false'||form.elements.category.selectedIndex>0;
 // Gets the form ready for this link. An empty link means the entries belong to the new product. Details of another
 // product are cleared, so they cannot be mixed, but own entries only after asking. Returns false when refused.
@@ -35,21 +36,27 @@ $('import-product').onclick=async()=>{
   if(!r.ok)throw Error(d.error||'Preview unavailable');
   if(!useLink(url)){note.textContent='The form was left as it is. Save or clear it first, then find the new product.';return}
   // Own entries stay, whatever the page says. Price and currency belong together.
-  const kept=[],place=(key,value)=>{form.elements[key].value=imported[key]=value||''};
-  for(const [key,label] of [['name','title'],['description','description'],['image','image'],['brand_logo','logo'],['brand','brand']]){if(!isOwn(key)){if(d[key])place(key,d[key])}else if(d[key]&&d[key]!==form.elements[key].value.trim())kept.push(label)}
+  const kept=[],before=[],notes=[],place=(key,value)=>{form.elements[key].value=imported[key]=value||''};
+  for(const [key,label] of [['name','title'],['description','description'],['image','image'],['brand_logo','logo'],['brand','brand']]){if(!isOwn(key)){if(d[key])place(key,d[key]);else if(form.elements[key].value&&d.missing?.includes(key))before.push(label)}else if(d[key]&&d[key]!==form.elements[key].value.trim())kept.push(label)}
   const price=form.elements.price.value.trim(),currency=form.elements.currency.value.trim();
   if(!isOwn('price')&&!isOwn('currency')||d.price&&(!price||Number(price)===Number(d.price))&&(!currency||currency===d.currency)){
    if(d.price){place('price',d.price);place('currency',d.currency);form.dataset.capturedAt=new Date().toISOString();form.dataset.capturedPrice=priceKey(d.price,d.currency)}
-  }else if(d.price&&(price!==d.price||currency!==d.currency))kept.push('price');
+   // A price from an earlier search must not stay when the store no longer states it clearly.
+   else if(price){place('price','');place('currency','');delete form.dataset.capturedAt;delete form.dataset.capturedPrice;notes.push('The price from the earlier search was removed.')}
+  }else{
+   const mine=(isSaved('price')&&isSaved('currency')?'Your saved price ':'Your price ')+(currency+' '+price).trim();
+   if(d.price&&(Number(price)!==Number(d.price)||currency!==d.currency))notes.push('The store now shows '+d.currency+' '+d.price+'. '+mine+' was not changed; edit it below if you want the new price.');
+   else if(!d.price)notes.push(mine+' was not changed.');
+  }
   if(!editing)form.elements.status.value='draft';
   const existing=rows.find(o=>site(o.url)===site(url)&&o.brand_logo&&/^https:\/\//i.test(o.brand_logo));
   if(!form.elements.brand_logo.value&&existing)place('brand_logo',existing.brand_logo);
-  let said=[d.message,...(d.warnings||[]),kept.length?'Your own entries were kept: '+kept.join(', ')+'.':'',form.elements.brand_logo.value?'A brand logo candidate is available. Verify it before publishing.':'No brand wordmark found. Add an official logo URL when available.'].filter(Boolean).join(' ');
+  let said=[d.message,...(d.warnings||[]),...notes,before.length?'Still in the form from the earlier search: '+before.join(', ')+'.':'',kept.length?(editing?'Your saved entries were not changed: ':'Your own entries were kept: ')+kept.join(', ')+'.':'',form.elements.brand_logo.value?'A brand logo candidate is available. Verify it before publishing.':'No brand wordmark found. Add an official logo URL when available.'].filter(Boolean).join(' ');
   const address=d.product_url&&d.product_url!==url?d.product_url:'';
   let duplicate=null;const lookup=timeLimit(10000);
   try{duplicate=await findExisting(url,lookup)||(address?await findExisting(address,lookup):null)}catch(e){stillIn(mine);if(e.stopped)throw e;said+=' Could not check whether this product is already saved; saving checks again.'}
   $('preview-title').textContent=d.name||'Product details unavailable';
-  $('preview-brand').textContent=(d.brand||site(url))+(d.price?' · '+d.currency+' '+d.price:'')+(duplicate?' · This URL is already saved: '+duplicate.name:'');
+  $('preview-brand').textContent=(d.brand||site(url))+(d.price?' · Store price '+d.currency+' '+d.price:'')+(duplicate?' · This URL is already saved: '+duplicate.name:'');
   $('preview-address').textContent=address?'Product page: '+address+' (for reference; your own link is the one that is saved)':'';
   for(const [id,key,problem] of [['preview-image','image','The product image URL could not be displayed. Please replace it before publishing.'],['preview-logo','brand_logo','The brand logo URL could not be displayed. Please check the wordmark URL.']]){
    const img=$(id),src=form.elements[key].value;img.onerror=()=>{img.hidden=true;note.textContent=said+' '+problem};img.hidden=!src;if(src)img.src=src;
