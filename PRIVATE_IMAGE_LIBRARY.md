@@ -24,7 +24,7 @@ Campaign artwork and image services: a photo that shows, or may show, a child mu
 One shared check, `mayUse` in `rose-executive-reference.js`, stands in every way a picture becomes a reference or artwork:
 
 1. The library is asked by the checksum of the exact file. A photo it knows passes only when `people_ok` is true, whatever a person answers.
-2. For any other picture a person sees that picture and answers "Does it show, or might it show, a child?". "Yes", "Not sure" and no answer refuse it. "No child" is recorded as `[No child is shown.]` in the note or evidence of that record, so it is asked once.
+2. For any other picture a person sees that picture and answers "Does it show, or might it show, a child?". "Yes", "Not sure" and no answer refuse it. "No child" is recorded as `[No child is shown.]` in the note or evidence of that record. An answer given at approving or publishing goes into the activity log (`artwork_child_answer`) with the checksum of the file, and counts for exactly that file; the approval stays valid. So each picture is asked about once.
 3. Artwork marked "No person is shown" is not asked about. The library is still asked.
 
 | Way in | Library | Question |
@@ -32,16 +32,17 @@ One shared check, `mayUse` in `rose-executive-reference.js`, stands in every way
 | New reference in Creative Production | yes; a photo it knows is refused and made a reference in the library | yes |
 | Reference made in the library | the database accepts only "Amanda alone" with permission | answered there |
 | A disabled reference is allowed again | yes | if not answered before |
-| New artwork | yes, chosen file and clean copy | if Amanda is shown |
+| New artwork | yes: chosen file, clean copy and the chosen likeness reference | if Amanda is shown |
 | Clean copy of saved artwork | yes | if not answered before |
-| Record corrected to "Amanda is shown" | yes | if not answered before |
+| Record corrected to "Amanda is shown" | yes, and its likeness reference | if not answered before |
+| Artwork linked to another likeness reference | the reference | no |
 | Saved artwork is attached to a campaign | yes | if not answered before |
 | Combined review, approval | yes | if not answered before |
 | Publishing to the website | yes | if not answered before |
 
-Not checked: a campaign that is live now, which stays as it is; choosing an existing reference for new artwork (the library page lists those marked as a child, other people or unsure for removal); any other correction, for example of a note or the image type, because the picture is checked again before it is attached, approved or published. Product pictures of shops are not campaign artwork. The phone page saves product details and an image address, never a file.
+Not checked: a campaign that is live now, which stays as it is; the reference of artwork that is saved already (the library page lists references marked as a child, other people or unsure for removal); any other correction, for example of a note or the image type, because the picture is checked again before it is attached, approved or published. Product pictures of shops are not campaign artwork. The phone page saves product details and an image address, never a file.
 
-Only the answer that the function `rose_private_image_lookup` does not exist counts as "no library", which is the state of the live website. Any other failure means "could not be checked": nothing is saved.
+Only the answer that the function `rose_private_image_lookup` does not exist counts as "no library", which is the state of the live website. Any other failure, and no answer within 20 seconds, means "could not be checked": nothing is saved or published.
 
 Limits: the check is in the pages, so a direct call by an administrator can pass it. A cropped, edited or re-saved copy has another checksum, so the library does not know it and only the person's answer counts. The recorded answer is text that an administrator can edit. A campaign that was taken down is checked again before it is published again.
 
@@ -61,13 +62,76 @@ Removing a reference names the live campaigns that use it. After the administrat
 - If the photo was a reference, the campaign's review history keeps its reference number, file path and technical file details for good, never the permission text written in the library. For a reference made directly in Creative Production, the note typed there stays in that history. Artwork made with it is not deleted.
 - Database backups made before the deletion still hold the old record until they expire. Restoring one brings the record back, without the file.
 
-## Applying the SQL
+## Release runbook
 
-After the campaign gate and release files, each whole and once: `database/private_image_intake.sql`, then `database/private_image_library.sql`. Neither changes a released table, function or rule. Take a backup first. If a file stops with "lock timeout", nothing was changed; run it again.
+Status: rehearsed on a local database only. NOT APPLIED to production. Two separate steps, each only with the owner's approval.
 
-Then run `database/executive_publication_verify.sql`. Expect no STOP, and REVIEW for each new `rose_private_image_*` function; confirm those once. Do not use the campaign pre-flight for this: its row "Bulk image intake is not installed" does not recognise these names.
+**Order: the website first, then the SQL.** The new pages work without the SQL and at once ask about children, so nothing waits for the database. The SQL alone changes nothing that anyone sees, because the pages now live never ask the library. The other order also works; there is just no reason for it.
 
-Undo in reverse: `private_image_library_rollback.sql`, then `private_image_intake_rollback.sql`. The first refuses while a reference is in use, or a deletion is unfinished, and all tags are lost. The second also loses the marks of deleted photos.
+### Step 1: website
+
+Merge and deploy as usual. No database step. Until step 2:
+
+- Creative Production and Executive Command Center work as before and ask the question about a child. They need nothing else.
+- `image-library.html` and `bulk-upload.html` open after sign-in, but show "Could not find the function public.rose_private_image_browse…" or "…rose_private_image_usage()… in the schema cache", with empty lists. Nothing can be uploaded. No other page links to them.
+
+Check: sign in to Creative Production, open a campaign, save one test picture with Amanda shown. The question must appear once, and "Yes" must refuse the picture.
+
+### Step 2: database
+
+| Order | File | SHA-256 |
+| --- | --- | --- |
+| 1 | `database/private_image_intake.sql` | `bbd11a25c9a77f9e519460895364c5797d7fe2dee1cd7206446d3e81b70c39b7` |
+| 2 | `database/private_image_library.sql` | `f63529476f24b48d9fac021fadf596ceec138ea0e5b799ad6068c9327f1980bf` |
+| undo 1 | `database/private_image_library_rollback.sql` | `1f1ca2866277d06ff36edf85f67780f214486f46589c22c48aaf8619df6aea6a` |
+| undo 2 | `database/private_image_intake_rollback.sql` | `5d4150ef1b92c0e351e6a8acc02aa5ff34aa54490d35ef775041666a93f71797` |
+
+The verification file V is `database/executive_artwork_people_verify.sql` if the artwork update is installed, otherwise `database/executive_publication_verify.sql`. It is installed if this gives a name, not an empty result: `select to_regprocedure('public.rose_exec_correct_artwork(uuid,jsonb,jsonb,boolean)');`
+
+**Before.** Stop if one of these is not so.
+
+1. A fresh backup exists and was restored once, as in the backup checklist of `EXECUTIVE_PUBLICATION_RUNBOOK.md`.
+2. The owner approved this step after that backup.
+3. `shasum -a 256 database/private_image_*.sql` gives the four values above.
+4. V shows no `STOP`. Keep the whole result, above all the `RECORD` rows and the numbers in the first row.
+5. The query below, call it Q, gives `0 functions, 0 tables, 0 rules, bucket no, text`. It only reads.
+
+```sql
+select format('%s functions, %s tables, %s rules, bucket %s, text %s',
+ (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname like 'rose\_private\_image\_%'),
+ (select count(*) from pg_class where relnamespace='public'::regnamespace and relkind='r' and relname like 'rose\_private\_image%' and relrowsecurity),
+ (select count(*) from pg_policies where policyname like 'rose\_private\_%'),
+ coalesce((select case when public then 'PUBLIC' else 'private' end from storage.buckets where id='rose-private-originals'),'no'),
+ (select left(md5(string_agg(proname||md5(replace(prosrc,chr(13),'')),',' order by proname collate "C")),12) from pg_proc where pronamespace='public'::regnamespace and proname like 'rose\_private\_image\_%'));
+```
+
+**Apply.** Run file 1, then file 2, as `postgres`: whole, once each, with `psql -X -v ON_ERROR_STOP=1 -f` or pasted into an empty tab of the Supabase SQL editor. Not with a migration tool, because each file has its own `begin` and `commit`. The worker does not have to be paused.
+
+- "lock timeout": nothing was changed by that file. Run it again.
+- "already exists": that file is installed already. Run Q and compare.
+- Any other error: nothing was changed by that file. Stop and report it. File 1 without file 2 is harmless, but the library page does not work yet.
+
+**After.** Expected numbers, measured on the local database with and without the artwork update:
+
+| | Q | V, first row |
+| --- | --- | --- |
+| Before | `0 functions, 0 tables, 0 rules, bucket no, text` | as kept |
+| After file 1 | `18 functions, 4 tables, 5 rules, bucket private, text a5b9177fe1e2` | 18 more to review |
+| After file 2 | `28 functions, 7 tables, 6 rules, bucket private, text 5c71af4908e3` | 28 more to review |
+
+1. Q shows exactly the last line.
+2. V still shows no `STOP`, the same number of `WAIT` and `PASS`, and 28 new `REVIEW` rows. All 28 are named `Function rose_private_image_…`: 19 with `WARNING`, callable by signed-in users, each of which first checks that the caller is an administrator; 9 callable by nobody directly. None may say that visitors can call it. Confirm them once with their codes, as described there. The `NOTE` about other buckets now names three rules `rose_private_originals_…`.
+3. The `RECORD` rows are the same as before, except the last worker run and what people did meanwhile. An answer about a child adds one row to the activity log.
+4. `select store,max_total_bytes from public.rose_private_image_settings;` gives `external`, `524288000`: originals stay with the owner, only small previews are kept.
+5. `image-library.html` says "No photos imported yet." and `bulk-upload.html` shows the storage line. If they still show "Could not find the function", run `notify pgrst, 'reload schema';` and wait a minute.
+6. Creative Production still saves a test picture with Amanda shown.
+
+Do not use the campaign pre-flight for this step: its row "Bulk image intake is not installed" does not recognise these names.
+
+### Reverse
+
+- **Database:** undo 1, then undo 2. Q then gives `0 functions, 0 tables, 0 rules, bucket private, text`: the empty private bucket stays and does no harm. V gives the first result again. Undo 1 refuses while a reference made in the library is in use, or a deletion or copy is unfinished; undo 2 refuses while image records or stored originals exist. After first use, all tags and the marks of deleted photos are lost, so take a backup before. The pages keep working, as in step 1.
+- **Website:** deploy the previous version. No database step is needed, whether or not the SQL is installed. The earlier pages do not ask about children.
 
 ## What an administrator can still do with direct calls
 

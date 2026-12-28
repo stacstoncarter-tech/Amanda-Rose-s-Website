@@ -308,7 +308,14 @@ async function correctGroup(a,group,type,different,named){
  }
 }
 // Every way in which a picture becomes a reference or artwork here goes through this one check (rose-executive-reference.js).
-async function mayUse(files,options){const mine=epoch;try{return await window.RoseReferenceCheck.mayUse(files,{send:(name,body)=>request('/rest/v1/rpc/'+name,'POST',JSON.stringify(body),'application/json'),...options})}catch(e){alive(mine);throw e}}
+async function mayUse(files,options){const mine=epoch;try{return await window.RoseReferenceCheck.mayUse(files,{send:(name,body)=>request('/rest/v1/rpc/'+name,'POST',JSON.stringify(body),'application/json'),log:rest,...options})}catch(e){alive(mine);throw e}}
+// New artwork may not be linked to a reference which the library knows as anything but "Amanda alone".
+async function mayRefer(id,start){
+ const mine=epoch,a=assets.find(x=>x.id===id),bad=reason=>Error(start+'the likeness reference '+(a?nameOf(a):'chosen for it')+' cannot be used: '+reason.replace('Choose another picture','Choose another reference'));if(!a)throw bad('it is no longer available. Refresh and choose again.');
+ try{
+  await window.RoseReferenceCheck.mayRefer(a.object_path,{read:privateFile,send:(name,body)=>request('/rest/v1/rpc/'+name,'POST',JSON.stringify(body),'application/json'),bad});alive(mine);
+ }catch(e){alive(mine);throw e}
+}
 // A picture that is saved already. It is asked about once, unless nobody is shown.
 const mayUseSaved=(a,blob,again=false)=>mayUse([blob],{person:a.people!=='none'||again,answered:!again&&window.RoseReferenceCheck.answered(a,tasks),bad:reason=>Error('Not saved: '+reason)});
 async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,from){
@@ -336,6 +343,7 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
    list:listFiles,read:privateFile,head:path=>privateFile(path,'bytes=0-262143'),progress:(n,all)=>{if(mine===epoch&&all>3)say('Comparing with your private photos: '+n+' of '+all+'…')}})}
   catch(e){alive(mine);throw bad(tokenRefused(e)?'the sign-in was no longer accepted. Your entries are kept; try again.':e.missing?'the likeness photo chosen for it is no longer stored. Choose another saved likeness photo.':e.unreadable?unreadable(e.path)+' Nothing was uploaded, and your entries are kept.':'it could not be compared with the private reference photos, so nothing was uploaded. Your entries are kept; try again.')}
   alive(mine);if(same)throw bad('it is the same picture as a private reference photo. Choose the finished artwork instead.');
+  if(reference&&shown!=='none')await mayRefer(reference,'“'+named+'” was not saved: ');
   // A picture that was saved as AI stays AI, also when its clean copy is downloaded and chosen again.
   if(type!=='ai'){
    const found=await sameAI(file,{note:from?.source_note,bad});alive(mine);
@@ -471,6 +479,7 @@ async function correct(a,blob){
  }
  if(change.people==='amanda'&&await mayUseSaved(a,blob,a.people==='none')){const words=change.note??a.source_note;change.note=clean.own(words)+' '+window.RoseReferenceCheck.NO_CHILD+clean.added(words).replace(/\s*\[No child is shown\.\]/,'')}
  if(!Object.keys(change).length)throw Error('Nothing was changed, so nothing was saved.');
+ if(change.reference||change.people==='amanda')await mayRefer(change.reference||a.reference_id,'Not saved: ');
  if(change.note?.length>1500)throw Error('The note is too long. Shorten it a little.');
  const named=group.length?await agree(a,group,change.image_type):[];await correctGroup(a,group,change.image_type,different,named);
  const r=await sendCorrection(a,change,named);

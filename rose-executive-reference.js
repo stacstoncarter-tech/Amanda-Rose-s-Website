@@ -6,11 +6,11 @@
 // not, so the reviewer remains the real safeguard. This runs in the browser; the database does not enforce it.
 const folder='references',page=1000,{views,alike,couldBe,size,saysAI,itself,differs,declaresAI,own}=window.RoseImagePrepare;
 // Saved files never change, so each is loaded once. Only in memory, and emptied on every lock.
-const seen=new Map(),shapes=new Map();
+const seen=new Map(),shapes=new Map(),sums=new Map();
 let round=0;
 // An open question shows private pictures, so it closes as well, without an answer.
 let close=null;
-const forget=()=>{round++;seen.clear();shapes.clear();sure.clear();close?.()};
+const forget=()=>{round++;seen.clear();shapes.clear();sums.clear();sure.clear();close?.()};
 const same=async(a,b)=>{if(a.size!==b.size)return false;const [x,y]=await Promise.all([a,b].map(async f=>new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer())).join()));return x===y};
 // unreadable: trying again will not help, because the stored file itself is damaged or gone.
 const unreadable=(path,why)=>Object.assign(Error(why),{path,unreadable:true});
@@ -19,8 +19,10 @@ async function complete(f,read){
  const whole=await read(f.path).catch(e=>{throw e?.status===404?unreadable(f.path,'A saved picture is gone'):e});
  if(!(whole instanceof Blob))throw Error('A saved picture could not be read');
  if(!whole.size||!Number.isNaN(f.size)&&whole.size!==f.size)throw unreadable(f.path,'A saved picture is not complete');
- return whole;
+ await remember(f.path,whole);return whole;
 }
+// The checksum of a reference, for the question to the library, without loading it again.
+async function remember(path,file){if(path.startsWith(folder+'/')){const mine=round,sum=await sha(file);if(mine===round)sums.set(path,sum)}}
 // The files that show the same picture: the first one found, or with every: true all of them. read(path) loads one private file, head(path), optional, at
 // least its first part (part bytes). broken(error) may accept that a file cannot be opened; without it that is an error.
 async function find(blob,files,{read,head,part:length=262144,progress=()=>{},broken,every=false}){
@@ -33,7 +35,7 @@ async function find(blob,files,{read,head,part:length=262144,progress=()=>{},bro
    if(!shapes.has(f.path)&&first&&f.size!==blob.size){
     const start=await first(f.path).catch(e=>{if(e?.stopped)throw e;if(e?.status!==404)first=null;return null});
     if(start instanceof Blob&&start.size){
-     if(start.size===f.size||start.size!==length&&Number.isNaN(f.size))whole=start;
+     if(start.size===f.size||start.size!==length&&Number.isNaN(f.size)){whole=start;await remember(f.path,whole)}
      // Fewer or more bytes than the list says: the whole file is loaded and measured instead.
      if(whole||Number.isNaN(f.size)||start.size===Math.min(length,f.size)){const wh=size(await start.slice(0,length).arrayBuffer());if(wh?.every(n=>n>0))shapes.set(f.path,wh)}
     }
@@ -124,7 +126,7 @@ const describe=a=>'“'+own(a.source_note).slice(0,60)+'”, saved '+new Date(a.
 // ---- Children. The one check for every way in which a picture becomes a reference or artwork, or goes on to the website. ----
 // The Private Image Library decides about a picture it knows: only "Amanda alone" passes. About any other picture a person
 // is asked, unless nobody is shown (person: false) or it was answered before (answered). No answer counts as "a child".
-const CHILD='A picture that shows, or might show, a child cannot be used.',NO_CHILD='[No child is shown.]';
+const CHILD='A picture that shows, or might show, a child cannot be used.',NO_CHILD='[No child is shown.]',ANSWER='artwork_child_answer',waitMs=20000;
 // Answers of this visit, by the checksum of the exact file, so that a retry does not ask again.
 const sure=new Set(),clearAnswer=()=>sure.clear();
 const sha=async file=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
@@ -147,11 +149,40 @@ function askChild(file){
 // files: the picture that is used, then other copies of it, such as the chosen file before cleaning. send(name,body) calls
 // one database function and fails with its status and code. direct: a new reference; a photo of the library becomes one only
 // there, with its permission. bad(reason) makes the error; kept ends the sentence "could not be checked, so …".
+// log(path,method,body): one request to the activity log, for answers that have no other record. They are kept there with the
+// checksum of the file, and found again.
 // True when a person or the library said that no child is shown.
-async function mayUse(files,{send,person=true,answered=false,direct=false,bad=Error,kept='nothing was changed.'}){
- const mine=round,hashes=[...new Set(await Promise.all(files.map(sha)))],running=()=>{if(mine!==round)throw Error('Stopped')},unknown='the Private Image Library could not be checked, so '+kept+' Try again in a minute; if this stays, tell the person who runs the website.';
- const known=await send('rose_private_image_lookup',{p_hashes:hashes}).catch(e=>{
+async function mayUse(files,{send,person=true,answered=false,direct=false,log,campaign,bad=Error,kept='nothing was changed.'}){
+ const mine=round,running=()=>{if(mine!==round)throw Error('Stopped')},hashes=[...new Set(await Promise.all(files.map(sha)))];
+ const known=await library(hashes,{send,direct,bad,kept});
+ if(known.length)return person;
+ if(!person)return false;
+ if(answered)return true;
+ if(!sure.has(hashes[0])){
+  // An unreadable log only means that the question is asked.
+  const rows=log?await timed(log('rose_exec_events?select=detail&event=eq.'+ANSWER+'&detail=like.*'+hashes[0]+'*&limit=1','GET')).catch(e=>{running();if(e.stopped)throw e;return null}):null;running();
+  if(Array.isArray(rows)&&rows.some(r=>says(r?.detail)&&r.detail.includes(hashes[0])))return true;
+  const answer=await askChild(files[0]);running();
+  if(!answer)throw bad('the question whether it shows a child was not answered, so '+kept);
+  if(answer!=='no')throw bad(CHILD[0].toLowerCase()+CHILD.slice(1)+' Choose another picture.');
+  sure.add(hashes[0]);
+ }
+ if(campaign)await timed(log('rose_exec_events','POST',{campaign_id:campaign,event:ANSWER,detail:NO_CHILD+' Answered by an administrator for the file with checksum '+hashes[0]+'.'})).catch(e=>{running();if(e.stopped)throw e;throw bad('your answer about a child could not be recorded, so '+kept+' Try again.')});
+ running();return true;
+}
+// A saved likeness reference that is chosen for new artwork. Only the library's answer counts; nobody is asked.
+async function mayRefer(path,{read,bad,...options}){
+ const mine=round;if(!sums.has(path))await complete({path,size:NaN},read).catch(e=>{if(mine!==round||e.stopped)throw e;throw bad('its stored file could not be opened. Try again, or choose another reference.')});
+ if(mine!==round)throw Error('Stopped');await library([sums.get(path)],{kept:'nothing was changed.',bad,...options});
+}
+// Waits for an answer, but not for ever. A later answer is ignored.
+function timed(answer){let timer;return Promise.race([answer,new Promise((_,fail)=>{timer=setTimeout(()=>fail(Object.assign(Error('No answer'),{late:true})),waitMs)})]).finally(()=>clearTimeout(timer))}
+// What the library knows about these files. Fails unless it allows every one it knows.
+async function library(hashes,{send,direct=false,bad,kept}){
+ const mine=round,running=()=>{if(mine!==round)throw Error('Stopped')},again=' Try again in a minute; if this stays, tell the person who runs the website.',unknown='the Private Image Library could not be checked, so '+kept+again;
+ const known=await timed(send('rose_private_image_lookup',{p_hashes:hashes})).catch(e=>{
   running();if(e.stopped)throw e;
+  if(e.late)throw bad('the Private Image Library did not answer within '+waitMs/1000+' seconds, so '+kept+again);
   // The live website has no library yet. Only this very answer says so; anything else means: not checked.
   if(e.status===404&&e.code==='PGRST202'&&e.message.includes('public.rose_private_image_lookup(p_hashes)'))return [];
   throw bad(e.status===401||/jwt|claim timestamp/i.test(e.message)?'the sign-in was no longer accepted, so '+kept+' Try again.':unknown);
@@ -160,13 +191,7 @@ async function mayUse(files,{send,person=true,answered=false,direct=false,bad=Er
  if(known.some(r=>['deleted','deleting'].includes(r.status)))throw bad('it was deleted from the Private Image Library. '+(direct?'To use it, import it there again.':'Choose another picture.'));
  if(direct&&known.length)throw bad('it is in the Private Image Library. Make it a reference there, so that its permission is recorded.');
  if(known.some(r=>r.people_ok!==true))throw bad('the Private Image Library does not say that it shows only Amanda, so it might show a child or someone else. Choose another picture. If it shows only Amanda, mark it that way in the library first.');
- if(known.length)return person;
- if(!person)return false;
- if(answered||sure.has(hashes[0]))return true;
- const answer=await askChild(files[0]);running();
- if(!answer)throw bad('the question whether it shows a child was not answered, so '+kept);
- if(answer!=='no')throw bad(CHILD[0].toLowerCase()+CHILD.slice(1)+' Choose another picture.');
- sure.add(hashes[0]);return true;
+ return known;
 }
-window.RoseReferenceCheck=Object.freeze({matches,savedAI,decide,forget,mayUse,answered,says,clearAnswer,NO_CHILD});
+window.RoseReferenceCheck=Object.freeze({matches,savedAI,decide,forget,mayUse,mayRefer,answered,says,clearAnswer,NO_CHILD});
 })();

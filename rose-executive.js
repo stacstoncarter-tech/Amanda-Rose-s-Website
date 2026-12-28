@@ -69,10 +69,11 @@ async function isReference(art,blob){
  const saved=await request('rose_exec_assets?select=object_path&kind='+(none?'in.(likeness,pose)&limit=1000':'eq.likeness&id=eq.'+encodeURIComponent(art.reference_id)));
  return window.RoseReferenceCheck.matches(blob,none?saved.map(a=>a.object_path):saved[0].object_path,comparing('your private photos'));
 }
-// Artwork may have been attached before Creative Production asked about children. A live campaign is left as it is.
+// Artwork may have been attached before Creative Production asked about children. An answer given here goes into the activity
+// log, which changes neither the approval nor a live campaign.
 const childNoted=(c,art)=>window.RoseReferenceCheck.answered(art,data.tasks.filter(t=>t.campaign_id===c))||(g=>!!g?.review?.matches&&window.RoseReferenceCheck.says(g.review.evidence))(data.gates.get(c));
 async function mayUse(c,art,blob,what){
- const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),person:art.people!=='none',answered:childNoted(c,art),bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
+ const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,person:art.people!=='none',answered:childNoted(c,art),bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
 }
 // The same picture may be saved as AI elsewhere, for example when its clean copy was downloaded and imported again. A person
 // compares each pair that was not compared before. Answers false when the review must be done again first.

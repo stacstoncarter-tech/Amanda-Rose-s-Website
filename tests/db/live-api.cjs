@@ -15,8 +15,8 @@ function sql(db,text){return new Promise((ok,bad)=>{
  p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);p.on('error',bad);p.on('close',code=>{if(!code)return ok(out.trim());const m=/ERROR:\s+([0-9A-Z]{5}): (.*)/.exec(err);bad(Object.assign(Error(m?m[2]:err),{code:m?.[1]}))});p.stdin.end(text)})}
 // The API's own login role, then the signed-in role with the person's ID.
 const as=(db,who,text)=>sql(db,`begin; set session authorization authenticator; set local role ${who?'authenticated':'anon'}; select set_config('request.jwt.claim.sub',${lit(who?ADMINS[who]:'')},true) \\g /dev/null\n${text}; commit;`);
-function where(q){return [...q].filter(([k])=>!['select','order','limit','offset'].includes(k)).map(([k,v])=>{const [,op,x]=/^(eq|neq|is|in)\.(.*)$/s.exec(v)||[];if(!op)throw Error('Unsupported filter '+k+'='+v);
-  return op==='in'?`${word(k)}::text in (${x.slice(1,-1).split(',').map(lit).join()})`:op==='is'?`${word(k)} is ${word(x)}`:`${word(k)}::text${op==='eq'?'=':'<>'}${lit(x)}`}).join(' and ')||'true'}
+function where(q){return [...q].filter(([k])=>!['select','order','limit','offset'].includes(k)).map(([k,v])=>{const [,op,x]=/^(eq|neq|is|in|like)\.(.*)$/s.exec(v)||[];if(!op)throw Error('Unsupported filter '+k+'='+v);
+  return op==='in'?`${word(k)}::text in (${x.slice(1,-1).split(',').map(lit).join()})`:op==='like'?`${word(k)}::text like ${lit(x.replaceAll('*','%'))}`:op==='is'?`${word(k)} is ${word(x)}`:`${word(k)}::text${op==='eq'?'=':'<>'}${lit(x)}`}).join(' and ')||'true'}
 // api.who is the signed-in person, api.files the stored bytes, api.fail one-time faults by request name.
 function create(db){
  const api={db,who:'one',files:new Map(),fail:{},log:[],types:new Map(),sql:text=>sql(db,text),as:(who,text)=>as(db,who,text)};
@@ -30,7 +30,7 @@ function create(db){
   const req=route.request(),url=new URL(req.url()),p=decodeURIComponent(url.pathname),method=req.method(),who=req.headers().authorization?.startsWith('Bearer session-')?req.headers().authorization.slice(15):null;
   const send=(v,status=200,headers={})=>route.fulfill({status,headers:{...cors,...headers},contentType:'application/json',body:JSON.stringify(v??null)});
   if(method==='OPTIONS')return route.fulfill({status:200,headers:cors});
-  const name=p.split('/').pop(),key=p.includes('/object/list/')?'list':p.includes('/storage/')?method:name;api.log.push(method+' '+p);const fault=api.fail[key]?.shift();if(fault==='offline')return route.abort('failed');if(fault==='error')return send({message:'Synthetic server error'},500);
+  const name=p.split('/').pop(),key=p.includes('/object/list/')?'list':p.includes('/storage/')?method:method==='POST'&&/^\/rest\/v1\/[a-z_]+$/.test(p)?'insert':name;api.log.push(method+' '+p);const fault=api.fail[key]?.shift();if(fault==='offline')return route.abort('failed');if(fault==='error')return send({message:'Synthetic server error'},500);
   try{const answer=await (async()=>{
    if(p==='/auth/v1/user')return who?[{id:ADMINS[who],email:who+'@example.test'}]:[{message:'no'},401];
    if(p.startsWith('/auth/'))return [{}];
@@ -43,6 +43,7 @@ function create(db){
    if(p.startsWith('/rest/v1/')){
     const cols=(url.searchParams.get('select')||'*').split(',').map(column).join(),order=url.searchParams.get('order'),limit=Number(url.searchParams.get('limit')||1000),offset=Number(url.searchParams.get('offset')||0);
     if(method==='PATCH'){const b=req.postDataJSON();await as(db,who,`update public.${word(name)} set ${Object.entries(b).map(([k,v])=>word(k)+'='+lit(v)).join()} where ${where(url.searchParams)}`);return [[b]]}
+    if(method==='POST'){const b=req.postDataJSON();await as(db,who,`insert into public.${word(name)}(${Object.keys(b).map(word).join()}) values(${Object.values(b).map(lit).join()})`);return {status:201,headers:cors,body:''}}
     const sort=order?' order by '+order.split(',').map(o=>{const [c,d]=o.split('.');return word(c)+(d==='desc'?' desc':'')}).join():'';
     const rows=JSON.parse(await as(db,who,`select coalesce(json_agg(x),'[]') from (select ${cols} from public.${word(name)} where ${where(url.searchParams)}${sort} limit ${limit} offset ${offset}) x`));return [rows,200,{'content-range':`0-${rows.length}/${rows.length}`}];
    }
