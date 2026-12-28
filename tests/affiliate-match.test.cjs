@@ -189,7 +189,7 @@ test('ShopMy links are judged as written, not after repair',()=>{
 
 test('accepted ShopMy links also satisfy the database and product page rules',()=>{
   const sql=[...read('database/executive_publication_gate.sql').matchAll(/~\* '(\^https:[^']*shopmy[^']*)'/g)].map(m=>m[1]);
-  const shop=/\/\^https:\\\/\\\/\(\[a-z0-9-\]\+\\\.\)\?shopmy\\\.us\\\/\\S\+\$\/i/.exec(read('rose-shopping.js'));
+  const shop=/\/\^https:\\\/\\\/\(\[a-z0-9-\]\+\\\.\)\?shopmy\\\.us\\\/\\S\+\$\/i/.exec(read('rose-campaign-image.js'));
   assert(sql.length>0,'publication rule not found');assert(shop,'product page rule not found');
   const rules=[...sql.map(r=>new RegExp(r.replaceAll('[^[:space:]]','\\S'),'i')),/^https:\/\/([a-z0-9-]+\.)?shopmy\.us\/\S+$/i];
   for(const u of ['https://shopmy.us/p/1','https://go.shopmy.us/p/TEST-FIXTURE','HTTPS://GO.SHOPMY.US/p/x','https://www.shopmy.us/a?b=c#d','https://shopmy.us/a/../b','https://shopmy.us//evil.example/x']){
@@ -317,7 +317,7 @@ const review=(o={})=>({url:'https://go.shopmy.us/p/a',decision:'approved',at:'20
 
 test('one earlier link of an unchanged product is offered; price, category and tracking do not count as changes',()=>{
   const now=product({url:PAGE+'?utm_source=y&variant=1',category:'beauty',name:' Test  Dress ',catalog:{brand:'Example Brand',imported_price:'20',import_price_checked_at:'x'}});
-  assert.deepEqual(earlierLinks(now,[review()]),{status:'same',links:[{url:'https://go.shopmy.us/p/a',at:'2026-12-01T10:00:00Z',rejected:false,changed:[]}]});
+  assert.deepEqual(earlierLinks(now,[review()]),{status:'same',links:[{url:'https://go.shopmy.us/p/a',at:'2026-12-01T10:00:00Z',rejected:false,changed:[],replaced:false}]});
 });
 test('any change that can mean another color or size makes it only a possible match, and names it',()=>{
   for(const [o,word] of [[{url:PAGE+'?variant=2'},'shop address'],[{url:PAGE+'?variant=1#size=l'},'shop address'],[{name:'Test Dress Red'},'name'],[{image:'https://shop.example.com/b.jpg'},'picture'],[{description:'Soft red dress'},'description'],[{catalog:{brand:'Other'}},'brand'],[{catalog:{brand:'Example Brand',color:'Red'}},'color or size'],[{catalog:{brand:'Example Brand',Size:'L'}},'color or size']]){
@@ -336,6 +336,10 @@ test('only approvals offer a link, and a later rejection is mentioned',()=>{
   assert.equal(earlierLinks(product(),[no()]).status,'none');
   const r=earlierLinks(product(),[review(),no({at:'2026-12-09T10:00:00Z'})]);assert.equal(r.status,'possible');assert.equal(r.links[0].rejected,true);assert.equal(r.links[0].at,review().at);
   assert.equal(earlierLinks(product(),[no({at:'2026-11-01T10:00:00Z'}),review()]).status,'same');
+  const other=(at,url='https://go.shopmy.us/p/other')=>no({at,url}),later=at=>earlierLinks(product(),[review(),other(at)]);
+  assert.deepEqual([later('2026-12-09T10:00:00Z').status,later('2026-12-09T10:00:00Z').links[0].replaced],['possible',true]);
+  assert.deepEqual([later('2026-11-01T10:00:00Z').status,later('2026-11-01T10:00:00Z').links[0].replaced],['same',false]);
+  assert.equal(earlierLinks(product(),[review(),other('2026-12-09T10:00:00Z',review().url+'/')]).links[0].replaced,false);
   for(const list of [null,undefined,[],[review({url:'https://evil.example/shopmy.us/a'}),review({url:null})]])assert.equal(earlierLinks(product(),list).status,'none');
 });
 test('the rule for a pasted link is the database rule, wider than the strict one',()=>{

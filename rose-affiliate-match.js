@@ -193,8 +193,9 @@ function earlierLinks(product,reviews){
     if(!seen)byLink.set(v.url,v.decision==='approved'?{url:v.url,at:v.at,rejected:false,changed:changes(product,v.live)}:{url:v.url,rejected:true});
     else if(!seen.at&&v.decision==='approved')Object.assign(seen,{at:v.at,changed:changes(product,v.live)});
   }
-  const links=[...byLink.values()].filter(l=>l.at);
-  return {links,status:!links.length?'none':links.length>1?'several':links[0].changed.length||links[0].rejected?'possible':'same'};
+  // A later review with another link means that this one was replaced.
+  const links=[...byLink.values()].filter(l=>l.at).map(l=>({...l,replaced:(reviews||[]).some(v=>v.url&&Date.parse(v.at)>Date.parse(l.at)&&!sameLink(v.url,l.url))}));
+  return {links,status:!links.length?'none':links.length>1?'several':links[0].changed.length||links[0].rejected||links[0].replaced?'possible':'same'};
 }
 const api={createIndex,productUrl,affiliateUrl,saveable,sameLink,elsewhere,earlierLinks};scope.RoseAffiliateMatch=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

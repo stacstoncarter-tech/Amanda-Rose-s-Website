@@ -17,6 +17,8 @@ function warnings(item){
  const out=[];
  if(item.changed?.length)out.push('Possible match only. Since then this changed for the product: '+item.changed.join(', ')+'. Check the color and size with care.');
  if(item.rejected)out.push('A later review of a campaign with this link was rejected.');
+ if(item.replaced)out.push('Another ShopMy link was used for this product after that. This may be the old one.');
+ else if(item.savedLater)out.push('A ShopMy link was saved again for this product after that. The page cannot tell whether it was another one.');
  if(item.saved.length)out.push('This link is already saved for '+listed(item.saved)+'. A ShopMy link normally belongs to one product.');
  if(item.before.length)out.push('This link was used earlier for '+listed(item.before)+'.');
  if(item.elsewhere)out.push('The link itself names another shop page than the one saved for this product.');
@@ -30,7 +32,7 @@ const note=item=>[(item.kept?'Saved earlier for this product, without a usable n
 
 function create(host){
  // data: what the database said, for one campaign. item: the link on the card. opened: it was opened from this card.
- let data=null,item=null,opened=false,leaving=null,waiting=false,run=0;
+ let data=null,item=null,opened=false,leaving=null,waiting=false,run=0,timer=0;
  const card=$('shopmy-card'),offer=$('shopmy-offer'),form=$('affiliate-form'),input=$('affiliate-url'),title=$('shopmy-title');
  // The message belongs next to the card. The offer is redrawn, so nothing inside it can carry the message.
  const anchor=()=>item&&!pasted()?offer:card,tell=text=>{host.spot(anchor());host.say(text)};
@@ -38,21 +40,24 @@ function create(host){
  const missing=e=>{if(e.stopped||!(e.status===404||/does not exist|schema cache/i.test(e.message)))throw e;return []};
  async function all(path){const rows=[];for(;;){const page=await host.rest(path+'&limit=1000&offset='+rows.length);rows.push(...page);if(page.length<1000)return rows}}
  async function load(c){
-  const [current,campaigns,tasks,reviews,own]=await Promise.all([
+  const [current,campaigns,tasks,reviews,own,saves]=await Promise.all([
    host.rest('rose_exec_campaigns?select=id,status,product&id=eq.'+c.id),
    all('rose_exec_campaigns?select=id,name:product->>name&order=id'),
    all('rose_exec_tasks?select=campaign_id,kind,status,output&kind=eq.affiliate&status=eq.done&order=campaign_id'),
    all('rose_exec_reviews?select=id,campaign_id,url:binding->affiliate->>url&decision=eq.approved&order=id').catch(missing),
-   all('rose_exec_reviews?select=id,campaign_id,decision,at:created_at,url:binding->affiliate->>url,live:binding->live&campaign_id=eq.'+c.id+'&order=id').catch(missing)]);
+   all('rose_exec_reviews?select=id,campaign_id,decision,at:created_at,url:binding->affiliate->>url,live:binding->live&campaign_id=eq.'+c.id+'&order=id').catch(missing),
+   // The product's edits clear the saved link itself. The log only keeps when one was saved.
+   host.rest('rose_exec_events?select=created_at&event=eq.affiliate_done&campaign_id=eq.'+c.id+'&order=created_at.desc&limit=1').catch(missing)]);
   const row=current.find(x=>x.id===c.id),saved=tasks.find(t=>t.campaign_id===c.id&&t.kind==='affiliate'&&t.status==='done')?.output||null;
   return {campaign:c.id,product:row&&row.status!=='archived'?row.product:null,saved,names:new Map(campaigns.map(x=>[x.id,x.name])),
    used:tasks.filter(t=>t.kind==='affiliate'&&t.status==='done').map(t=>({campaign:t.campaign_id,url:t.output?.url})),
-   approved:reviews.map(v=>({campaign:v.campaign_id,url:v.url})),own:own.filter(v=>v.campaign_id===c.id)};
+   approved:reviews.map(v=>({campaign:v.campaign_id,url:v.url})),own:own.filter(v=>v.campaign_id===c.id),lastSave:saves[0]?.created_at||''};
  }
  function describe(d,url,earlier={}){
   const others=rows=>[...new Set(rows.filter(x=>x.campaign!==d.campaign&&x.url&&match.sameLink(x.url,url)).map(x=>x.campaign))];
   const saved=others(d.used);
   return {campaign:d.campaign,revision:d.product?.source_updated_at,url,at:earlier.at||'',kept:!!earlier.kept,changed:earlier.changed||[],rejected:!!earlier.rejected,
+   replaced:!!earlier.replaced,savedLater:!!earlier.at&&Date.parse(d.lastSave)>Date.parse(earlier.at),
    saved:saved.map(id=>quoted(d.names.get(id))),before:others(d.approved).filter(id=>!saved.includes(id)).map(id=>quoted(d.names.get(id))),elsewhere:match.elsewhere(url,d.product?.url)};
  }
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b),done=d=>!!d.saved&&next.readable(d.saved.evidence);
@@ -103,8 +108,11 @@ function create(host){
   const open=button('Open link','secondary',()=>{
    // The new page gets no handle on this one. Without a window the browser refused to open it.
    let page=null;try{page=window.open('about:blank','_blank')}catch{}
-   if(page&&!page.closed){page.opener=null;page.location.href=mine.url;mark();return}
-   const a=el('a','Open it with this link');a.href=mine.url;a.target='_blank';a.rel='noopener noreferrer';a.onclick=()=>{leaving=mark};
+   if(page&&!page.closed){
+    // A link inside the new page, so that ShopMy is not told the address of this one.
+    page.opener=null;const go=page.document.createElement('a');go.href=mine.url;go.rel='noreferrer';page.document.body.append(go);go.click();mark();return;
+   }
+   const a=el('a','Open it with this link');a.href=mine.url;a.target='_blank';a.rel='noopener noreferrer';a.onclick=()=>{leaving=mark;clearTimeout(timer);timer=setTimeout(()=>{leaving=null},3000)};
    help.replaceChildren(document.createTextNode('Your browser blocked the new page. Allow pop-ups for this site and press “Open link” again. Or: '),a);help.hidden=false;
   });open.id='shopmy-open';
   const actions=el('div','','actions');actions.append(open,yes);
@@ -112,7 +120,7 @@ function create(host){
   box.append(el('p',QUESTION),actions,help,state,about);ready();
   card.append(box);card.hidden=false;if(!pasted())offer.append(card);
  }
- // The plain link cannot report whether it opened. This page going to the background shows that it did.
+ // The plain link cannot report whether it opened. This page going to the background right after the press shows it.
  document.addEventListener('visibilitychange',()=>{if(document.hidden&&leaving)leaving()});
  function paste(){
   const c=host.chosen(),url=input.value.trim();if(!c)throw Error('Choose a campaign first');

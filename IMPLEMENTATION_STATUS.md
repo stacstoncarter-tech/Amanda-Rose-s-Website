@@ -650,13 +650,15 @@ Integration point: `RoseAffiliateMatch.createIndex(captures, links)`, then `link
 
 ## ShopMy link offered and confirmed on one card (2026-12-25)
 
-Branch `claude/affiliate-matching`, with `main` at `1b8b6a1`. Pages only: no database change, and `rose_exec_attach_affiliate` is used as it is.
+Branch `claude/affiliate-matching`, with `main` at `ddf7ee9` (merged in on 2026-12-28). Pages only: no database change, and `rose_exec_attach_affiliate` is used as it is.
 
 - **IMPLEMENTED:** `rose-executive-shopmy.js`, the ShopMy step in Creative Production.
   - It offers the link that an administrator approved earlier for the same product (from the combined reviews), with the date.
   - If the shop address, name, picture, description, brand, color or size changed since, it says "Possible match" and names the changes. Price and category do not count.
   - Several earlier links are listed and none is chosen. Without one: "We couldn't find one sure link. Paste it below."
   - "Yes, this is the right product" works only after the link was opened from that card. It is the only confirmation. The page writes the note, which says only what happened. A pasted link uses the same card.
+  - An earlier link that was replaced after its approval says so on the card. If the replacement never reached a review, the page only knows that a link was saved again, and says that.
+  - ShopMy is not told the address of the admin page. After a blocked pop-up, the plain link counts as opened only if the page goes to the background within 3 seconds of the press.
   - A link that another product uses is named, also in another spelling. Before saving, everything is looked up again, so a change by someone else stops the save. A live campaign is named before it comes down.
 - **TESTED** (synthetic data, invented links, Chromium, PostgreSQL 16 with the Supabase stub): `tests/affiliate-match.test.cjs`, `tests/db/shopmy-pages.sh` (real pages on real SQL, 390 and 1440 px, two administrators, lost replies, blocked pop-ups) and the existing page suites, adapted to the new form.
 - **FOUND AND FIXED while testing:** a link offered after another card was closed could be confirmed without being opened; an old link saved without a usable note was offered but could not be confirmed.
@@ -664,3 +666,55 @@ Branch `claude/affiliate-matching`, with `main` at `1b8b6a1`. Pages only: no dat
 - **NOT TESTED:** Safari, a real iPhone, hosted Supabase, real ShopMy links. Independent QA pending.
 - **LIMITS:** the page cannot see what the opened link shows. A link that was saved but never approved in a combined review is not offered after the product changes. If two administrators save at the same moment, the last one wins, as before.
 - **OPEN:** importing a file from ShopMy, until its real column headings are known.
+
+## Campaign picture first on the storefront — 2026-12-25 (branch claude/storefront-campaign-image)
+
+- IMPLEMENTED: `rose-campaign-image.js` is the one place that asks `rose_public_campaign`, loads the picture and knows the labels. The homepage finds, all shop cards and the product page use it. The retailer picture shows at once; the campaign picture and its label take exactly its place only after the picture has loaded, and leave together. Card links are unchanged and carry no affiliate link. No SQL change; the saved retailer picture is never changed.
+- IMPLEMENTED: only cards near the screen are asked about, at most three at once, once per product per page view. A shown campaign is asked about again when the shopper comes back to the page. Any failure means the retailer picture.
+- IMPLEMENTED: product page: the campaign picture has a fixed 4:5 frame, so nothing moves; the retailer picture stands there until it has loaded and is then the second picture. A lookup that takes 1.5 seconds longer than the product itself shows the ordinary page first (before: up to 4 seconds without any page); see the follow-up below.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px: `tests/storefront-campaign-browser.cjs` and the existing browser and unit suites. Ordinary pages stay identical to the earlier fixture.
+- DEPLOYED: no.
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not with the real campaign, on a preview or a phone.
+- NOT TESTED: Safari, a real iPhone, hosted Supabase, screen reader software.
+- LIMITS: a page that stays open in front is not asked again until the shopper leaves and returns. Cards without a retailer picture stay without a picture. On cards the campaign picture is smaller than the retailer picture, because the label needs room. The full-size file is loaded for a card.
+- Independent QA pending.
+
+### After the first QA round — 2026-12-25
+
+- FOUND AND FIXED: a campaign answer that came more than 1.5 seconds after the product was ignored for that visit, so a slow phone lost the ShopMy link and disclosure. The lookup now has the same 4 seconds as before, and a late answer changes picture, label, link and disclosure in one step. The picture and label use the exact place of the retailer photo, which is then not shown a second time. The disclosure goes above the button when the button is still below the screen, otherwise directly under it, so the button never moves in view. Under the button it must be fully inside the visible part of the screen (toolbars and zoom counted); if not, the page stays the ordinary one until the shopper scrolls or the size changes and it fits. On a screen too small, or with text too large, for button and disclosure together, it stays ordinary. FOUND by QA and fixed: at 390x664 and similar sizes the ShopMy link could appear with its disclosure just below the screen. Nothing changes during a press or within 0.4 seconds of a press, key or scroll, nor while the button is above the screen.
+- As before this branch: a broken campaign picture gives the ordinary page with the retailer link and no disclosure; a picture that hangs keeps the ShopMy link and disclosure. Now the retailer photo is shown meanwhile. For a late answer the page waits up to 4 seconds for the picture first.
+- FOUND AND FIXED: a card that comes back after searching, filtering or paging is asked about again when its answer is older than a minute.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`; answers after 2.5 and 3.8 seconds also compared with the script of main (`MAIN_SHOPPING=<file>`, not part of the GitHub run).
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: as above.
+
+## Short tag on campaign pictures of cards — 2026-12-26 (branch claude/campaign-image-tag)
+
+- IMPLEMENTED: on the homepage and all shop cards the text under the campaign picture is replaced by a tag in its lower left corner: "AI-generated" or "Edited image". A real campaign photo has no tag on cards. The product page keeps its full wording for every type. Picture and tag still appear and leave together; an unknown type shows no campaign picture.
+- IMPLEMENTED: the picture has the whole box of the retailer picture. It is never cropped; a soft, blurred copy of the same picture fills the space beside it instead of empty bands.
+- For screen readers the description says "AI-generated illustration for …", so the AI tag is not read a second time; "Edited image" is read.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`: three types, light, dark and busy pictures, portrait, square and landscape, text twice as large, broken pictures.
+- DEPLOYED: no. (The storefront pictures above went live with main 80dcfe1, as reported by the coordinator.)
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real campaign picture, screen reader software.
+
+## Campaign picture for products without a retailer picture — 2026-12-27 (branch claude/campaign-image-no-photo)
+
+- FOUND AND FIXED: a card without a retailer picture was never asked about, so its live campaign picture did not show. Such cards (picture missing, empty, or refused by the address check) now stay exactly as before until an approved live campaign picture has loaded. Then picture and tag appear in the same box a picture card has. When the campaign ends, the card returns to its form without a picture.
+- IMPLEMENTED: nothing moves under the shopper. Below the screen the picture is placed at once; these cards are asked about 900 px ahead, others 300 px. Otherwise the card waits until nothing was pressed, typed, scrolled or pointed at for 0.4 seconds. If its top is above the screen, the page is scrolled by the same amount, so what is on the screen stays. A card fully on the screen grows downwards once: 252 px on a phone; on a wide screen the page grows only when no card in that row has a picture.
+- IMPLEMENTED: a card that comes back within a minute after searching or paging has its picture from the start.
+- IMPLEMENTED: product page without a retailer picture: the campaign picture is first only when it is loaded within 1.5 seconds after the product. Otherwise the ordinary page shows, and picture, label, link and disclosure are added in one step: beside the text on a wide screen, under the button on a phone. No empty frame.
+- A retailer picture that does not load is replaced by the campaign picture on cards, and is not shown beside it on the product page. After a late answer on a phone it stays where it was, and the campaign picture is under the button.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` and all existing page suites.
+- DEPLOYED: no. (The tag above went live with main b4d5d90, as reported by the coordinator.)
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
+
+## Cards keep their size on the screen — 2026-12-27 (branch claude/campaign-image-reserved-space)
+
+Replaces how the section above handled movement. That version was merged but never live; on a slow connection a visible card grew by 252 px.
+
+- IMPLEMENTED: a list that contains products without a usable retailer picture waits at most 1 second for the campaign answers of only those products before it is shown. Lists without such products do not wait. With a valid campaign the card has the box of a picture card from the start: plain, empty and silent. The picture and its tag fade in together.
+- IMPLEMENTED: a card on the screen never changes its size. A picture that fails, or a campaign that ends, leaves an empty box; it is taken away once the card is more than 300 px below the screen, or on the next visit. An answer after the second only changes cards more than 300 px below the screen. Cards above the screen are left alone, so the page never has to scroll by itself and nothing waits for the mouse.
+- IMPLEMENTED: when such a list is opened with the back button, the page returns to the place where it was left, unless the shopper has already pressed or scrolled. The live version often misses it, because the browser follows other content while the list loads.
+- IMPLEMENTED: the product page without a retailer picture no longer waits for the picture. The frame is reserved at once, as on the live version; a picture that fails gives the ordinary page.
+- TESTED locally, synthetic data, Chromium, 320, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` records every frame and allows no visible card or link to move by more than 1 px, for answers after 0, 0.1, 0.5, 1.5, 3 seconds and never. Compared with b4d5d90 for delay and back button (`LIVE_DIR=<folder>`, not part of the GitHub run).
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
+- KNOWN, not changed: on the homepage the banners above the finds load on their own and can move the whole section, as on the live version.
