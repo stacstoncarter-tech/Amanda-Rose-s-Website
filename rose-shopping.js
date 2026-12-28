@@ -11,7 +11,7 @@ const collections={favorites:['Amanda’s Favorites','Amanda’s currently featu
 const dealTypes={codes:'Discount Codes',sales:'Current Sales',freebies:'Freebies',exclusive:'Exclusive Offers'};
 let curation={products:{},content:{}},allOffers=[];const api=window.RoseShopApi;
 // Without the shared campaign file every page is the ordinary one.
-const campaigns=window.RoseCampaign||{card(){},find:async()=>null};
+const campaigns=window.RoseCampaign||{card(){},ready(){},find:async()=>null};
 function crumbs(items){const n=el('nav',null,'map-breadcrumb');n.setAttribute('aria-label','Breadcrumb');n.append(link('Home','index.html'));for(const [title,href] of items){n.append(el('span','/'));n.append(href?link(title,href):el('span',title))}root.append(n)}
 function hero(title,description){const h=el('div',null,'map-hero');h.append(el('span','The Rose Edit','map-eyebrow'),el('h1',title));if(description)h.append(el('p',description));root.append(h);document.title=title+' | Amanda Rose'}
 function tile(title,href,desc,image){const a=link('',href,'map-tile');if(image){const img=el('img');img.src=image;img.alt=title;img.loading='lazy';a.append(img)}a.append(el('strong',title));if(desc)a.append(el('small',desc));a.append(el('span','Explore →','map-arrow'));return a}
@@ -35,6 +35,8 @@ function listing(query){
  let offset=0,requestId=0,controller,timer,brandTimer;
  async function render(){const id=++requestId;controller?.abort();controller=new AbortController();count.textContent='Loading finds…';prev.disabled=next.disabled=true;grid.setAttribute('aria-busy','true');try{
   const {rows,total}=await api.page({...query,search:search.value,brand:brandInput.value?api.slug(brandInput.value):query.brand,sort:sort.value,offset,limit:24},{signal:controller.signal});if(id!==requestId)return;
+  // Only for products without a retailer picture: a moment to learn whether their cards get a campaign picture.
+  const wait=campaigns.ready(rows);if(wait){await wait;if(id!==requestId)return}
   grid.replaceChildren(...rows.map(productCard));const found=total??rows.length;
   count.textContent=found?(offset+1)+'–'+(offset+rows.length)+' of '+found+' finds':'No matching finds.';
   if(!rows.length){grid.append(el('p',search.value||brandInput.value?'No matching finds. Try another search or brand.':'Amanda hasn’t added finds to this section yet. Browse all finds or check back soon.','map-empty'));if(offset){offset=0;return render()}}
@@ -51,16 +53,14 @@ function brandDirectory(){
 }
 function relatedContent(o){const ids=meta(o).related_content_ids||[];if(!ids.length)return;const section=el('section',null,'map-related');section.append(el('h2','See it with Amanda'));for(const id of ids)section.append(link('View related story or video →','content.html?item='+encodeURIComponent(id),'map-button'));root.append(section)}
 // An approved campaign for this product, or null; see rose-campaign-image.js. Null means exactly the ordinary page.
-let campaign=null,artwork=null;
+let campaign=null;
 // Artwork and link were approved together, so if the artwork cannot be shown the page drops both.
 // Until the artwork has loaded the retailer photo stands in its place, and the room for the label is kept free.
-// Without a retailer photo `artwork` is already loaded, or the page is the ordinary one and lateCampaign() goes on.
 function campaignArtwork(o,photo){
- const shown=campaign,box=el('div',null,'map-campaign is-loading'),figure=el('figure'),stand=photo?photo.cloneNode():el('img');
+ const shown=campaign,box=el('div',null,'map-campaign is-loading'),figure=el('figure'),stand=photo?photo.cloneNode():el('img');if(!photo)stand.alt='';
  // A retailer photo that does not load leaves no broken picture under the campaign picture.
  if(photo)photo.onerror=()=>{photo.style.visibility='hidden'};
  figure.append(stand,el('figcaption',campaigns.types.get(shown.image_type).label));box.append(figure);if(photo)box.append(photo);
- if(artwork&&!photo&&campaigns.same(artwork.campaign,shown)){stand.replaceWith(artwork.img);box.classList.remove('is-loading');return box}
  campaigns.load(shown,o.name).then(img=>{if(campaign!==shown||!box.isConnected)return;if(img){stand.replaceWith(img);box.classList.remove('is-loading')}else calm().then(()=>{if(campaign===shown&&box.isConnected){campaign=null;render()}})});
  return box;
 }
@@ -119,7 +119,6 @@ else if(route==='collections'){hero('Amanda’s Picks','Discover favorites and c
 else if(route==='collection'){const id=params.get('collection'),c=collections[id];hero(c?.[0]||'Collection not found',c?.[1]||'Explore Amanda’s curated collections.');listing({products:true,collection:id});}
 }
 (async()=>{if(route==='product'){if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.get('id')||'')){const id=params.get('id'),asked=campaigns.find(id),{rows}=await api.page({id,limit:1}),
- enough=new Promise(r=>setTimeout(r,1500,null));/* a slow answer or picture must not hold the page back; lateCampaign() adds it */let found=await Promise.race([asked,enough]);
- if(found&&rows.length&&!safe(rows[0].image)){const img=await Promise.race([campaigns.load(found,rows[0].name),enough]);if(img)artwork={campaign:found,img};else found=null}
+ found=await Promise.race([asked,new Promise(r=>setTimeout(r,1500,null))]);/* a slow answer must not hold the page back; lateCampaign() adds it */
  allOffers=rows;campaign=rows.length?found:null;window.addEventListener('pageshow',e=>{if(e.persisted)recheckCampaign()});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')recheckCampaign()});}}else if(route==='brand'){const {rows}=await api.page({brand:params.get('brand'),limit:1});allOffers=rows;}render();if(route==='product'&&allOffers.length&&!campaign)lateCampaign(allOffers[0]);})().catch(()=>{root.replaceChildren();crumbs([['Shop & Save','shop.html']]);hero('Shopping is temporarily unavailable','Please refresh to try again. Your favorite finds will be back shortly.');const retry=el('button','Try again','map-button');retry.onclick=()=>location.reload();root.append(retry,link('View discount codes','discount-codes.html','map-button'))});
 })();
