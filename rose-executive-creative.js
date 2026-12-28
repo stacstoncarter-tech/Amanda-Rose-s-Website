@@ -59,7 +59,7 @@ async function request(path,method='GET',body,contentType,range){
 }
 const rest=path=>request('/rest/v1/'+path);
 const rpc=(name,body)=>request('/rest/v1/rpc/rose_exec_'+name,'POST',JSON.stringify(body),'application/json');
-function clearLists(){for(const id of ['campaign','likeness','brief','handoff','references','artwork'])$(id).replaceChildren();$('next-step').textContent=''}
+function clearLists(){shop.clear();for(const id of ['campaign','likeness','brief','handoff','references','artwork'])$(id).replaceChildren();$('next-step').textContent=''}
 function resetForms(){for(const id of ['reference-form','image-form','affiliate-form'])$(id).reset();draftReview=null;gone=null;selected={};pendingUpload=null;leftovers=[]}
 // Private data leaves the page on every lock. Typed entries survive an outage or expiry, not a sign-out.
 function lock(){
@@ -167,7 +167,7 @@ function render(){
  $('likeness').replaceChildren(new Option(likeness.length?'Choose authorized likeness':'No likeness references saved',''),...likeness.map(refOption));if(likeness.some(a=>a.id===previous))$('likeness').value=previous;
  showReview();$('brief').replaceChildren();$('handoff').replaceChildren();$('next-step').textContent='';$('artwork').replaceChildren();
  for(const id of ['packet','image-form','affiliate-form']){const n=$(id);if(n.tagName==='FORM')for(const b of n.querySelectorAll('button'))b.disabled=!c;else n.disabled=!c}
- showPeople();
+ showPeople();shop.show(c);
  if(!c){$('brief').append(el('p','No active campaign selected. Assign a product in Executive Command Center.','muted'));return}
  const creative=tasks.find(t=>t.campaign_id===c.id&&t.kind==='creative');
  $('brief').append(el('strong',c.product?.name||c.id),el('p','Image: '+next.words[step(c,'image').state].toLowerCase()+' · ShopMy: '+next.words[step(c,'affiliate').state].toLowerCase(),'muted'));
@@ -186,7 +186,7 @@ async function refresh(){
  // Records name everyone who can be shown once the database update is applied. Without any record, ask for the column.
  const nextPeople=nextAssets.length?'people' in nextAssets[0]:await rest('rose_exec_assets?select=people&limit=1').then(()=>true,e=>{if(e.stopped||!/people.* does not exist/i.test(e.message))throw e;return false});
  alive(mine);people=nextPeople;const previous=$('campaign').value||selected.campaign;const name=chosen()?.product?.name||selected.name;campaigns=nextCampaigns;assets=nextAssets;tasks=nextTasks;gates=nextGates;
- const has=id=>campaigns.some(c=>c.id===id),lost=previous&&!has(previous),entries=['image-note','affiliate-url','affiliate-note'].some(id=>$(id).value)||$('image-file').files.length||picked('image-type')||picked('people')||$('affiliate-confirm').checked;
+ const has=id=>campaigns.some(c=>c.id===id),lost=previous&&!has(previous),entries=['image-note','affiliate-url'].some(id=>$(id).value)||$('image-file').files.length||picked('image-type')||picked('people');
  $('campaign').replaceChildren(new Option(campaigns.length?'Choose campaign':'No active campaigns',''),...campaigns.map(c=>new Option(c.product?.name||c.id,c.id)));
  // Never move typed entries to a different campaign when the selected one has gone.
  const go=linked&&has(linked[2])?linked:null;linked=null;
@@ -487,7 +487,7 @@ $('clean-make').onclick=()=>{const wanted=view,campaign=chosen()?.id;perform(asy
  await lead(await upload(wanted.file,'campaign_image',campaign,a.reference_id,a.source_note,'Clean copy saved. Next: compare it with the product and attach it.',a.image_type,a.people||'',a));
 },$('clean-make'),false)};
 $('reference-toggle').onclick=()=>{const wanted=view;perform(async()=>{if(!wanted||view!==wanted)throw Error('Open the reference again first');const allow=!!wanted.asset.disabled_at;await rpc('set_reference_use',{p_reference:wanted.asset.id,p_allowed:allow}).catch(unsure);clearView();spot($('references-title'));say(allow?'New artwork may use this reference again.':'Disabled for new use. Nothing was deleted, and approved campaigns stay as they are.')},$('reference-toggle'))};
-$('affiliate-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,campaign=chosen()?.id,confirmed=$('affiliate-confirm').checked,url=$('affiliate-url').value.trim(),text=$('affiliate-note').value,finish=settle(form);perform(async()=>{if(!campaign||!confirmed)throw Error('Check the link first');links.refuse(url);const evidence=documented(text,'how you checked the link');await recordEvidence('attach_affiliate',{p_campaign:campaign,p_url:url,p_evidence:evidence},'affiliate',o=>o.url===url&&o.evidence===evidence);finish();say('ShopMy link recorded. Nothing was published.')},form.querySelector('button'))};
+const shop=window.RoseShopmyStep.create({rest,rpc,say,spot,perform,recordEvidence,chosen});
 // Access is confirmed again before private bytes leave the page.
 $('download').onclick=()=>{const wanted=view;if(wanted)perform(async()=>{if(view!==wanted)throw Error('Open the image again to download it');fileDownload(wanted.blob,wanted.asset.object_path.split('/').pop());say('Download started.')},$('close-preview'),false)};
 $('close-preview').onclick=clearView;
