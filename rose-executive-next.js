@@ -7,6 +7,7 @@ const people={none:'No person is shown',amanda:'Amanda is shown'};
 const blanks=/[\s\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8]+/g;
 const readable=value=>{const t=String(value??'').replace(blanks,' ').trim();return [...t].length>=20&&(t.match(/[\p{L}\p{N}]/gu)||[]).length>=10};
 const stale=(a,c)=>Date.parse(a.source_revision)!==Date.parse(c.product?.source_updated_at);
+const askPeople='Look at the picture and say who is shown.';
 // Why this artwork cannot be attached or reviewed as it is, or ''. Without the correction feature (an older
 // database, whose records have no "people") a note cannot be changed, so the way out is another import.
 function artworkProblem(a,assets,approved=false){
@@ -14,6 +15,8 @@ function artworkProblem(a,assets,approved=false){
  if(!readable(a.source_note))return 'The note saved with this artwork is too short to count as evidence. '+again;
  if(!a.image_type)return 'Open this artwork and record how it was made (the image type).';
  if(a.people==='none')return '';
+ // A picture made by the image worker: nobody has said yet what it shows, and a likeness reference does not answer that.
+ if(newer&&!a.people&&window.RoseImagePrepare?.byWorker(a))return askPeople;
  const r=assets.find(x=>x.id===a.reference_id);
  if(!a.reference_id)return 'This artwork has no likeness reference. Open it and choose the authorized reference, or record that no person is shown.';
  if(!r)return assets.length<500?'The likeness reference of this artwork was not found. Open it and choose another.':'';
@@ -60,5 +63,5 @@ function explain(kind,{campaign:c,tasks,assets,gate}){
   :say('waiting',gate.state==='on_hold'?'Approved, but an administrator is holding this campaign.':'Approved. It can be published once the product itself is published and available in Shop Manager.');
 }
 const words={done:'Done',todo:'To do',problem:'Needs attention',waiting:'Waiting'};
-window.RoseCampaignNext=Object.freeze({explain,artworkProblem,readable,stale,people,words,unavailable});
+window.RoseCampaignNext=Object.freeze({explain,artworkProblem,readable,stale,people,words,unavailable,askPeople});
 })();

@@ -23,7 +23,7 @@ function has(value){
  let text=String(value??'');
  // Links pasted from redirects can be encoded several times over.
  for(let round=0;round<6;round++){
-  const shown=plain(text).replace(email,'$1 ');
+  const shown=plain(text).replace(email,'$1 ').replace(/ {2,}/g,' ');
   if(link.test(shown)||spaced.test(shown.replace(/\s+dot\s+/gi,'.').replace(/\s+/g,'')))return true;
   const next=unescape(text);if(next===text)return false;text=next;
  }

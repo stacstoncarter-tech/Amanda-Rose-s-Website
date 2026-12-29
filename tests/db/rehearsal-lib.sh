@@ -63,7 +63,11 @@ confirm(){ codes="$codes$(raw "$1" "$PRE" | sed -nE "s/^REVIEW \\| .* \\| code (
 file(){ sed "s/^with confirmed(code) as (values ('')/with confirmed(code) as (values $codes/" "$1"; }
 raw(){ PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" own "$1" -F ' | ' -f "$2" 2>&1; }
 # First line of a check file: OVERALL and its result. Always run read only.
-check(){ file "$2" | PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" own "$1" -F ' | ' -f - 2>&1; }
+# The files answer WAIT while any other process uses a campaign table. PostgreSQL's own cleanup (autovacuum) does that at
+# moments of its own choosing, which made results depend on timing. A cleanup lock taken by the checking session itself
+# waits for a running cleanup and keeps others away; every other session still counts, and nothing is run twice.
+QUIET="begin read write; do \$\$ declare t text; begin for t in select c.oid::regclass::text from pg_class c where c.relkind='r' and c.relnamespace='public'::regnamespace and (c.relname like 'rose\\_exec\\_%' or c.relname in ('shop_admins','shopping_offers')) order by 1 loop execute format('lock table %s in share update exclusive mode',t); end loop; end \$\$; set transaction read only;"
+check(){ { echo "$QUIET"; file "$2"; echo 'rollback;'; } | PGOPTIONS="$PGOPTIONS -c default_transaction_read_only=on" own "$1" -F ' | ' -f - 2>&1; }
 overall(){ check "$1" "$2" | head -1 | cut -d'|' -f1-1 | tr -d ' '; }
 # Storage and API roles, a stand-in cron schema, then the repository files in their documented order.
 base(){ local d="$1" f; shift

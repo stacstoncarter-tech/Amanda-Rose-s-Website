@@ -2,7 +2,8 @@
 // here ("3x4:face|hidden data" looks like "3x4:face"); tests/image-prepare-browser.cjs compares real ones.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const shape=text=>{const m=/^(\d+)x(\d+):/.exec(text);return m?[+m[1],+m[2]]:null},turned=(a,b)=>(a[0]===b[0]&&a[1]===b[1])||(a[0]===b[1]&&a[1]===b[0]);
-const stand={size:b=>shape(new TextDecoder().decode(b)),couldBe:(p,wh)=>turned(shape(p),wh),alike:(a,b)=>a===b,views:async b=>{const t=(await b.text()).split('|')[0];if(!shape(t))throw Error('No picture');return [t]},saysAI:n=>/SAID/.test(n),itself:n=>/OWN/.test(n),differs:n=>/not (\S+)/.exec(n||'')?.[1].split(',')||[],declaresAI:async b=>/FIRM/.test(new TextDecoder().decode(b)),own:n=>n};
+const real=require('../rose-image-prepare.js');
+const stand={size:b=>shape(new TextDecoder().decode(b)),couldBe:(p,wh)=>turned(shape(p),wh),alike:(a,b)=>a===b,views:async b=>{const t=(await b.text()).split('|')[0];if(!shape(t))throw Error('No picture');return [t]},saysAI:n=>/SAID/.test(n),byWorker:a=>real.byWorker(a),machine:a=>/OWN/.test(a.source_note)||real.byWorker(a),differs:n=>/not (\S+)/.exec(n||'')?.[1].split(',')||[],declaresAI:async b=>/FIRM/.test(new TextDecoder().decode(b)),own:n=>n};
 const load=()=>{const window={RoseImagePrepare:stand};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'..','rose-executive-reference.js'),'utf8'),{window,crypto,Blob,Uint8Array});return window.RoseReferenceCheck};
 const own='references/a.png',blob=t=>new Blob([t]);
 const store=(files,over={})=>{const reads=[],heads=[],lists=[],rows=Object.entries(files).map(([name,text])=>({name,id:name,metadata:{size:text.length}}));
@@ -62,6 +63,10 @@ test('every saved AI record of the same picture is found; files that said so com
  const both=[art('p','mine','photo','3x4:lamp'),art('q','mine','ai','3x4:lamp|x'),art('c','SAID','ai','3x4:lamp'),art('o','SAID OWN','ai','3x4:lamp'),art('f','mine','ai','3x4:lamp|FIRM'),art('b','mine','ai','3x4:bag')];
  let r=await run(both,'3x4:lamp');assert.equal(ids(r),'o!,f!,c,q','a file that says AI counts also when its note does not say so');assert.equal(await r.matches[0].blob.text(),'3x4:lamp');
  assert.equal(ids(await run(both,'3x4:lamp',{except:'o',note:'not q,c'})),'f!,c?,q?');assert.equal(ids(await run(both,'4x3:hat')),'');assert.equal(ids(await run([art('r','SAID','photo','3x4:lamp')],'3x4:lamp')),'r');
+ // A picture of the image worker counts like a file that says AI, whatever its note was changed to. Only its path says so.
+ const path='campaigns/'+'1'.repeat(8)+'-1111-4111-8111-111111111111/22222222-2222-8222-8222-222222222222.png',draft={...art('w','Changed by hand','ai','3x4:lamp'),object_path:path};
+ r=await run([art('q','mine','ai','3x4:lamp|x'),draft],'3x4:lamp',{read:async x=>blob(x===path?'3x4:lamp':'3x4:lamp|x'),head:undefined,list:async({prefix,offset})=>offset?[]:prefix.startsWith('campaigns/')?[{id:'1',name:path.split('/').pop(),metadata:{size:8}}]:[{id:'2',name:'q',metadata:{size:10}}]});assert.equal(ids(r),'w!,q');
+ assert.equal(real.machine(draft),true);for(const other of [path.replace('-8222-8','-4222-8'),'references/22222222-2222-8222-8222-222222222222.png'])assert.equal(real.machine({...draft,object_path:other}),false);
  // Damaged, not complete, or not in the list: reported, never "another picture".
  r=await run([art('d','mine','ai','broken'),art('q','mine','ai','3x4:lamp')],'3x4:lamp');assert.deepEqual([ids(r),lost(r)],['q','d']);
  for(const part of [true,false])for(const text of ['3x4:lam','3x4:lamp and more']){r=await run([art('q','mine','ai','3x4:lamp|x')],'3x4:lamp',{read:async()=>blob(text),...(part?{}:{head:undefined})});assert.deepEqual([ids(r),lost(r)],['','q'],text)}
