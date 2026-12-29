@@ -45,7 +45,10 @@ same 'before the library: no row to confirm' "$(rows)" 0/0/0/0
 base=$(shape "$d"); editor "$d" $IN; editor "$d" $LI; both=$(shape "$d"); same 'release and library: 30 rows of the library to confirm' "$(rows)" 0/0/30/30
 editor "$d" $Q; all=$(shape "$d"); same 'and the queue on top: the same 30 rows and no other' "$(rows)" 0/0/30/30
 editor "$d" $UQ; same 'the queue undone: the library as before' "$(shape "$d")/$(rows)" "$both/0/0/30/30"
+H=$(printf a%.0s {1..64}); su_ "$d" -c "insert into rose_private_images(sha256,byte_size,media_type,store,stored_bytes,original_name,source,batch_id,status,created_by) values('$H',9,'image/png','external',9,'synthetic','file',gen_random_uuid(),'accepted',gen_random_uuid()); insert into storage.objects(bucket_id,name,metadata) values('rose-private-originals','previews/aa/$H.jpg','{\"size\":9,\"eTag\":\"00000000000000000000000000000000\"}')"
+editor "$d" $Q; noted=$(su_ "$d" -c "select count(*) from rose_image_audit where event='private_file'"); editor "$d" $UQ; same 'a queue that only remembered a private file is undone completely, and the library works on' "$noted/$(shape "$d")/$(su_ "$d" -c "update rose_private_images set status='rejected' returning 1")" "1/$both/1"
+su_ "$d" -c "delete from rose_private_images; delete from storage.objects where bucket_id='rose-private-originals'"
 editor "$d" $Q; editor "$d" $ULI; editor "$d" $UIN; same 'the library undone under the queue: no row to confirm' "$(rows)" 0/0/0/0
-editor "$d" $IN; editor "$d" $LI; same 'the library after the queue: the same result' "$(shape "$d")/$(rows)" "$all/0/0/30/30"
+editor "$d" $IN; editor "$d" $LI; editor "$d" $Q; same 'the library after the queue, and the queue file run again: the same result' "$(shape "$d")/$(rows)" "$all/0/0/30/30"
 editor "$d" $UQ; editor "$d" $ULI; editor "$d" $UIN; same 'everything undone, the queue first: as before' "$(shape "$d")/$(rows)" "$base/0/0/0/0"
 finish
