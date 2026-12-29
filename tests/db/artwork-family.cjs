@@ -97,7 +97,10 @@ const THEIRS='A parent or guardian of every other child in this photo gave writt
   // A campaign answered "No" that is taken down after another one was confirmed also ends that confirmation.
   const k=stage+' no live',n1=await ready(name('no live'),k,'No');await review(n1,'Not now');await act(n1,PUB,'Not now',LIVE);const n2=await ready(name('own later'),k,OWN);await review(n2,[AGREE]);await act(n1,DOWN,'Not now',GONE);assert.deepEqual(await act(n2,PUB,'Not now',STOP),[0,1]);
   // Rejecting ends it as well. Within one campaign approve and publish ask once.
-  const r=await ready(name('rejected'),stage+' rejected',OWN);assert.deepEqual(await review(r,[AGREE]),[0,1]);assert.deepEqual(await review(r,'Not now'),[0,0],'asked twice within one campaign');{const e=await open('executive.html'),b=await opened(e,r.name);await go(e,b,'Reject','Campaign rejected');await e.context().close()}assert.deepEqual(await review(r,'Not now','Not approved: no parent agreed'),[0,1]);
+  const r=await ready(name('rejected'),stage+' rejected',OWN);assert.deepEqual(await review(r,[AGREE]),[0,1]);assert.deepEqual(await review(r,'Not now'),[0,0],'asked twice within one campaign');
+  // The same confirmation, file and text, but recorded for another campaign: it does not count here.
+  await api.sql(`update rose_exec_events set campaign_id='${x.c}' where campaign_id='${r.c}' and position('${GIVEN}' in detail)>0`);assert.deepEqual(await review(r,[AGREE]),[0,1],'a confirmation of another campaign counted');
+  {const e=await open('executive.html'),b=await opened(e,r.name);await go(e,b,'Reject','Campaign rejected');await e.context().close()}assert.deepEqual(await review(r,'Not now','Not approved: no parent agreed'),[0,1]);
   assert(u.c);pass(stage+': one confirmation per campaign and file; taking down or rejecting any campaign with the file ends it for all; a child answer outweighs every "No", in either order')};
  await several('without');
  // ---- Everything installed. ----
