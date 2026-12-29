@@ -32,7 +32,7 @@
 --
 -- PRIVATE FILES OF THE LIBRARY: a product picture is also compared, by size and checksum, with every file in the library's
 -- own bucket rose-private-originals, previews included, and with every such file and every reference copy it ever kept.
--- Those are remembered here ('private_file': size and checksum only, no name) by a trigger on two of the library's tables,
+-- Those are remembered here ('private_file': size, checksum and time, no name) by a trigger on two of the library's tables,
 -- because the files can be replaced or deleted. The trigger never holds up the library: what it could not record is
 -- shown by image_generation_status.sql, and running this file again records it. Run this file again if the library was
 -- installed after it. When a file cannot be compared (rose_image_private_file), nothing is permitted or sent.
@@ -269,27 +269,36 @@ declare me uuid:=public.rose_image_admin(); k text; hits jsonb; n integer; old p
  insert into public.rose_image_audit(event,actor,detail) values('brand_rule_set',me,jsonb_build_object('kind',p_kind,'key',k,'ai_images',p_ai_images,'people',p_people,'note',btrim(p_note),'products',n,'previous',was,'lifted_ban',lifted));
  return jsonb_build_object('kind',p_kind,'key',k,'previous',was,'lifted_ban',lifted,'product_count',n,'products',hits);
 end $$;
--- Is there, or was there, a private file of the library with these bytes? True, false, or null when that cannot be told: the
--- bucket is missing although the library is here, or a file has no plain MD5 and has this size, or no size either. Null
--- refuses a permission and postpones a call, but ends nothing: the doubt may be an upload in progress or be repaired.
-create or replace function public.rose_image_private_file(p_etag text,p_size text) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
- with f as (select btrim(o.metadata->>'eTag','"') as md5,case when o.metadata->>'size' ~ '^[0-9]+$' then o.metadata->>'size' end as size from storage.objects o where o.bucket_id='rose-private-originals'
-  union all select a.detail->>'md5',a.detail->>'size' from public.rose_image_audit a where a.event='private_file' and a.detail->>'size'=p_size),
- d as (select md5=p_etag as same,coalesce(md5,'') !~ '^[0-9a-f]{32}$' as doubt from f where coalesce(size,p_size)=p_size)
- select case when exists(select 1 from d where same) then true
-  when exists(select 1 from d where doubt) or to_regclass('public.rose_private_images') is not null and not exists(select 1 from storage.buckets where id='rose-private-originals') then null else false end $$;
--- Remembers the size and checksum of one file, or of every file in the bucket. Files without a size cannot be remembered.
-create or replace function public.rose_image_remember_private(p_bucket text,p_path text default null) returns void language sql security invoker set search_path=pg_catalog,pg_temp as $$
- insert into public.rose_image_audit(event,detail) select distinct 'private_file',x.d from (select jsonb_build_object('size',o.metadata->>'size','md5',case when btrim(o.metadata->>'eTag','"') ~ '^[0-9a-f]{32}$' then btrim(o.metadata->>'eTag','"') end) as d
-   from storage.objects o where o.bucket_id=p_bucket and (p_path is null or o.name=p_path) and o.metadata->>'size' ~ '^[0-9]+$') x
-  where not exists(select 1 from public.rose_image_audit a where a.event='private_file' and a.detail->>'size'=x.d->>'size' and a.detail->>'md5' is not distinct from x.d->>'md5') $$;
--- On the library's tables. An error here must never stop the library.
+-- What is remembered of a private file: its size and MD5. Without a plain MD5 also a mark for this one upload, made from
+-- Storage's own random numbers, so that a repair of the same upload can be recognised. Nothing when it has no size.
+create or replace function public.rose_image_private_print(o storage.objects) returns jsonb language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
+ select case when o.metadata->>'size' ~ '^[0-9]+$' then jsonb_build_object('size',o.metadata->>'size','md5',m,'upload',case when m is null then md5(o.id::text||':'||(to_jsonb(o)->>'version')) end) end
+  from (select case when btrim(o.metadata->>'eTag','"') ~ '^[0-9a-f]{32}$' then btrim(o.metadata->>'eTag','"') end as m) x $$;
+-- Sizes remembered without a checksum, for this size or for all, unless the same upload was recorded with one later.
+create or replace function public.rose_image_private_unclear(p_size text default null) returns bigint language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
+ select count(*) from public.rose_image_audit a where a.event='private_file' and a.detail->>'md5' is null and (p_size is null or a.detail->>'size'=p_size)
+  and not exists(select 1 from public.rose_image_audit c where c.event='private_file' and c.detail->>'size'=a.detail->>'size' and c.detail->>'md5' is not null and c.detail->>'upload'=a.detail->>'upload') $$;
+-- Is there, or was there, a private file of the library with these bytes? 'yes' or 'no', or why that cannot be told:
+-- 'bucket': it is missing although the library is here; 'file': a file has no plain MD5 and has this size, or no size;
+-- 'memory': such a file was here. Doubt refuses a permission and postpones a call, but ends nothing.
+create or replace function public.rose_image_private_file(p_etag text,p_size text) returns text language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
+ with d as (select md5=p_etag as same,coalesce(md5,'') !~ '^[0-9a-f]{32}$' as doubt from (select btrim(o.metadata->>'eTag','"') as md5,o.metadata->>'size' as size from storage.objects o where o.bucket_id='rose-private-originals') f where size=p_size or coalesce(size,'') !~ '^[0-9]+$')
+ select case when exists(select 1 from d where same) or exists(select 1 from public.rose_image_audit a where a.event='private_file' and a.detail->>'size'=p_size and a.detail->>'md5'=p_etag) then 'yes'
+  when to_regclass('public.rose_private_images') is not null and not exists(select 1 from storage.buckets where id='rose-private-originals') then 'bucket'
+  when exists(select 1 from d where doubt) then 'file' when public.rose_image_private_unclear(p_size)>0 then 'memory' else 'no' end $$;
+-- Remembers these files. The names are always given, so that Storage's index is used.
+create or replace function public.rose_image_remember_private(p_bucket text,p_paths text[]) returns void language sql security invoker set search_path=pg_catalog,pg_temp as $$
+ insert into public.rose_image_audit(event,detail) select distinct 'private_file',case when u.mark is null then f.p else f.p||jsonb_build_object('upload',u.mark) end
+  from (select o.id,to_jsonb(o)->>'version' as version,public.rose_image_private_print(o) as p from storage.objects o where o.bucket_id=p_bucket and o.name=any(p_paths)) f
+  -- The mark of an earlier record of this same upload without a checksum.
+  left join lateral (select a.detail->>'upload' as mark from public.rose_image_audit a where f.p->>'md5' is not null and a.event='private_file' and a.detail->>'md5' is null and a.detail->>'size'=f.p->>'size' and a.detail->>'upload'=md5(f.id::text||':'||f.version) limit 1) u on true
+  where f.p is not null and not exists(select 1 from public.rose_image_audit a where a.event='private_file' and a.detail->>'size'=f.p->>'size'
+   and case when f.p->>'md5' is null then a.detail->>'md5' is null and a.detail->>'upload' is not distinct from f.p->>'upload' else a.detail->>'md5'=f.p->>'md5' and (u.mark is null or a.detail->>'upload'=u.mark) end) $$;
+-- On the library's tables, when a photo's file or status changes and when a reference is made. An error here must never
+-- stop the library.
 create or replace function public.rose_image_private_note() returns trigger language plpgsql security definer set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$ begin
- if tg_table_name='rose_private_image_references' then perform public.rose_image_remember_private('rose-executive-assets',new.file_path);
- else
-  if tg_op='UPDATE' then if old.object_path is not null then perform public.rose_image_remember_private('rose-private-originals',old.object_path); end if; end if;
-  if new.object_path is not null then perform public.rose_image_remember_private('rose-private-originals',new.object_path); end if;
- end if;
+ if tg_table_name='rose_private_image_references' then perform public.rose_image_remember_private('rose-executive-assets',array[new.file_path]);
+ else perform public.rose_image_remember_private('rose-private-originals',array[old.object_path,new.object_path]); end if;
  return null;
 exception when others then return null; end $$;
 -- Is this file a saved likeness itself, an exact copy of a private photo, or of a picture the worker made? Files whose checksum Storage
@@ -299,7 +308,7 @@ create or replace function public.rose_image_private_copy(p_path text,p_etag tex
   or exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name<>p_path and (o.name like 'references/%' or exists(select 1 from public.rose_exec_assets a where a.kind='likeness' and a.object_path=o.name))
    and coalesce(o.metadata->>'size',p_size)=p_size and (btrim(o.metadata->>'eTag','"')=p_etag or coalesce(btrim(o.metadata->>'eTag','"'),'') !~ '^[0-9a-f]{32}$'))
   or exists(select 1 from public.rose_image_references r where r.role='likeness' and r.etag=p_etag and r.size::text=p_size)
-  or public.rose_image_private_file(p_etag,p_size) is true $$;
+  or public.rose_image_private_file(p_etag,p_size)='yes' $$;
 create or replace function public.rose_image_worker_copy(p_etag text,p_size text) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
  select exists(select 1 from public.rose_image_jobs j where j.result_md5=p_etag and j.result_size::text=p_size) or exists(select 1 from public.rose_image_audit a where a.event='file_left' and a.detail->>'md5'=p_etag and a.detail->>'size'=p_size) $$;
 -- The checksum that the library records for this likeness, or nothing when it may not be sent. Any error means nothing.
@@ -310,7 +319,7 @@ create or replace function public.rose_image_person_sha(p_asset uuid,p_path text
 exception when others then return null; end $$;
 create or replace function public.rose_image_authorize_reference(p_role text,p_product uuid,p_path text,p_asset uuid,p_confirmations jsonb,p_note text) returns uuid
 language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
-declare me uuid:=public.rose_image_admin(); need text[]; k text; confirmed jsonb:='{}'; path text:=p_path; o storage.objects; p public.shopping_offers; r uuid; begin
+declare me uuid:=public.rose_image_admin(); need text[]; k text; confirmed jsonb:='{}'; path text:=p_path; o storage.objects; p public.shopping_offers; r uuid; doubt text; begin
  if p_role='product' then need:=array['rights','exact_product','no_person','provider_transfer'];
   if p_asset is not null or coalesce(p_path,'') !~ '^generation-references/[0-9a-f-]{36}[.](png|jpeg)$' then raise exception 'Upload the product picture to generation-references first'; end if;
   select * into p from public.shopping_offers where id=p_product and category<>'codes'; if not found then raise exception 'Unknown product'; end if;
@@ -327,7 +336,9 @@ declare me uuid:=public.rose_image_admin(); need text[]; k text; confirmed jsonb
  if not found then raise exception 'Private upload not found'; end if;
  if coalesce(btrim(o.metadata->>'eTag','"'),'') !~ '^[0-9a-f]{32}$' or coalesce(o.metadata->>'size','') !~ '^[1-9][0-9]{0,7}$' or coalesce(o.metadata->>'mimetype','') not in ('image/png','image/jpeg') then raise exception 'The reference must be a finished PNG or JPEG upload'; end if;
  if p_role='product' and public.rose_image_private_copy(path,btrim(o.metadata->>'eTag','"'),o.metadata->>'size') then raise exception 'This file is a private photo, not a product picture'; end if;
- if p_role='product' and public.rose_image_private_file(btrim(o.metadata->>'eTag','"'),o.metadata->>'size') is null then raise exception 'This picture cannot be compared with the private photos now. Finish or repair the uploads there, then try again'; end if;
+ if p_role='product' then doubt:=public.rose_image_private_file(btrim(o.metadata->>'eTag','"'),o.metadata->>'size');
+  if doubt<>'no' then raise exception 'This picture cannot be compared with the private photos now. %',case doubt when 'bucket' then 'Their bucket rose-private-originals is missing'
+   when 'file' then 'A private file has no usable checksum. Finish, repair or delete that upload, then try again' else 'A private file of exactly this size was once stored without a usable checksum. If that same file has been repaired, run image_generation_queue.sql again. Otherwise save the product picture again, so that its size changes, and use the new file' end; end if; end if;
  if p_role='product' and public.rose_image_worker_copy(btrim(o.metadata->>'eTag','"'),o.metadata->>'size') then raise exception 'This picture was made with AI and does not show the exact product'; end if;
  update public.rose_image_references set withdrawn_at=clock_timestamp() where role=p_role and withdrawn_at is null and (p_role='likeness' or product_id=p_product);
  insert into public.rose_image_references(role,product_id,product_name,product_url,asset_id,object_path,etag,size,mimetype,confirmations,note,confirmed_by)
@@ -535,7 +546,7 @@ declare j public.rose_image_jobs:=public.rose_image_held(p_job,p_token); begin
 -- Which references of this request may not be sent, by the checksums of the bytes about to be sent. A photo that is being
 -- marked, removed or deleted at this moment is waited for, briefly. An unreadable library is an error: no call then.
 create or replace function public.rose_image_unsendable(p_job public.rose_image_jobs,p_sha256 text[]) returns uuid[] language plpgsql volatile security invoker set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$
-declare r record; private boolean; bad uuid[]:='{}'; library boolean:=to_regclass('public.rose_private_images') is not null; begin
+declare r record; private text; bad uuid[]:='{}'; library boolean:=to_regclass('public.rose_private_images') is not null; begin
  if cardinality(p_sha256) is distinct from cardinality(p_job.reference_ids) or exists(select 1 from unnest(p_sha256) x where (x ~ '^[0-9a-f]{64}$') is not true) then raise exception 'State the checksum of every picture that is about to be sent'; end if;
  for r in select v.id,x.role,x.asset_id,x.etag,x.size::text as size,p_sha256[v.n] as sha from unnest(p_job.reference_ids) with ordinality v(id,n) left join public.rose_image_references x on x.id=v.id order by v.n loop
   if r.role='likeness' then
@@ -545,8 +556,8 @@ declare r record; private boolean; bad uuid[]:='{}'; library boolean:=to_regclas
   elsif r.role is distinct from 'product' then bad:=bad||r.id;
   else
    private:=public.rose_image_private_file(r.etag,r.size);
-   if private is null then raise exception 'A picture cannot be compared with the private photos now'; end if;
-   if private then bad:=bad||r.id;
+   if private not in ('yes','no') then raise exception 'A picture cannot be compared with the private photos now'; end if;
+   if private='yes' then bad:=bad||r.id;
    elsif not library then null;
    elsif exists(select 1 from public.rose_private_images i where i.sha256=r.sha) or exists(select 1 from public.rose_private_image_deletions d where d.sha256=r.sha) then bad:=bad||r.id; end if;
   end if;
@@ -743,10 +754,10 @@ create trigger rose_image_step before insert or update on public.rose_exec_relea
 drop trigger if exists rose_image_private_note on public.rose_private_images;
 drop trigger if exists rose_image_private_note on public.rose_private_image_references;
 do $$ begin
- if to_regclass('public.rose_private_images') is not null then create trigger rose_image_private_note after insert or update on public.rose_private_images for each row execute function public.rose_image_private_note(); end if;
+ if to_regclass('public.rose_private_images') is not null then create trigger rose_image_private_note after update on public.rose_private_images for each row when (old.status is distinct from new.status or old.object_path is distinct from new.object_path) execute function public.rose_image_private_note(); end if;
  if to_regclass('public.rose_private_image_references') is not null then create trigger rose_image_private_note after insert on public.rose_private_image_references for each row execute function public.rose_image_private_note();
-  perform public.rose_image_remember_private('rose-executive-assets',r.file_path) from public.rose_private_image_references r; end if;
- perform public.rose_image_remember_private('rose-private-originals');
+  perform public.rose_image_remember_private('rose-executive-assets',(select array_agg(r.file_path) from public.rose_private_image_references r)); end if;
+ perform public.rose_image_remember_private('rose-private-originals',(select array_agg(o.name) from storage.objects o where o.bucket_id='rose-private-originals'));
 end $$;
 
 do $$ declare f regprocedure; begin

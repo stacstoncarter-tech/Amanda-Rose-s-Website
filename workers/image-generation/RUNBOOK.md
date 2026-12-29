@@ -60,13 +60,13 @@ Every five minutes `pg_cron` asks the database whether an image is due. Only the
 |---|---|---|
 | 1 | `database/private_image_intake.sql` | `bbd11a25c9a77f9e519460895364c5797d7fe2dee1cd7206446d3e81b70c39b7` |
 | 2 | `database/private_image_library.sql` | `cfab3250063ba28c3c083bfbe9bc56f2f329183ed1203758871644cd29d5abfc` |
-| 3 | `database/image_generation_queue.sql` | `7d938fa360e2810b9aab8b57b0972b4669df047b1c6615cf3c601826fe266006` |
+| 3 | `database/image_generation_queue.sql` | `2a1035a4bb16b455862ad31c13210c4c6e753994f86a97b813442c8a5fd26324` |
 | 4, step F only | `database/image_generation_schedule.sql` | `70208f23143d463e858662f78ca3cebca6f457ea24225afbf20db667f7f79a4b` |
 | undo 1 | `database/image_generation_queue_rollback.sql` | `7b73c221d881f1291f5df3576ec6d7e674ec08fde9264ee39cfa06fee6da880a` |
 | undo 2 | `database/private_image_library_rollback.sql` | `d0b715d1841a7693552988e0795814c4e34f263304635cfd0fe90456baa052a6` |
 | undo 3 | `database/private_image_intake_rollback.sql` | `5d4150ef1b92c0e351e6a8acc02aa5ff34aa54490d35ef775041666a93f71797` |
-| check | `database/executive_artwork_people_verify.sql` | `02aa3c01a5c745d8f822b7cf4c1f5e4274cd08df968550de7cad808c7dfbe5ac` |
-| check | `database/image_generation_status.sql` | `e49df8a3b6b2d6babb254c73ae0f154c53a8e3927745529cd2a58aa512bffc81` |
+| check | `database/executive_artwork_people_verify.sql` | `04852beafeb8dd9c8af4dd4ea1a90638ce3b3f261eff69e9f9229ecb348c1e06` |
+| check | `database/image_generation_status.sql` | `39d3ee9ecc873ac14b56de7b0c12e4b886759893bcef191665d2dba294d0ffb0` |
 
 The packed function of the same commit: `53c41d9a31a39d3e47bc6715a55d17d474382547afec0b1035bd005ad06fd3f7`.
 
@@ -84,7 +84,7 @@ If `pg_net` is false, turning it on is part of approval A.
 1. Take a backup and restore it somewhere, as in `EXECUTIVE_PUBLICATION_RUNBOOK.md`.
 2. Run `database/executive_artwork_people_verify.sql` with the confirmed codes. It must say `PASS`; with the library applied `REVIEW`, with 0 to stop, 0 to wait and exactly 30 to review, all named "Function rose_private_image_…". Save the `RECORD` rows.
 3. Run `database/image_generation_queue.sql`, the whole file at once. It waits at most three seconds for a lock; if it says so, run it again.
-4. Run the verify file **from the same commit** again. The result must be the same as in step 2: that version knows the queue, so the queue adds no row to review. The version that came with the library does not know the queue: it shows two `STOP` rows, "triggers" and "No unsafe rule …", and 46 more `REVIEW` rows, 76 in all. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
+4. Run the verify file **from the same commit** again. The result must be the same as in step 2: that version knows the queue, so the queue adds no row to review. The version that came with the library does not know the queue: it shows two `STOP` rows, "triggers" and "No unsafe rule …", and 48 more `REVIEW` rows, 78 in all. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
 5. Run `database/image_generation_status.sql`. Expect `LOOK` for one reason only: no worker account yet. The engine is off.
 
 Two files check different things. Neither replaces the other, and an error message instead of a table counts as `STOP`:
