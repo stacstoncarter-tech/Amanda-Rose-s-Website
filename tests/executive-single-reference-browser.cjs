@@ -7,7 +7,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42
 const file=(name,extra='')=>({name,mimeType:'image/png',buffer:extra?variant(png,extra):png}),sized=n=>({name:'large.png',mimeType:'image/png',buffer:Buffer.concat([png,Buffer.alloc(n-png.length)])});
 const first='123e4567-e89b-12d3-a456-426614174001',second='123e4567-e89b-12d3-a456-426614174002',note='Synthetic likeness: owner agreed to creative use';
 function backend(){
- const s={objects:new Map(),assets:[],attached:[],revision:{[first]:'2026-12-20T12:00:00Z',[second]:'2026-12-20T12:00:00Z'},lose:{},reads:[]};
+ const s={objects:new Map(),assets:[],attached:[],revision:{[first]:'2026-12-20T12:00:00Z',[second]:'2026-12-20T12:00:00Z'},lose:{},reads:[],asked:[]};
  s.lost=name=>{if(!s.lose[name])return false;s.lose[name]--;return true};
  s.kept=()=>[...s.objects.keys()].filter(n=>n.startsWith('references/'));s.likeness=()=>s.assets.filter(a=>a.kind==='likeness');return s;
 }
@@ -19,10 +19,13 @@ async function admin(browser,width,s,who){
   if(method==='OPTIONS')return ok(null);assert.equal(req.headers().authorization,'Bearer '+who);
   if(p==='/auth/v1/user')return ok({id:who,email:who+'@example.com'});
   if(p.endsWith('/shop_admins'))return ok([{user_id:who}]);
+  if(p.endsWith('/rose_exec_reviews'))return ok([]);
   if(p.endsWith('/rose_exec_campaigns'))return ok([first,second].map((id,i)=>({id,product:{name:'QA product '+(i+1),url:'https://example.com/'+i,source_updated_at:s.revision[id]},status:'blocked'})));
   if(p.endsWith('/rose_exec_tasks'))return ok([first,second].flatMap(id=>['creative','image'].map(kind=>({campaign_id:id,kind,status:'blocked',reason:''}))));
   if(p.endsWith('/rose_exec_publication_queue'))return ok([]);
   if(p.endsWith('/rose_exec_assets')){const old=noPeople(new URL(req.url()));if(old)return ok(old,400)}if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
+  if(p.endsWith('/rpc/rose_private_image_lookup')){const h=req.postDataJSON().p_hashes,l=s.library;assert(h.length&&h.every(x=>/^[0-9a-f]{64}$/.test(x)));s.asked.push(h);
+   return !l?ok(require('./executive-no-library.cjs')(new URL(req.url())),404):l.reply?ok(...l.reply):l.offline?route.abort('failed'):ok([{sha256:h.at(-1),status:'accepted',stored:true,subject:null,people_ok:false,...l}])}
   if(p.includes('/object/list/'))return s.broken==='list'?route.abort('failed'):s.broken==='refused'?ok({message:'no'},403):ok(fileList(s.objects));
   const name=decodeURIComponent(p.split('/rose-executive-assets/')[1]||'');
   if(name&&method==='GET'){s.reads.push(name);if(s.broken==='read'&&name.startsWith('references/'))return ok({message:'boom'},500);return route.fulfill({status:200,contentType:'image/png',headers,body:s.objects.get(name)})}
@@ -30,7 +33,7 @@ async function admin(browser,width,s,who){
   if(p.endsWith('/rose_exec_register_asset')){const b=req.postDataJSON();if(s.lost('refused'))return ok({message:'unavailable'},503);assert(s.objects.has(b.p_path));
    let a=s.assets.find(a=>a.object_path===b.p_path);if(!a)s.assets.push(a={id:'asset-'+(s.assets.length+1),object_path:b.p_path,kind:b.p_kind,campaign_id:b.p_campaign,reference_id:b.p_reference,source_revision:b.p_campaign&&s.revision[b.p_campaign],source_note:b.p_note,created_by:who,created_at:new Date().toISOString()});return s.lost('register')?route.abort('failed'):ok(a.id)}
   if(p.endsWith('/rose_exec_set_image_type')){const b=req.postDataJSON();s.assets.find(a=>a.id===b.p_asset).image_type=b.p_type;return ok(b.p_type)}
-  if(p.endsWith('/rose_exec_attach_asset')){s.attached.push(req.postDataJSON().p_asset);return ok(null)}
+  if(p.endsWith('/rose_exec_attach_asset')){s.attached.push(req.postDataJSON().p_asset);s.evidence=req.postDataJSON().p_evidence;return ok(null)}
   return ok({message:'Unexpected mocked request '+p},404);
  });
  const open=async()=>{await page.goto('http://127.0.0.1:'+server.address().port+'/executive-creative.html');await page.locator('#workspace').waitFor();await page.waitForFunction(()=>document.querySelectorAll('#campaign option').length===3)};await open();
@@ -43,12 +46,12 @@ async function admin(browser,width,s,who){
   async close(){assert.deepEqual(errors,[]);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);await ctx.close()}};
 }
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await launch();try{
- // The two file pickers take one file each, and only this script writes to the private bucket.
+ // The two file pickers take one file each, and only this script and the Private Image Library, which copies one chosen reference, write to the private bucket.
  const pickers=fs.readFileSync(path.join(root,'executive-creative.html'),'utf8').match(/<input[^>]*type="file"[^>]*>/g);assert.equal(pickers.length,2);assert(!pickers.some(x=>/\b(multiple|webkitdirectory)\b/.test(x)));
  assert(!/type="file"/.test(fs.readFileSync(path.join(root,'executive.html'),'utf8')));
- const users=fs.readdirSync(root).filter(f=>/\.(js|html)$/.test(f)&&fs.readFileSync(path.join(root,f),'utf8').includes('rose-executive-assets'));assert.deepEqual(users.sort(),['rose-executive-creative.js','rose-executive.js']);
+ const users=fs.readdirSync(root).filter(f=>/\.(js|html)$/.test(f)&&fs.readFileSync(path.join(root,f),'utf8').includes('rose-executive-assets'));assert.deepEqual(users.sort(),['rose-executive-creative.js','rose-executive.js','rose-image-library.js']);
  assert.deepEqual(fs.readFileSync(path.join(root,'rose-executive.js'),'utf8').match(/[\w/]*rose-executive-assets/g),['/storage/v1/object/authenticated/rose-executive-assets','/storage/v1/object/list/rose-executive-assets'],'the Command Center only reads the private bucket');
- console.log('PASS no page has a bulk upload; one script writes to the private bucket, one file at a time');
+ console.log('PASS these pages have no bulk upload; only two known scripts write to the reference bucket, one file at a time');
  for(const width of [390,1440]){
   const s=backend(),one=await admin(browser,width,s,'one');
   // Both replies are lost: still one file and one record.
@@ -71,6 +74,45 @@ async function admin(browser,width,s,who){
   // Appended bytes do not change the picture, so later comparisons still find it.
   await one.reference(sized(limit));assert.equal(s.objects.size,before+1);assert.equal(s.objects.get(s.kept()[1]).length,limit);
   console.log('PASS '+width+'px size limit is 10,485,760 bytes per file');
+  // A photo from the Private Image Library becomes a reference only there. If that cannot be checked, nothing is sent.
+  const had=s.objects.size;s.library={status:'pending'};await one.reference(file('known.png','known'),'it is in the Private Image Library');s.library={status:'deleted'};await one.reference(file('known.png','known'),'it was deleted from the Private Image Library');s.library={reply:[{}]};await one.reference(file('known.png','known'),'could not be checked');s.library={reply:[{message:'busy'},503]};await one.reference(file('known.png','known'),'could not be checked');s.library=null;assert.equal(s.objects.size,had);
+  // A reference removed there is no longer offered.
+  s.assets.push({id:'gone',object_path:'revoked/gone',kind:'likeness',source_note:'Synthetic removed reference',created_at:new Date().toISOString()});await one.open();assert.equal(await one.page.getByText('Synthetic removed reference').count(),0);s.assets.pop();await one.open();
+  console.log('PASS '+width+'px library photos are refused here and removed references are not offered');
+   // Artwork and children. Every refusal below sends nothing.
+   {const p=one.page,before=new Set([...s.kept(),...s.assets.map(a=>a.id)]);let kept,records;const count=()=>{kept=s.objects.size;records=s.assets.length},nothing=()=>assert.deepEqual([s.objects.size,s.assets.length],[kept,records]),MARK=/ \[No child is shown\.\]/;
+    const answer=t=>p.evaluate(t=>{window.childAnswer=t},t),asked=()=>p.evaluate(()=>{const n=window.childAsked;window.childAsked=0;return n}),box=p.locator('dialog.child');
+    const fill=async name=>{await p.selectOption('#campaign',second);await one.listed();await p.check('#people [value=amanda]');await p.selectOption('#likeness',s.likeness()[0].id);await p.locator('#image-file').setInputFiles(file(name,name));await p.locator('#image-note').fill('Synthetic artwork made with the saved likeness');await p.check('#image-type [value=layout]');await p.locator('#file-note',{hasText:'Ready.'}).waitFor()};
+    const fillRef=async name=>{await p.locator('#reference-file').setInputFiles(file(name,name));await p.locator('#reference-note').fill(note);await p.locator('#reference-confirm').check()};
+    const press=async(button,text)=>{await p.evaluate(()=>{document.querySelector('#status').textContent=''});await p.click(button);await p.waitForFunction(t=>document.querySelector('#status').textContent.includes(t),text,{timeout:15000}).catch(async()=>{throw Error('Expected "'+text+'", saw "'+await p.locator('#status').textContent()+'"')})};
+    const ART='#image-form button',REF='#reference-form button',REFUSED=[['Yes','shows, or might show, a child cannot be used'],['Not sure','shows, or might show, a child cannot be used'],['Not now','was not answered']];
+    // New artwork and new references alike: one question, about the picture itself.
+    for(const [button,start,kind] of [[ART,fill,'art'],[REF,fillRef,'ref']]){
+     count();await start(kind+' asked.png');await asked();for(const [a,text] of REFUSED){await answer(a);await press(button,text);nothing();assert.equal(await asked(),1)}
+     await answer('');await p.click(button);await box.getByRole('button',{name:'No child'}).and(p.locator(':enabled')).waitFor();assert.equal(await box.locator('img').evaluate(i=>i.naturalWidth>0),true);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width);if(process.env.SHOT_DIR)await p.screenshot({path:path.join(process.env.SHOT_DIR,'child-'+kind+'-'+width+'.png')});await p.keyboard.press('Escape');await p.waitForFunction(()=>/was not answered/.test(document.querySelector('#status').textContent));nothing();await asked();
+     // "No child" for picture A is no answer for picture B, nor after another answer about who is shown.
+     await answer('No child');s.lose={refused:9};await press(button,'not yet registered');assert.equal(await asked(),1);await press(button,'not yet registered');assert.equal(await asked(),0,'a retry of the same file asks again');
+     if(kind==='art'){await p.check('#people [value=other]');await p.check('#people [value=amanda]');await press(button,'not yet registered');assert.equal(await asked(),1,'another answer about who is shown keeps the old answer')}
+     else{await fill('other form.png');await fillRef('ref again.png');await asked();await press(REF,'not yet registered');await press(ART,'not yet registered');assert.equal(await asked(),2,'an answer about one file counts for another')}
+     s.lose={};count();await answer('Yes');await start(kind+' second.png');await press(button,'shows, or might show, a child');nothing();assert.equal(await asked(),1,'the answer survived a change of file');
+     await answer('No child');await press(button,kind==='art'?'Image stored privately':'Reference saved privately');assert.match(s.assets.at(-1).source_note,MARK);await asked();
+    }
+    // What the library says wins, before any question. An unclear answer is no answer.
+    const missing='Could not find the function public.rose_private_image_lookup(p_hashes) in the schema cache';await fill('known.png');count();await answer('No child');
+    const unclear=[{offline:true},{reply:[{message:'busy'},503]},{reply:[{}]},{reply:[null]},{reply:[[{people_ok:true}]]},{reply:[[{sha256:'0'.repeat(64),status:'accepted',people_ok:true}]]},{reply:[{message:'not found'},404]},{reply:[{code:'PGRST205',message:"Could not find the table 'public.rose_private_images' in the schema cache"},404]},{reply:[{code:'PGRST202',message:'Could not find the function public.other(p_hashes) in the schema cache'},404]},{reply:[{code:'PGRST202',message:missing},500]},{reply:[{message:missing},404]},{reply:[{code:'42501',message:'Administrator access required'},403]}].map(x=>[x,'could not be checked, so nothing was']);
+    const says=[[{status:'accepted'},'does not say that it shows only Amanda'],[{status:'pending',subject:'child'},'might show a child'],[{people_ok:'true'},'does not say'],[{status:'deleted'},'Choose another picture'],[{status:'deleting'},'was deleted from']];
+    for(const [library,text] of [...says,...unclear]){s.library=library;await press(ART,text);nothing();assert.equal(await p.locator('#image-note').inputValue(),'Synthetic artwork made with the saved likeness')}assert.equal(await asked(),0);
+    // Both the chosen file and the copy that would be saved are looked up. "Amanda alone" needs no question.
+    const raw=Buffer.concat([variant(png,'known'),Buffer.from('hidden')]);s.library={status:'accepted',subject:'amanda_alone',people_ok:true};s.asked=[];await p.locator('#image-file').setInputFiles({...file('known.png'),buffer:raw});await p.locator('#file-note',{hasText:'left out'}).waitFor();await press(ART,'Image stored privately');
+    const sha=b=>require('node:crypto').createHash('sha256').update(b).digest('hex');assert.deepEqual(s.asked,[[sha(variant(png,'known')),sha(raw)],[sha(s.objects.get(s.likeness()[0].object_path))]],'the library is asked about the picture, the chosen file and its reference');assert.equal(await asked(),0);assert.match(s.assets.at(-1).source_note,MARK);
+    // Attaching: answered at import, so no second question. Artwork saved before the question existed is asked about, and the library still wins.
+    const attached=s.attached.length,attach=async text=>{await p.locator('#image-confirm').check();await press('#attach-form button',text)};await p.locator('#attach-form').waitFor();s.library=null;
+    s.assets.at(-1).source_note='Synthetic artwork saved before the question';await one.open();await answer('Yes');await p.selectOption('#campaign',second);await p.locator('#artwork article',{hasText:'saved before the question'}).getByRole('button').click();await p.locator('#attach-form').waitFor();await asked();
+    await attach('shows, or might show, a child');assert.equal(await asked(),1);await answer('Not now');await attach('was not answered');await answer('No child');for(const [library,text] of [...says,...unclear.slice(0,2)]){s.library=library;await attach(text)}assert.equal(s.attached.length,attached);assert.equal(await asked(),1);
+    s.library=null;await attach('Reviewed image attached');assert.equal(await asked(),1);assert.match(s.evidence,/\[No child is shown\.\]$/);assert.equal(s.attached.length,attached+1);
+    // The checks below count references, so those made here go.
+    for(const k of s.kept())if(!before.has(k))s.objects.delete(k);s.assets=s.assets.filter(a=>before.has(a.id)||a.kind==='campaign_image');await one.open()}
+   console.log('PASS '+width+'px artwork and references: a child, no answer, another file, a library record without "Amanda alone" and an unclear library answer send nothing; saved artwork is asked about when it is attached');
   // Documented behaviour, not protection: the page does not recognise a photo that is already saved.
   await one.reference(file('likeness.png'));assert.equal(s.likeness().length,3);assert(s.objects.get(s.kept()[2]).equals(png));await one.listed();
   // An interrupted save resumes with the same file while the page stays open. After a reload it starts again, and the first file stays behind unregistered.

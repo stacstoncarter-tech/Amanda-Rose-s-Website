@@ -6,13 +6,14 @@
  const main=document.querySelector('main');
  const forget=()=>{try{sessionStorage.removeItem(key)}catch{}};
  const alert=message=>{const p=document.createElement('p');p.textContent=message;p.setAttribute('role','alert');main.prepend(p)};
- let pending,storageAvailable=true,restored=false;
+ let start=null,pending,storageAvailable=true,restored=false;
  if(location.hash.startsWith(prefix)){
   forget();
   try{
    if(location.hash.length>24000)throw Error('Product capture is too large.');
    pending=RoseProductImport.normalize(JSON.parse(decodeURIComponent(location.hash.slice(prefix.length))));
-   try{sessionStorage.setItem(key,JSON.stringify({received:Date.now(),capture:{...pending,version:1}}))}catch{storageAvailable=false}
+   start=window.RoseCaptureHelp?.take()||null;
+   try{sessionStorage.setItem(key,JSON.stringify({received:Date.now(),start,capture:{...pending,version:1}}))}catch{storageAvailable=false}
   }catch(e){
    alert('Product capture could not be loaded: '+e.message);
   }finally{
@@ -24,7 +25,7 @@
    if(!raw)return;
    const saved=JSON.parse(raw),age=Date.now()-saved.received;
    if(!Number.isFinite(age)||age<0||age>maxAge){forget();return}
-   pending=RoseProductImport.normalize(saved.capture);restored=true;
+   pending=RoseProductImport.normalize(saved.capture);start=saved.start;restored=true;
   }catch{forget();return}
  }
  if(!pending)return;
@@ -51,7 +52,7 @@
   if([...form.querySelectorAll('input,textarea')].some(i=>i.value)&&!confirm('Replace current unsaved form values with this captured product?'))return;
   button.disabled=true;discard.disabled=true;
   try{
-   status.textContent=await window.RoseOfferEditor.applyCapture({...pending,version:1});
+   status.textContent=await window.RoseOfferEditor.applyCapture({...pending,version:1},start);
    forget();discard.hidden=true;
    form.scrollIntoView({behavior:'smooth',block:'start'});
   }catch(e){

@@ -1,0 +1,299 @@
+# Private image upload and library
+
+`bulk-upload.html` records private photos. `image-library.html` sorts them and turns one chosen photo into a private likeness or pose reference. Status: tested locally with made-up pictures only. NOT APPLIED and NOT DEPLOYED. No public or existing admin page links to them yet; add links to `executive.html` when the SQL is applied.
+
+## Where originals are kept
+
+One setting, `rose_private_image_settings.store`, read by one small file, `rose-image-storage.js`.
+
+- `external` (default, recommended): the original stays with the owner, in Google Drive, iCloud or on a computer. The website keeps the checksum, size, type, file name, tags and a private JPEG preview of up to 1024 pixels without location or camera details. To make a reference, the administrator picks the same file again and its checksum must match. Google Drive is not connected, and no link to a file or album is stored.
+- `website`: the unchanged original goes to the private bucket. Change with `update public.rose_private_image_settings set store='website';`. It affects new uploads only.
+
+For one import, a person can tick "Do not save previews for this batch". Then no picture is kept at all, only details, in either setting. The library cannot show such a photo.
+
+Rough size per 1,000 photos: originals 2 to 4 GB, previews 0.1 to 0.25 GB. The Supabase free plan has 1 GB for all files, and the database stops this bucket at 500 MB. In `website` mode the library downloads whole originals to show them, which also uses the monthly transfer allowance.
+
+HEIC: a preview needs a browser that can open the photo, which is Safari. Elsewhere the page says so and records nothing for that photo. A HEIC photo, or one over 10 MB, becomes a JPEG copy when it is made a reference, and the record says so.
+
+## What makes a reference
+
+A person marks who is in the photo: Amanda alone, other people, a child, or unsure. Nothing is guessed. Only "Amanda alone" with written permission can become a reference, for a likeness or a pose, and the database checks this again when saving. Marking "Amanda alone" a photo that was ever marked a child or other people needs an extra confirmation. Every change of this mark is recorded with the account and time.
+
+Campaign artwork and image services: a photo that shows, or may show, a child must never be used. `rose_private_image_lookup` answers this for a checksum as `people_ok`, which is true only for "Amanda alone". Unmarked, unsure and deleted photos count as "may show a child". Callers must refuse unless it is true.
+
+One shared check, `mayUse` in `rose-executive-reference.js`, stands in every way a picture becomes a reference or artwork:
+
+1. The library is asked by the checksum of the exact file. A photo it knows passes only when `people_ok` is true, whatever a person answers.
+2. For any other picture a person sees that picture and answers "Does it show, or might it show, a child?". "Yes", "Not sure" and no answer refuse it. "No child" is recorded as `[No child is shown.]` in the note or evidence of that record. An answer given at approving or publishing goes into the activity log (`artwork_child_answer`) with the checksum of the file, and counts for exactly that file; the approval stays valid. So each picture is asked about once.
+3. Artwork marked "No person is shown" is not asked about. The library is still asked.
+
+| Way in | Library | Question |
+| --- | --- | --- |
+| New reference in Creative Production | yes; a photo it knows is refused and made a reference in the library | yes |
+| Reference made in the library | the database accepts only "Amanda alone" with permission | answered there |
+| A disabled reference is allowed again | yes | if not answered before |
+| New artwork | yes: chosen file, clean copy and the chosen likeness reference | if Amanda is shown |
+| Clean copy of saved artwork | yes | if not answered before |
+| Record corrected to "Amanda is shown" | yes, and its likeness reference | if not answered before |
+| Artwork linked to another likeness reference | the reference | no |
+| Saved artwork is attached to a campaign | yes | if not answered before |
+| Combined review, approval | yes | if not answered before |
+| Publishing to the website | yes | if not answered before |
+
+Not checked: a campaign that is live now, which stays as it is; the reference of artwork that is approved or attached already (the library page lists references marked as a child, other people or unsure for removal); any other correction, for example of a note or the image type, because the picture is checked again before it is attached, approved or published. Product pictures of shops are not campaign artwork. The phone page saves product details and an image address, never a file.
+
+Only the answer that the function `rose_private_image_lookup` does not exist counts as "no library", which is the state of the live website. Any other failure, and no answer within 20 seconds, means "could not be checked": nothing is saved or published.
+
+**The likeness reference is also checked in the database**, once `private_image_library.sql` is installed. Saving artwork with a reference, correcting artwork to another reference, and attaching artwork are refused unless the library says "Amanda alone" for the reference's photo and that photo is not set aside, being deleted or unfinished. This holds for direct calls too, and when the mark changes at the same moment: the later of the two waits for the earlier. The page shows the message of the database as it is.
+
+- Only new or changed links and new attachments are checked. Existing artwork, approvals, live campaigns, taking down and publishing again stay as they are, also when a mark changes later.
+- A reference that the library does not know is allowed.
+- The database knows a reference that was made or listed in the library by its record. Any other it compares by file size and type, because it never sees the bytes. So it can, rarely, refuse a reference because a different photo has exactly the same size and type; choose another reference then. It does not know a photo that was deleted for good, or a re-saved copy. The page compares checksums and does recognise a deleted photo.
+- It does not check the artwork picture itself, and not the answer about a child.
+
+Limits: the check of the picture itself is in the pages, so a direct call by an administrator can pass it. A cropped, edited or re-saved copy has another checksum, so the library does not know it and only the person's answer counts. The recorded answer is text that an administrator can edit. A campaign that was taken down is checked again before it is published again.
+
+PROPOSAL for a later campaign release, not built: `rose_exec_import_artwork` receives the answer and the checksum of the chosen file, refuses unless the answer is "no" and, when the library knows the checksum, unless `people_ok` is true, and stores both with the artwork; the other ways to register or correct artwork follow the same rule. This needs new campaign check files. It closes direct calls that leave the answer out, not false answers: the database never sees the picture.
+
+A reference is the unchanged original and may hold location data, except a HEIC photo or one over 10 MB, which becomes a clean JPEG copy. Its path is written down before it is sent, so a copy that is never saved is listed at the top of the page. An older reference made in Creative Production is listed for removal when the same file is marked here as a child, other people or unsure. Creative Production refuses a direct reference upload of a photo that is in the library, but that check is only in the page. The database cannot compare checksums; it refuses such a reference only when artwork is made with it, as described above. Closing it properly belongs in a later campaign release, together with new check files.
+
+Removing a reference names the live campaigns that use it. After the administrator confirms, they are taken down in the same step. If another campaign has gone live since, nothing changes and the page shows it.
+
+## Deleting
+
+- "Delete permanently" removes the stored picture or original and the tags, for one photo or many. A photo in use as a reference is refused until that reference is removed. The owner's own original is never touched.
+- "Delete only the picture" keeps the record and tags. The page offers it when a photo is marked "a child" or "other people". It is never automatic.
+- Files are deleted through the Storage API. If that stops half way, the page shows "Deletion not finished" with a button to continue, for any administrator.
+- What stays: the checksum, who deleted it and when. Batch lists keep their counts and show "Deleted photo" instead of the name. A later import shows the photo as "Deleted earlier" and brings it back only if a person chooses "Import again".
+- When the last photo of an import is deleted, the names of its duplicates and skipped files go too. "Remove file names" does it at any time.
+- If the photo was a reference, the campaign's review history keeps its reference number, file path and technical file details for good, never the permission text written in the library. For a reference made directly in Creative Production, the note typed there stays in that history. Artwork made with it is not deleted.
+- Database backups made before the deletion still hold the old record until they expire. Restoring one brings the record back, without the file.
+
+## Release runbook
+
+Status: rehearsed on a local database only. NOT APPLIED to production. Two separate steps, each only with the owner's approval.
+
+**Order: the website first, then the SQL.** The new pages work without the SQL and at once ask about children, so nothing waits for the database. The SQL alone changes nothing that anyone sees while the library is empty. The other order also works; there is just no reason for it.
+
+### Step 1: website
+
+Merge and deploy as usual. No database step. Until step 2:
+
+- Creative Production and Executive Command Center work as before and ask the question about a child. They need nothing else.
+- `image-library.html` and `bulk-upload.html` open after sign-in, but show "Could not find the function public.rose_private_image_browse…" or "…rose_private_image_usage()… in the schema cache", with empty lists. Nothing can be uploaded. No other page links to them.
+
+**Check that leaves nothing behind.** Sign in to Creative Production, open a campaign, fill in "Import campaign artwork" with a made-up picture and "Amanda is shown", press "Save artwork", and answer "Yes". The question must appear once, and the page must say "a picture that shows, or might show, a child cannot be used". Nothing is uploaded or recorded. It needs a saved likeness reference; if there is none, skip the check and say so in the report.
+
+**Saving a test picture is optional** and needs the owner's separate approval, because it leaves a private record and a private file that no page can delete. See "A saved test picture" below.
+
+### Step 2: database
+
+| Order | File | SHA-256 |
+| --- | --- | --- |
+| 1 | `database/private_image_intake.sql` | `bbd11a25c9a77f9e519460895364c5797d7fe2dee1cd7206446d3e81b70c39b7` |
+| 2 | `database/private_image_library.sql` | `cfab3250063ba28c3c083bfbe9bc56f2f329183ed1203758871644cd29d5abfc` |
+| undo 1 | `database/private_image_library_rollback.sql` | `d0b715d1841a7693552988e0795814c4e34f263304635cfd0fe90456baa052a6` |
+| undo 2 | `database/private_image_intake_rollback.sql` | `5d4150ef1b92c0e351e6a8acc02aa5ff34aa54490d35ef775041666a93f71797` |
+
+Two read-only checks are used below. **V** is the repository's verification file, in the version that belongs to these SQL files: it knows the two triggers `rose_private_image_guard`. An older copy reports them as `STOP`, **Q** is the short query under "Query Q".
+
+#### Connect from the Mac
+
+A person does this in the Terminal app. A Claude Code session can prepare the commands and read the saved files, but it cannot answer the password prompt, and must never be given the password.
+
+1. Needed: `psql` version 16 or later (`psql --version`), and this repository on the released `main`, with no local changes (`git status`). That `main` must contain the four files with the values above; `shasum` below shows it.
+2. In the Supabase dashboard press "Connect" and choose the session pooler. Copy only the host and the user, which looks like `postgres.` and the project reference. Do not copy the ready-made address: it has a place for the password.
+3. In the repository folder:
+
+```sh
+shasum -a 256 database/private_image_*.sql
+mkdir -p ~/rose-release && chmod 700 ~/rose-release
+sed -n '/^select format(/,/;$/p' PRIVATE_IMAGE_LIBRARY.md > ~/rose-release/q.sql
+psql -X -W "host=HOST port=5432 dbname=postgres user=USER sslmode=require"
+```
+
+Replace HOST and USER. Type the password only when `Password:` appears; nothing is shown while typing. Never put it in a command, a file, an environment variable or a chat.
+
+4. At the `postgres=>` prompt, once per connection:
+
+```
+\set ON_ERROR_STOP on
+\pset pager off
+\pset format unaligned
+\pset tuples_only on
+set time zone 'UTC';
+select current_user;
+select to_regprocedure('public.rose_exec_correct_artwork(uuid,jsonb,jsonb,boolean)');
+```
+
+The user must be `postgres`. The last answer decides which file V is. If it is a name, the artwork update is installed:
+
+```
+\! cp database/executive_artwork_people_verify.sql ~/rose-release/v.sql
+```
+
+If it is an empty line, it is not:
+
+```
+\! cp database/executive_publication_verify.sql ~/rose-release/v.sql
+```
+
+Keep this window open for all steps. `\q` ends it. The folder `~/rose-release` holds private operational details: never commit it or post it.
+
+#### Query Q
+
+It only reads. The `sed` command above saved it as `q.sql`.
+
+```sql
+select format('%s functions, %s tables, %s rules, bucket %s, text %s',
+ (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname like 'rose\_private\_image\_%'),
+ (select count(*) from pg_class where relnamespace='public'::regnamespace and relkind='r' and relname like 'rose\_private\_image%' and relrowsecurity),
+ (select count(*) from pg_policies where policyname like 'rose\_private\_%'),
+ coalesce((select case when public then 'PUBLIC' else 'private' end from storage.buckets where id='rose-private-originals'),'no'),
+ (select left(md5(string_agg(proname||md5(replace(prosrc,chr(13),'')),',' order by proname collate "C")),12) from pg_proc where pronamespace='public'::regnamespace and proname like 'rose\_private\_image\_%'));
+```
+
+#### Before
+
+Stop if one of these is not so.
+
+1. `shasum` gave the four values above.
+2. A fresh backup exists and was restored once into a separate, empty database, as in "Backup and restore checklist" of `EXECUTIVE_PUBLICATION_RUNBOOK.md`. For the comparison there, "the pre-flight" is `database/executive_artwork_people_preflight.sql`, on both databases, whether or not the artwork update is installed. The older `executive_publication_preflight.sql` can count artwork differently, so never mix the two. Only the `RECORD` rows matter here; ignore every other row and the first one. On the live database, straight after the backup:
+
+```
+\o ~/rose-release/backup-live.txt
+\i database/executive_artwork_people_preflight.sql
+\o
+```
+
+   Do the same, with `backup-restored.txt`, in a `psql` connected to the restored database, after the same settings (`\set`, `\pset`, `set time zone`). Then in a second Terminal window:
+
+```sh
+diff <(grep '^RECORD' ~/rose-release/backup-live.txt) <(grep '^RECORD' ~/rose-release/backup-restored.txt) && echo SAME
+```
+
+   It must print `SAME`. If only the last worker run, campaigns, tasks or activity log differ, the worker or a person changed something in between: make the backup and the comparison again.
+3. The owner approved this step after that backup.
+4. V shows no `STOP`, and Q gives `0 functions, 0 tables, 0 rules, bucket no, text`:
+
+```
+\o ~/rose-release/v-before.txt
+\i ~/rose-release/v.sql
+\o ~/rose-release/q-before.txt
+\i ~/rose-release/q.sql
+\o
+\! grep '^STOP' ~/rose-release/v-before.txt
+\! head -1 ~/rose-release/v-before.txt
+\! cat ~/rose-release/q-before.txt
+```
+
+   The `grep` must print nothing. `REVIEW` rows here are from the earlier releases; they may stay.
+
+#### Apply
+
+```
+\i database/private_image_intake.sql
+```
+
+The last line must be `COMMIT`. Then:
+
+```
+\i database/private_image_library.sql
+```
+
+Again the last line must be `COMMIT`. Each file once, never in pieces, and not with a migration tool, because each has its own `begin` and `commit`. The worker does not have to be paused. File 2 also adds one trigger each to `rose_exec_assets` and `rose_exec_tasks`; it changes no row there.
+
+After any `ERROR` the prompt shows `!`. Type `rollback;` first. That file then changed nothing.
+
+- "lock timeout": run the same file again.
+- "already exists": that file is installed already. Run Q and compare.
+- Connection lost: connect again, run Q and see in the table below which files are in.
+- Anything else: stop and report it. File 1 without file 2 is harmless, but the library page does not work yet.
+
+#### After
+
+```
+\o ~/rose-release/v-after.txt
+\i ~/rose-release/v.sql
+\o ~/rose-release/q-after.txt
+\i ~/rose-release/q.sql
+\o
+\! cat ~/rose-release/q-after.txt
+\! head -1 ~/rose-release/v-before.txt ; head -1 ~/rose-release/v-after.txt
+```
+
+Expected, measured on the local database with and without the artwork update:
+
+| | Q | V, first row |
+| --- | --- | --- |
+| Before | `0 functions, 0 tables, 0 rules, bucket no, text` | as saved |
+| After file 1 | `18 functions, 4 tables, 5 rules, bucket private, text a5b9177fe1e2` | 18 more to review |
+| After file 2 | `30 functions, 7 tables, 6 rules, bucket private, text 324547c228d0` | 30 more to review |
+
+1. Q shows exactly the last line.
+2. In the second Terminal window:
+
+```sh
+cd ~/rose-release
+grep -c '^STOP' v-after.txt
+grep '^REVIEW|Function rose_private_image_' v-after.txt > new.txt
+grep -c . new.txt
+grep -c 'Callable by signed-in users' new.txt
+grep -c 'Callable by neither visitors nor signed-in users directly' new.txt
+grep -c 'Callable by visitors' new.txt
+diff <(grep '^RECORD' v-before.txt) <(grep '^RECORD' v-after.txt)
+```
+
+   The numbers must be 0, 30, 19, 11 and 0. The `diff` may show only the last worker run and what people or the worker did meanwhile.
+
+   The 19 rows begin with "WARNING: visitors or signed-in users can call it". That sentence is the same for every such function and is expected here. What counts is the later "Callable by …": "signed-in users" is right, because each of these functions first checks that the caller is an administrator.
+
+   **Wrong, so stop, report it, and undo if the owner agrees:** any new row with "Callable by visitors" or "Callable by visitors and signed-in users"; "It may let someone become an administrator"; a new `REVIEW` row for anything else than `rose_private_image_…`; other numbers than these.
+3. The number of `WAIT` and `PASS` is as before. One more `WAIT` can come from the worker, which runs every five minutes: run V again ten minutes later. The `NOTE` about other buckets now names three rules `rose_private_originals_…`.
+4. Confirm the 30 rows once, as in "Confirming a REVIEW row" in `EXECUTIVE_PUBLICATION_RUNBOOK.md`. Put the codes into `~/rose-release/v.sql`, not into the repository, and run V again: those rows are gone, and the number to review is the one from before. This can be done later; the pages do not wait for it.
+5. `select store,max_total_bytes from public.rose_private_image_settings;` gives `external|524288000`: originals stay with the owner, only small previews are kept.
+6. `image-library.html` says "No photos imported yet." and `bulk-upload.html` shows the storage line. If they still show "Could not find the function", run `notify pgrst, 'reload schema';` and wait a minute.
+7. Repeat the check of step 1 that leaves nothing behind. The question appears only after the library has answered, so this also shows that the two work together. Saving a picture is again optional and needs the owner's separate approval.
+
+Do not judge this step by the first row of a campaign pre-flight: the row "Bulk image intake is not installed" in `executive_publication_preflight.sql` does not recognise these names.
+
+### A saved test picture
+
+Only if the owner approved it. Use a made-up picture, never a photo of a person, and begin the note with `TEST RECORD`. Saving creates one record in `rose_exec_assets`, one file in the private bucket `rose-executive-assets`, and lines in the activity log. Nothing becomes public.
+
+- **Simplest: leave it.** It does no harm as long as nobody attaches it to the campaign. Tell the owner that it exists.
+- **To remove it,** the owner approves that as well. No page can do it. First find it, and check that exactly one row is the test picture:
+
+```
+select id,object_path,created_at from public.rose_exec_assets where kind='campaign_image' and source_note like 'TEST RECORD%';
+```
+
+   Then, with that ID in place of ID, in one go:
+
+```
+begin;
+delete from public.rose_exec_assets a where id='ID' and kind='campaign_image' and source_note like 'TEST RECORD%' and not exists(select 1 from public.rose_exec_tasks t where t.output->>'asset_id'=a.id::text) returning object_path;
+```
+
+   One path: type `commit;`, then delete exactly that file in the Storage dashboard, bucket `rose-executive-assets`. No path, or an error: type `rollback;` and leave the record. Delete the file only after the record, never the other way round.
+
+### Reverse
+
+- **Database,** with the owner's approval, connected as above: `\i database/private_image_library_rollback.sql`, then `\i database/private_image_intake_rollback.sql`. Each must end with `COMMIT`; after an `ERROR` type `rollback;` and stop. Q then gives `0 functions, 0 tables, 0 rules, bucket private, text`: the empty private bucket stays and does no harm. V gives the first result again. Undo 1 also removes the two triggers, so the check of the reference in the database ends. It refuses while a reference made in the library is in use, or a deletion or copy is unfinished; undo 2 refuses while image records or stored originals exist. After first use, all tags and the marks of deleted photos are lost, so take a backup before. The pages keep working, as in step 1.
+- **Website:** deploy the previous version. No database step is needed, whether or not the SQL is installed. The earlier pages do not ask about children.
+
+## What an administrator can still do with direct calls
+
+The pages guide a careful person; they do not stop a signed-in administrator who calls the API directly. Such a person can:
+
+- upload any file to the reference store and register it as a reference or artwork, without the library knowing (artwork made with a reference that the library knows as anything but "Amanda alone" is refused);
+- state a wrong checksum, size or name when importing, and store another file of the same size;
+- mark any photo "Amanda alone" and confirm it, which is recorded;
+- make a reference from a different file with the same size and type;
+- delete or remove without the page's questions, up to 500 photos in one call.
+
+Visitors and signed-in people who are not administrators can do none of this. An administrator cannot change the history of marks or the deletion marks, make a reference in the library from a photo not marked "Amanda alone", or delete the stored file of a kept photo without the record saying so.
+
+## Tests
+
+`tests/private-image-intake.sh` and `tests/private-image-library.sh` need a disposable PostgreSQL. `tests/image-library-browser.cjs` drives both pages against that SQL. `tests/db/library-guard.sh` covers the check of the likeness reference in the database, with existing campaigns, without and with the artwork update. `tests/bulk-intake.test.cjs` and `tests/bulk-upload-browser.cjs` cover the uploader alone.

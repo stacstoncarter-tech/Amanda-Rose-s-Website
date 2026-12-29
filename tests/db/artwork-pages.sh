@@ -6,4 +6,6 @@ source "$(dirname "$0")/rehearsal-lib.sh"
 start=${pre}_start; make "$start"; base "$start" $CORE; own "$start" -f $GATE; own "$start" -f $REL
 code=0; for width in ${WIDTHS:-390 1440}; do d=${pre}_$width; make "$d" "$start"; node tests/db/artwork-pages.cjs "$d" "$width" || code=1; done
 # The clean copy that is made when a picture is chosen, and of artwork saved earlier.
-for width in ${WIDTHS:-390 1440}; do d=${pre}_clean_$width; make "$d" "$start"; node tests/db/artwork-clean.cjs "$d" "$width" || code=1; done; exit $code
+for width in ${WIDTHS:-390 1440}; do d=${pre}_clean_$width; make "$d" "$start"; node tests/db/artwork-clean.cjs "$d" "$width" || code=1; done
+# Artwork and children, without and with the Private Image Library.
+for width in ${WIDTHS:-390 1440}; do d=${pre}_library_$width; make "$d" "$start"; node tests/db/artwork-library.cjs "$d" "$width" || code=1; done; exit $code

@@ -584,6 +584,31 @@ Root cause: Save schedule, Remove scheduling and dragging in the publishing cale
 - NOT TESTED: Supabase, a phone, Safari, GitHub CI, and the Playwright browser suites (not run; none of them opens this page).
 - NOT COVERED: the database function `rose_advance_schedule_rules()` also publishes recurring drafts. Its fix is separate and has not been applied, so do not add repeat rules until it is.
 
+## Private image upload and library — 2026-12-23 (branch claude/private-image-library)
+
+Outcome: an administrator can record private photos in batches, sort them, and turn one chosen photo into a private likeness or pose reference. Guide: `PRIVATE_IMAGE_LIBRARY.md`.
+
+- IMPLEMENTED: the uploader from PR #22 restored; previews-only storage as the default, unchanged originals as the other setting; batch names and counts; videos listed and set aside; album links refused. New library page and `database/private_image_library.sql`: filters, thumbnails, duplicates, tags, who is in the photo, promotion through the released registration function, removal that names and takes down live campaigns. Creative Production hides removed references and refuses a reference upload of a photo that is in the library.
+- TESTED locally, PostgreSQL 16 with the Supabase stub and Chromium at 390 and 1440 px, made-up pictures: `tests/private-image-intake.sh`, `tests/private-image-library.sh` (including the released campaign tests with both files installed, and two administrators at once), `tests/image-library-browser.cjs` (both pages against the real SQL, including deletion and importing again), `tests/bulk-*`, all Node tests, the site check and the Creative Production browser tests.
+- IMPLEMENTED: permanent deletion of one or many photos, resumable after an interruption, leaving only a checksum mark; imports without any picture; an offer to delete the picture when a photo is marked as a child or other people.
+- DEPLOYED: no. The SQL is not applied, so the pages cannot work yet and nothing links to them.
+- VISUALLY VERIFIED: local Chromium screenshots with made-up pictures only.
+- NOT TESTED: live Supabase, Safari and iPhone, real HEIC photos, real iCloud ZIP files or ZIPs over 4 GB, PostgreSQL 17 (CI only), and independent QA of the library.
+- KNOWN LIMITS: checksums are made in the browser; "Amanda alone" is a person's statement; the refusal in Creative Production is only in the page, because a database rule would need a trigger that the released health check reports as STOP; earlier database backups still hold deleted records.
+- FOUND, not changed: the campaign pre-flight row "Bulk image intake is not installed" says PASS when this intake is installed, because it looks for other names (`database/executive_publication_preflight.sql`).
+- QA FIXES, stage 1, 2026-12-28, IMPLEMENTED and TESTED locally: planned copies are recorded and deleted with their photo; permission text no longer reaches the campaign history; both intake files stop after 3 seconds instead of holding visitors; a library fault no longer affects other files; older references, confirmation and history of marks, faster repeat filter, skipped file names.
+- STAGE 2, 2026-12-28, IMPLEMENTED: Creative Production refuses artwork that the library knows unless it is marked "Amanda alone", and asks about a child where Amanda is shown; no answer, "Yes" and "Not sure" refuse. Only a missing `rose_private_image_lookup` counts as "no library". Saved and live artwork is untouched.
+- STAGE 2 TESTED locally, made-up pictures, 390 and 1440 px: `tests/db/artwork-library.cjs` on the real SQL, first without the library and the artwork update, as on the live website, then with both; `tests/executive-single-reference-browser.cjs` with twelve unclear library answers; the other Creative Production suites. DEPLOYED: no. VISUALLY VERIFIED: local Chromium only.
+- STAGE 2 LIMITS: the check is in the page, not the database (proposal in `PRIVATE_IMAGE_LIBRARY.md`); an edited or re-saved copy is not recognised; the live answer for the missing function was not read, only its documented form.
+- STAGE 2 QA FIXES, 2026-12-28, IMPLEMENTED: the question is now asked when saving, about the exact file, instead of in the form; new references, saved artwork when it is attached, approved or published, clean copies, corrections to "Amanda" and re-allowed references go through the same check, and the library's answer always wins. The list of ways is in `PRIVATE_IMAGE_LIBRARY.md`. On a phone the library's filters are folded.
+- STAGE 2 QA FIXES TESTED locally, made-up pictures, 390 and 1440 px, without and with the library: `tests/db/artwork-library.cjs`, `tests/executive-single-reference-browser.cjs` and the other Creative Production and Command Center suites. Each check was switched off once to see its test fail. DEPLOYED: no. VISUALLY VERIFIED: local Chromium only.
+- AFTER QA, 2026-12-28, IMPLEMENTED: the question to the library ends after 20 seconds with a plain message; an answer about a child given only at approving or publishing is recorded in the activity log with the file's checksum and not asked again; a likeness reference that the library knows as anything but "Amanda alone" cannot be used for new artwork or linked in a correction. No SQL file changed. A release runbook with measured numbers is in `PRIVATE_IMAGE_LIBRARY.md`.
+- AFTER QA, TESTED locally, made-up pictures, 390 and 1440 px, without and with the library: `tests/db/artwork-library.cjs` and the Creative Production and Command Center suites; each new check was switched off once to see its test fail. The runbook's SQL was applied and undone on a local PostgreSQL 16 with the Supabase stub. DEPLOYED: no. VISUALLY VERIFIED: no change of layout.
+- REFERENCE CHECK IN THE DATABASE, 2026-12-29 (branch claude/library-runbook), IMPLEMENTED: `private_image_library.sql` adds two triggers that refuse new artwork, corrections and attachments with a likeness reference that the library knows as anything but "Amanda alone", also at the same moment as a change of the mark. Existing links, approvals, live campaigns, taking down and publishing again are not checked. The campaign check files after the release, and before and after the artwork update, expect the triggers when the library is installed and report them as STOP when it is not. No page changed. This replaces the known limit above for references; the artwork picture itself is still checked only by the pages.
+- REFERENCE CHECK, TESTED locally, PostgreSQL 16 with the Supabase stub, made-up records: `tests/db/library-guard.sh`, the page's message in `tests/db/artwork-library.cjs` at 390 and 1440 px, and the runbook followed literally with and without existing campaigns. DEPLOYED: no. VISUALLY VERIFIED: the message only, in local Chromium.
+- REFERENCE CHECK, LIMITS: a reference made directly in Creative Production is matched by file size and type, because the database never sees the bytes.
+- NEXT: the owner decides on the website release, then on the SQL and where originals are kept.
+
 ## First campaign fixes — 2026-12-23 (branch claude/first-campaign-fixes)
 
 Found by acceptance testing of the released version. This first part changes no database; the second part below does.
@@ -643,3 +668,124 @@ Cause: the check before publishing was right that the files carried more than th
 - LIMITS: without `database/executive_artwork_people.sql` a saved note cannot be changed, so "Different pictures" can only be recorded at import; the page says so. Records of one picture are corrected one after another, not in one database step; if it stops halfway, it says where, and saving again finishes it.
 - KNOWN, not changed in this round: the list of generator names is not complete, so other AI programs may go unnoticed; pictures whose camera data announces a display size with another shape may not be compared well; about 100 saved pictures of the same shape make the comparison slow.
 - Independent QA pending.
+
+## Standalone affiliate matching logic (2026-12-22)
+
+Command `AR-AFFILIATE-MATCH-1222-12`. Branch `claude/affiliate-matching`, on top of `2e793bd`. It includes draft PR #30 (`5300fb4`) and the fixes from an independent review of it.
+
+- **IMPLEMENTED:** `rose-affiliate-match.js`, two-way matching between captured products and recorded ShopMy links. A match needs the same product page, brand, name and variant, plus usable provenance on the link record. Anything missing, ambiguous or conflicting returns a reason and no link. It stores nothing. Since 2026-12-25 Creative Production loads the file for earlier links (see the ShopMy section of that date); the strict two-way index itself is not connected.
+- **TESTED:** `node --test tests/affiliate-match.test.cjs`, 30 of 30 pass with synthetic data only. The existing `site-map-checks.yml` workflow also runs it, through `tests/*.test.cjs`.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** not applicable, nothing is visible.
+- **NOT TESTED:** real captures, real ShopMy links or a ShopMy account, and a real browser (script loading was checked in a Node sandbox only).
+
+A match means that someone recorded evidence for the link. It does not mean that the link was opened, works or earns commission.
+
+Limits:
+
+- The variant must be stated, selected by `?variant=` in the page address, or replaced by `single_variant: true`. Both sides must state it the same way. The importer emits neither field, so its captures match only on pages with a `?variant=` value.
+- Unknown address parameters and fragments are kept because they may select a variant. A retailer's own referral parameter, such as `affiliate=`, must therefore be the same on both sides.
+- Names and brands of 100 characters or more are refused, because the capture tool cuts them there.
+- A ShopMy storefront or collection link cannot be told apart from a product link by its address. The person recording it has to check that.
+
+Integration point: `RoseAffiliateMatch.createIndex(captures, links)`, then `linkFor(capture)` or `productFor(link)`. Load `rose-product-import.js` first. A later connection needs:
+
+1. A variant field in the capture and in the saved product, or an administrator's confirmation that there is only one variant.
+2. Stored link records with `affiliate_url`, `product_url`, `name`, `brand`, `variant` and `provenance` (`source`, `recorded_by`, `recorded_at`, `evidence`). The current affiliate task stores only the link, evidence, time and method.
+3. The complete set of products and link records on every build. A partial set can hide a conflict.
+4. A person's confirmation before a matched link is submitted through the existing attribution step. The database rules still decide what is published.
+
+## ShopMy link offered and confirmed on one card (2026-12-25)
+
+Branch `claude/affiliate-matching`, with `main` at `ddf7ee9` (merged in on 2026-12-28). Pages only: no database change, and `rose_exec_attach_affiliate` is used as it is.
+
+- **IMPLEMENTED:** `rose-executive-shopmy.js`, the ShopMy step in Creative Production.
+  - It offers the link that an administrator approved earlier for the same product (from the combined reviews), with the date.
+  - If the shop address, name, picture, description, brand, color or size changed since, it says "Possible match" and names the changes. Price and category do not count.
+  - Several earlier links are listed and none is chosen. Without one: "We couldn't find one sure link. Paste it below."
+  - "Yes, this is the right product" works only after the link was opened from that card. It is the only confirmation. The page writes the note, which says only what happened. A pasted link uses the same card.
+  - An earlier link that was replaced after its approval says so on the card. If the replacement never reached a review, the page only knows that a link was saved again, and says that.
+  - ShopMy is not told the address of the admin page. After a blocked pop-up, the plain link counts as opened only if the page goes to the background within 3 seconds of the press.
+  - A link that another product uses is named, also in another spelling. Before saving, everything is looked up again, so a change by someone else stops the save. A live campaign is named before it comes down.
+- **TESTED** (synthetic data, invented links, Chromium, PostgreSQL 16 with the Supabase stub): `tests/affiliate-match.test.cjs`, `tests/db/shopmy-pages.sh` (real pages on real SQL, 390 and 1440 px, two administrators, lost replies, blocked pop-ups) and the existing page suites, adapted to the new form.
+- **FOUND AND FIXED while testing:** a link offered after another card was closed could be confirmed without being opened; an old link saved without a usable note was offered but could not be confirmed.
+- **DEPLOYED:** no. **VISUALLY VERIFIED:** developer looked at local Chromium screenshots at 390 and 1440 px. Not on a preview or a phone.
+- **NOT TESTED:** Safari, a real iPhone, hosted Supabase, real ShopMy links. Independent QA pending.
+- **LIMITS:** the page cannot see what the opened link shows. A link that was saved but never approved in a combined review is not offered after the product changes. If two administrators save at the same moment, the last one wins, as before.
+- **OPEN:** importing a file from ShopMy, until its real column headings are known.
+
+## Campaign picture first on the storefront — 2026-12-25 (branch claude/storefront-campaign-image)
+
+- IMPLEMENTED: `rose-campaign-image.js` is the one place that asks `rose_public_campaign`, loads the picture and knows the labels. The homepage finds, all shop cards and the product page use it. The retailer picture shows at once; the campaign picture and its label take exactly its place only after the picture has loaded, and leave together. Card links are unchanged and carry no affiliate link. No SQL change; the saved retailer picture is never changed.
+- IMPLEMENTED: only cards near the screen are asked about, at most three at once, once per product per page view. A shown campaign is asked about again when the shopper comes back to the page. Any failure means the retailer picture.
+- IMPLEMENTED: product page: the campaign picture has a fixed 4:5 frame, so nothing moves; the retailer picture stands there until it has loaded and is then the second picture. A lookup that takes 1.5 seconds longer than the product itself shows the ordinary page first (before: up to 4 seconds without any page); see the follow-up below.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px: `tests/storefront-campaign-browser.cjs` and the existing browser and unit suites. Ordinary pages stay identical to the earlier fixture.
+- DEPLOYED: no.
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots at 390 and 1440 px with synthetic pictures. Not with the real campaign, on a preview or a phone.
+- NOT TESTED: Safari, a real iPhone, hosted Supabase, screen reader software.
+- LIMITS: a page that stays open in front is not asked again until the shopper leaves and returns. Cards without a retailer picture stay without a picture. On cards the campaign picture is smaller than the retailer picture, because the label needs room. The full-size file is loaded for a card.
+- Independent QA pending.
+
+### After the first QA round — 2026-12-25
+
+- FOUND AND FIXED: a campaign answer that came more than 1.5 seconds after the product was ignored for that visit, so a slow phone lost the ShopMy link and disclosure. The lookup now has the same 4 seconds as before, and a late answer changes picture, label, link and disclosure in one step. The picture and label use the exact place of the retailer photo, which is then not shown a second time. The disclosure goes above the button when the button is still below the screen, otherwise directly under it, so the button never moves in view. Under the button it must be fully inside the visible part of the screen (toolbars and zoom counted); if not, the page stays the ordinary one until the shopper scrolls or the size changes and it fits. On a screen too small, or with text too large, for button and disclosure together, it stays ordinary. FOUND by QA and fixed: at 390x664 and similar sizes the ShopMy link could appear with its disclosure just below the screen. Nothing changes during a press or within 0.4 seconds of a press, key or scroll, nor while the button is above the screen.
+- As before this branch: a broken campaign picture gives the ordinary page with the retailer link and no disclosure; a picture that hangs keeps the ShopMy link and disclosure. Now the retailer photo is shown meanwhile. For a late answer the page waits up to 4 seconds for the picture first.
+- FOUND AND FIXED: a card that comes back after searching, filtering or paging is asked about again when its answer is older than a minute.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`; answers after 2.5 and 3.8 seconds also compared with the script of main (`MAIN_SHOPPING=<file>`, not part of the GitHub run).
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: as above.
+
+## Short tag on campaign pictures of cards — 2026-12-26 (branch claude/campaign-image-tag)
+
+- IMPLEMENTED: on the homepage and all shop cards the text under the campaign picture is replaced by a tag in its lower left corner: "AI-generated" or "Edited image". A real campaign photo has no tag on cards. The product page keeps its full wording for every type. Picture and tag still appear and leave together; an unknown type shows no campaign picture.
+- IMPLEMENTED: the picture has the whole box of the retailer picture. It is never cropped; a soft, blurred copy of the same picture fills the space beside it instead of empty bands.
+- For screen readers the description says "AI-generated illustration for …", so the AI tag is not read a second time; "Edited image" is read.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px, in `tests/storefront-campaign-browser.cjs`: three types, light, dark and busy pictures, portrait, square and landscape, text twice as large, broken pictures.
+- DEPLOYED: no. (The storefront pictures above went live with main 80dcfe1, as reported by the coordinator.)
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real campaign picture, screen reader software.
+
+## Campaign picture for products without a retailer picture — 2026-12-27 (branch claude/campaign-image-no-photo)
+
+- FOUND AND FIXED: a card without a retailer picture was never asked about, so its live campaign picture did not show. Such cards (picture missing, empty, or refused by the address check) now stay exactly as before until an approved live campaign picture has loaded. Then picture and tag appear in the same box a picture card has. When the campaign ends, the card returns to its form without a picture.
+- IMPLEMENTED: nothing moves under the shopper. Below the screen the picture is placed at once; these cards are asked about 900 px ahead, others 300 px. Otherwise the card waits until nothing was pressed, typed, scrolled or pointed at for 0.4 seconds. If its top is above the screen, the page is scrolled by the same amount, so what is on the screen stays. A card fully on the screen grows downwards once: 252 px on a phone; on a wide screen the page grows only when no card in that row has a picture.
+- IMPLEMENTED: a card that comes back within a minute after searching or paging has its picture from the start.
+- IMPLEMENTED: product page without a retailer picture: the campaign picture is first only when it is loaded within 1.5 seconds after the product. Otherwise the ordinary page shows, and picture, label, link and disclosure are added in one step: beside the text on a wide screen, under the button on a phone. No empty frame.
+- A retailer picture that does not load is replaced by the campaign picture on cards, and is not shown beside it on the product page. After a late answer on a phone it stays where it was, and the campaign picture is under the button.
+- TESTED locally, synthetic data, Chromium, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` and all existing page suites.
+- DEPLOYED: no. (The tag above went live with main b4d5d90, as reported by the coordinator.)
+- VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
+
+## Cards keep their size on the screen — 2026-12-27 (branch claude/campaign-image-reserved-space)
+
+Replaces how the section above handled movement. That version was merged but never live; on a slow connection a visible card grew by 252 px.
+
+- IMPLEMENTED: a list that contains products without a usable retailer picture waits at most 1 second for the campaign answers of only those products before it is shown. Lists without such products do not wait. With a valid campaign the card has the box of a picture card from the start: plain, empty and silent. The picture and its tag fade in together.
+- IMPLEMENTED: a card on the screen never changes its size. A picture that fails, or a campaign that ends, leaves an empty box; it is taken away once the card is more than 300 px below the screen, or on the next visit. An answer after the second only changes cards more than 300 px below the screen. Cards above the screen are left alone, so the page never has to scroll by itself and nothing waits for the mouse.
+- IMPLEMENTED: when such a list is opened with the back button, the page returns to the place where it was left, unless the shopper has already pressed or scrolled. The live version often misses it, because the browser follows other content while the list loads.
+- IMPLEMENTED: the product page without a retailer picture no longer waits for the picture. The frame is reserved at once, as on the live version; a picture that fails gives the ordinary page.
+- TESTED locally, synthetic data, Chromium, 320, 390 and 1440 px: `tests/storefront-no-photo-browser.cjs` records every frame and allows no visible card or link to move by more than 1 px, for answers after 0, 0.1, 0.5, 1.5, 3 seconds and never. Compared with b4d5d90 for delay and back button (`LIVE_DIR=<folder>`, not part of the GitHub run).
+- DEPLOYED: no. VISUALLY VERIFIED: developer looked at local Chromium screenshots with synthetic pictures. NOT TESTED: Safari, a real phone, the real product and campaign.
+- KNOWN, not changed: on the homepage the banners above the finds load on their own and can move the whole section, as on the live version.
+
+## Product import from any public store — 2026-12-28 (branch claude/universal-importer, not merged, not deployed)
+- CAUSE: `api/product-preview.js` accepted ten store domains only. The extension and the phone capture never had such a list and are unchanged, so nothing has to be reinstalled.
+- IMPLEMENTED: any public `https://` store is accepted. Title, brand, price with currency, description and image come from schema.org Product data, then Open Graph, then the earlier fallbacks. Missing details are named and never guessed: price ranges and prices without a currency stay empty. The pasted link is saved unchanged; the clean product address is shown separately, only for reference and the duplicate check.
+- IMPLEMENTED: when a store refuses, Shop Manager explains why and offers: open the product page, capture from computer or iPhone, fill in by hand with the link kept. Imports stay drafts.
+- SECURITY: the function was open to anyone; it now requires a signed-in administrator, checked like `rose-admin-session.js` (sign-in plus `shop_admins`), without new secrets. Standard port only, no IP addresses, user names or local names. Every DNS answer must be public, and the connection goes to that checked IP address with the certificate verified for the store's name. Each of at most 5 redirects is checked again. 6.5 seconds, 3 MB after decompression, HTML only, no cookies, nothing of the caller forwarded, 30 requests a minute per administrator and running copy.
+- TESTED locally, made-up data: `tests/product-preview.test.cjs` (local TLS server, fake resolver) and `tests/product-preview-browser.cjs` at 390 and 1440 px.
+- NOT TESTED: a real store page, Anthropologie included, the function inside Vercel, and the live administrator check. DEPLOYED: no. VISUALLY VERIFIED: local screenshots only.
+- LIMITS: stores with bot protection or pages that need scripts will still refuse or show little; this is not bypassed. Links that pass through an `http://` redirect are not followed. Reading an affiliate link opens it once from the server, which some networks may count as a click.
+- CORRECTED after independent QA (four defects): (1) an import never removes or replaces a person's own entries; it fills empty fields, says what was kept, and asks before clearing entries for another product. (2) A hostile 3 MB page took minutes; page metadata is now read once and offers, addresses and images are limited, so the worst tested page takes under one second. Redirect addresses over 4,096 characters are refused. (3) A store answering "101 Switching Protocols" left the function waiting; the deadline now covers every wait, and both pages stop after 20 seconds with a message. (4) A list, crossed-out or expired price is no longer taken as the current one; a clearly stated, valid sale price is used, otherwise the price stays empty with a reason.
+- ALSO: product data in CDATA or with raw line breaks, `schema:Product`, prices such as "1,299.00", the status text after a session ends, and products named like a security check.
+- LEFT: the extension and phone shortcut use their own reader, which does not know Open Graph sale prices and may capture the regular price; correcting it needs a reinstall. "1,299" without decimals stays empty because it is ambiguous.
+- PRICE, new design after a third QA: the preview service never writes a price into a form. A likely price is shown beside the Price field with one button, "Use USD 40.00"; only pressing it fills price and currency. When there is no clear price the page says why. Contradictory, conditional, ended or not yet started prices, prices for another option than the page address names, and prices from a data block that names another product are not suggested. This replaces every earlier statement above about prices being filled in. Prices captured by the extension or the phone shortcut follow the same rule since the next step below.
+- FINISHED before the preview: after accepting a price the focus rests on the message, so Enter cannot save the form; a link opens the store page; used items are named; a page title that is only the shop's name is not compared with the product. A preview uses the same database as the live site: save drafts only there.
+- ALSO: values that were entered, saved or accepted by a person count as own even when they equal the store's; a data block that names another product than the page title is pointed out; a second share on the phone asks before replacing entries; odd data blocks are skipped.
+- CHECK ON A PREVIEW: Vercel chooses the Node version, because the project states none. The function uses only long-standing built-in modules. Try one import there before release.
+
+### After a refusal: capture in the browser, and back to the right address — 2026-12-28 (same branch, not merged, not deployed)
+- IMPLEMENTED: after a refusal there is one main button, "Open store page", in three numbered steps for the device in use: Safari's Share menu on an iPhone or iPad, the extension on a computer, by hand on other phones. The other ways and the installation are smaller links. The link is kept.
+- IMPLEMENTED: prices from the shortcut, the extension and the extension's batch are only suggested, with the "Use USD ..." button; a batch saves a price only after that press. The receiving pages do this alone, so an installed shortcut or extension stays as it is.
+- IMPLEMENTED: the link a search started with is kept for at most two hours in that browser and offered unchanged beside the captured store address, with the time of the search and "only if this is the same product". It is not offered for another product page of the same store, and is forgotten after its first capture, on Discard and on Clear form. A description that reads like shop advertising is marked to be checked.
+- RETURN ADDRESS: `rose-capture-target.js` holds the only list: `amandarose.co`, `amanda-rose-website.vercel.app` and this project's preview addresses, `https` only; everything else means the live site. The normal shortcut script and extension are unchanged and open the live site. For a preview there is a separate test shortcut, whose script is shown on that preview's own phone page with that one address written into it, and a separate test extension (not part of the site; built with `scripts/package-product-import.py --test <file.zip>`) in which the person enters the address. On any other address, such as a Vercel branch address, the phone page says that the script opens the live site. The store page and the captured data never take part in the choice. Captured details travel only after the `#` of the address.
+- LIMITS: it is not confirmed that nobody else could register a vercel.app name of the preview form; that is why the form alone never selects an address. Each preview has its own address, so the test shortcut must be updated for each one. The kept link is offered only when search and capture use the same address in the same browser.
+- TESTED locally, made-up data: `tests/capture-return.test.cjs`, `tests/capture-return-browser.cjs` (390 and 1440 px; live, preview and look-alike addresses, hostile data, today's shortcut script and extension data, no save without a press).
+- NOT TESTED: a real iPhone, Safari's Share menu, a real store. DEPLOYED: no. VISUALLY VERIFIED: local screenshots only.

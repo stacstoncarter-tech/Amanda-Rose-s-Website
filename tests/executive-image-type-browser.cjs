@@ -23,11 +23,13 @@ async function world(width){
   if(name==='user')return send({id:'one',email:'one@x.test'});if(name==='shop_admins')return send([{user_id:'one'}]);
   if(name==='rose_public_catalog')return send([product]);if(name==='rose_public_campaign'){const v=isLive()?{artwork:b.live.path,shop_url:LINK,image_type:art().image_type}:null;b.anonymous.push(v);return send(v)}
   if(name==='rose_exec_settings')return send([{id:true,paused:false,additional_budget_cents:0}]);
+  if(name==='rose_exec_reviews')return send([]);
   if(name==='rose_exec_campaigns')return send([{id:CID,product_id:PID,status:ready()?'ready':'blocked',product:{name:product.name,url:product.url,source_updated_at:REV},created_at:REV}]);
   if(name==='rose_exec_tasks')return send([['creative','done'],['copy','done'],['affiliate','done',{evidence:NOTE}],['image',b.image?'done':'blocked',b.image],['quality',ready()?'done':'blocked'],['distribution',b.live?'done':'blocked']].map(([kind,status,output])=>({campaign_id:CID,kind,status,reason:'',output:output||{}})));
   if(name==='rose_exec_publication_queue')return send([gate()]);if(name==='rose_exec_release_problems')return send({files:[],next:null});
   if(name==='rose_exec_assets'){const old=noPeople(new URL(req.url()));if(old)return send(old,400)}if(name==='rose_exec_assets')return send(assetRows(b.assets,u));
   if(p.includes('/object/list/'))return send(fileList(b.files));
+  const none=require('./executive-no-library.cjs')(u);if(none)return send(none,404);
   if(name==='rose_exec_register_asset'){const r=j();let a=b.assets.find(a=>a.object_path===r.p_path);if(!a)b.assets.push(a={id:'art'+b.assets.length,kind:r.p_kind,object_path:r.p_path,campaign_id:r.p_campaign,reference_id:r.p_reference,source_revision:REV,source_note:r.p_note,image_type:null,created_at:REV});return send(a.id)}
   if(name==='rose_exec_set_image_type'){const r=j(),a=b.assets.find(a=>a.id===r.p_asset);if(!Object.hasOwn(types,r.p_type))return send({message:'Choose how the image was made'},400);if(a.image_type&&a.image_type!==r.p_type&&b.image?.asset_id===a.id){b.image=null;b.review=null}a.image_type=r.p_type;return send(r.p_type)}
   if(name==='rose_exec_attach_asset'){b.image={asset_id:j().p_asset,evidence:j().p_evidence,recorded:++b.times};return send(null)}
@@ -60,7 +62,7 @@ async function review(b,type){
 async function shown(b,type){
  const page=await b.go('product.html?id='+PID),img=page.locator('.map-campaign figure img');await page.locator('.map-product h1').waitFor();
  if(!type){assert.equal(await page.locator('.map-campaign').count(),0);assert.equal(await page.locator('.map-button.primary').getAttribute('href'),product.url);await page.close();return}
- assert.equal(await page.locator('.map-campaign figcaption').textContent(),types[type].label);assert.equal(await img.getAttribute('alt'),types[type].alt);assert.equal(await page.locator('#shop-disclosure').textContent(),'Affiliate link: Amanda may earn a commission if you buy through this button, at no additional cost to you. It opens through ShopMy.');
+ await page.locator('.map-campaign:not(.is-loading)').waitFor();assert.equal(await page.locator('.map-campaign figcaption').textContent(),types[type].label);assert.equal(await img.getAttribute('alt'),types[type].alt);assert.equal(await page.locator('#shop-disclosure').textContent(),'Affiliate link: Amanda may earn a commission if you buy through this button, at no additional cost to you. It opens through ShopMy.');
  for(const [other,t] of Object.entries(types))if(other!==type)assert(!(await page.locator('#shopping-app').innerText()).includes(t.label),'also shows the label for '+other);
  assert.deepEqual(Object.keys(b.anonymous.at(-1)).sort(),['artwork','image_type','shop_url']);await b.fits(page);await b.shot(page,'type-product-'+type);await page.close();
 }

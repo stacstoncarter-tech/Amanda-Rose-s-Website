@@ -43,8 +43,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 test('after a failure or a match the others start nothing and stay silent',async()=>{
  const files=Object.fromEntries('abcdefgh'.split('').map(n=>[n+'.png','3x4:n'+n]));
  for(const [bad,answer] of [['b',async()=>{throw Error('offline')}],['b',async()=>blob('3x4:shoe')]]){
-  const told=[],s=plain(store(files)),read=s.read;s.read=async p=>{const n=p.slice(11,12);if(n===bad){await wait(5);return answer()}await wait(20);return read(p)};s.progress=(...x)=>told.push(x);
-  const result=await load().matches(blob('3x4:shoe'),own,{...s,list:async()=>Object.keys(files).map(name=>({name,id:name,metadata:null}))}).catch(e=>e.message),before=[told.length,s.reads.length];await wait(80);
+  const told=[],s=plain(store(files)),read=s.read;s.read=async p=>{const n=p.slice(11,12);if(n===bad){await wait(5);return answer()}await wait(200);return read(p)};s.progress=(...x)=>told.push(x);
+  const result=await load().matches(blob('3x4:shoe'),own,{...s,list:async()=>Object.keys(files).map(name=>({name,id:name,metadata:null}))}).catch(e=>e.message),before=[told.length,s.reads.length];await wait(400);
   assert([true,'offline'].includes(result));assert.deepEqual([told.length,s.reads.length],before.map((n,i)=>i?2:0),'progress and new work after the end');
  }
  // A sign-out in the middle ends it the same way.

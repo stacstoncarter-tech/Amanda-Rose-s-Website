@@ -34,6 +34,11 @@ if [ "${1:-}" = --rebuild ]; then # after an intended change to a migration file
  own "$old" -f database/image_generation_queue_rollback.sql
  own "$old" -f $UNPEOPLE; inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/' | grep -vxFf "$tmp/exp-post" | sed "s/^  (null,/  ('public.kept_by_rollback',/" >"$tmp/exp-kept"
  grep "rose_exec_assets_check" "$tmp/exp-post" | sed "s/^  (null,/  ('public.kept_by_rollback',/;s/')\$/ NOT VALID')/" >>"$tmp/exp-kept"
+ # Two more triggers when the Private Image Library is installed, wherever it was applied. Its own functions stay a REVIEW.
+ own "$old" -f database/private_image_intake.sql; own "$old" -f database/private_image_library.sql
+ inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/' | grep "^  (null,'trigger','.*: rose_private_image_" | sed "s/^  (null,/  ('public.rose_private_image_references',/" >"$tmp/exp-library"
+ [ "$(wc -l <"$tmp/exp-library")" = 2 ] || { echo 'Expected two triggers of the library'; exit 1; }
+ cat "$tmp/exp-library" >>"$tmp/exp-post"; cat "$tmp/exp-library" >>"$tmp/exp-people"
  python3 tests/db/check-files.py "$tmp" && wc -l $PRE $POST $PEOPLEPRE $PEOPLEPOST; exit; fi
 psql -X -q -U postgres -d "$old" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1
 make "$new" "$old"; own "$new" -f $GATE; own "$new" -f $REL; worker "$new" >/dev/null; su_ "$new" -c "insert into cron.job_run_details(jobid,status,start_time) select jobid,'succeeded',now() from cron.job"; pause "$old"
@@ -268,6 +273,8 @@ for f in "$tmp"/r[123]; do cat "$f"; if grep -q '^PASS' "$f"; then passes=$((pas
 see "$new" $POST WAIT 'No approval without a valid review' "alter table rose_exec_campaigns disable trigger rose_exec_guard_campaign; update rose_exec_campaigns set status='ready' where status='blocked'; alter table rose_exec_campaigns enable trigger rose_exec_guard_campaign" 'a false ready label the worker still has to correct'
 see "$new" $POST WAIT 'Worker is running again' 'update rose_exec_settings set paused=true' 'still paused'
 see "$new" $POST WAIT 'Worker has run recently' "update rose_exec_settings set last_tick=now()-interval '20 minutes'" 'a worker that stopped'
+# The changes take longer than nine minutes on a slow computer, after which the last worker run counts as old.
+su_ "$new" -c 'update rose_exec_settings set last_tick=now()'
 same 'the changes above were all undone' "$(overall "$old" $PRE)$(overall "$new" $POST)" PASSPASS
 
 # Starting states: files applied earlier, in order. Each: pre-flight, apply, verify, reverse.
