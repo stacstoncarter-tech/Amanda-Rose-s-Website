@@ -228,7 +228,7 @@ Expected, measured on the local database with and without the artwork update:
 | --- | --- | --- |
 | Before | `0 functions, 0 tables, 0 rules, bucket no, text` | as saved |
 | After file 1 | `18 functions, 4 tables, 5 rules, bucket private, text a5b9177fe1e2` | 18 more to review |
-| After file 2 | `30 functions, 7 tables, 6 rules, bucket private, text @T@` | 30 more to review |
+| After file 2 | `30 functions, 7 tables, 6 rules, bucket private, text 324547c228d0` | 30 more to review |
 
 1. Q shows exactly the last line.
 2. In the second Terminal window:

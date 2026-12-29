@@ -267,6 +267,8 @@ for f in "$tmp"/r[123]; do cat "$f"; if grep -q '^PASS' "$f"; then passes=$((pas
 see "$new" $POST WAIT 'No approval without a valid review' "alter table rose_exec_campaigns disable trigger rose_exec_guard_campaign; update rose_exec_campaigns set status='ready' where status='blocked'; alter table rose_exec_campaigns enable trigger rose_exec_guard_campaign" 'a false ready label the worker still has to correct'
 see "$new" $POST WAIT 'Worker is running again' 'update rose_exec_settings set paused=true' 'still paused'
 see "$new" $POST WAIT 'Worker has run recently' "update rose_exec_settings set last_tick=now()-interval '20 minutes'" 'a worker that stopped'
+# The changes take longer than nine minutes on a slow computer, after which the last worker run counts as old.
+su_ "$new" -c 'update rose_exec_settings set last_tick=now()'
 same 'the changes above were all undone' "$(overall "$old" $PRE)$(overall "$new" $POST)" PASSPASS
 
 # Starting states: files applied earlier, in order. Each: pre-flight, apply, verify, reverse.
