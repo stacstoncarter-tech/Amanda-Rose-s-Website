@@ -36,6 +36,7 @@ editor "$d" $UNPEOPLE >/dev/null; same 'the artwork update rolled back under the
 same 'meanwhile no image is allowed for any campaign' "$(su_ "$d" -c "select count(*)>0 and bool_and(w->>'allowed'='false' and w->'reasons'?'artwork_update_missing') from (select public.rose_image_plan(id) w from rose_exec_campaigns where status<>'archived') x")" t
 editor "$d" $UQ; same 'the queue rolled back, too late: the artwork pre-flight passes' "$(overall "$d" $PEOPLEPRE)" PASS
 editor "$d" $PEOPLE >/dev/null; same 'the artwork update again: as before' "$(shape "$d")/$(overall "$d" $PEOPLEPOST)" "$right/PASS"
+same 'the runbook lists the checksums of these very files' "$(sed -nE 's/^\| .* \| `(database[^`]*)` \| `([0-9a-f]{64})` \|$/\2  \1/p' workers/image-generation/RUNBOOK.md | sha256sum -c --quiet 2>&1 | wc -l)/$(grep -cE '^\| .*`[0-9a-f]{64}` \|$' workers/image-generation/RUNBOOK.md)" 0/9
 # With the Private Image Library, installed after or before the queue: nothing stops, and 30 rows ask for a person to confirm
 # the library's own functions. Each of the two files can be undone while the other stays.
 IN=database/private_image_intake.sql; LI=database/private_image_library.sql; UIN=database/private_image_intake_rollback.sql; ULI=database/private_image_library_rollback.sql

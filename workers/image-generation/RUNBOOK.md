@@ -52,7 +52,24 @@ Every five minutes `pg_cron` asks the database whether an image is due. Only the
 
 - The website release is finished and stable, and `executive_artwork_people_verify.sql` says `PASS`.
 - The files already applied, in this order: `executive_publication_gate.sql`, `executive_publication_release.sql`, `recurring_schedule_keep_drafts.sql` (it does not depend on the others), `executive_artwork_people.sql`. The queue comes last. Without the artwork file it stops and changes nothing.
+- The Private Image Library comes before the queue, by its own runbook and its own approval (`PRIVATE_IMAGE_LIBRARY.md`). The queue also installs without it, but then nothing recognises a private photo offered as a product picture under another name: only the administrator's confirmation "no person in it" stands. The other order gives the same database.
 - No saved likeness is needed. `likeness_transfer` stays off, so no request may show a person.
+- The files, compared with `shasum -a 256` before use:
+
+| Order | File | SHA-256 |
+|---|---|---|
+| 1 | `database/private_image_intake.sql` | `bbd11a25c9a77f9e519460895364c5797d7fe2dee1cd7206446d3e81b70c39b7` |
+| 2 | `database/private_image_library.sql` | `cfab3250063ba28c3c083bfbe9bc56f2f329183ed1203758871644cd29d5abfc` |
+| 3 | `database/image_generation_queue.sql` | `c68acfe7053bda226eed4bf8799252c003da5cd9d5331e0f8f577a3f57f571ce` |
+| 4, step F only | `database/image_generation_schedule.sql` | `70208f23143d463e858662f78ca3cebca6f457ea24225afbf20db667f7f79a4b` |
+| undo 1 | `database/image_generation_queue_rollback.sql` | `31652874fa33a79a0185791e4d0f3aa1f2468c388d719602c5b2f732f51354ab` |
+| undo 2 | `database/private_image_library_rollback.sql` | `d0b715d1841a7693552988e0795814c4e34f263304635cfd0fe90456baa052a6` |
+| undo 3 | `database/private_image_intake_rollback.sql` | `5d4150ef1b92c0e351e6a8acc02aa5ff34aa54490d35ef775041666a93f71797` |
+| check | `database/executive_artwork_people_verify.sql` | `0aa4ff3f712f2e4f5b8253135d4a7f93819795e5e7c9a9a02715b896244f9a9c` |
+| check | `database/image_generation_status.sql` | `74b26570b6c66070cfb0eb86a632b2048de86b9d65f0512a34eb780166590e18` |
+
+The packed function of the same commit: `53c41d9a31a39d3e47bc6715a55d17d474382547afec0b1035bd005ad06fd3f7`.
+
 - Read-only check. All three must be true:
 
 ```sql step=extensions
@@ -65,9 +82,9 @@ If `pg_net` is false, turning it on is part of approval A.
 ## A. Database — Owner approves
 
 1. Take a backup and restore it somewhere, as in `EXECUTIVE_PUBLICATION_RUNBOOK.md`.
-2. Run `database/executive_artwork_people_verify.sql` with the confirmed codes. It must say `PASS`. Save the `RECORD` rows.
+2. Run `database/executive_artwork_people_verify.sql` with the confirmed codes. It must say `PASS`; with the library applied `REVIEW`, with 0 to stop, 0 to wait and exactly 30 to review, all named "Function rose_private_image_…". Save the `RECORD` rows.
 3. Run `database/image_generation_queue.sql`, the whole file at once. It waits at most three seconds for a lock; if it says so, run it again.
-4. Run the verify file **from the same commit** again. It must still say `PASS`: that version knows the queue. The version released with the artwork update does not know the queue: it shows two `STOP` rows, "triggers" and "No unsafe rule …", and 41 `REVIEW` rows for the queue's functions. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
+4. Run the verify file **from the same commit** again. The result must be the same as in step 2: that version knows the queue, so the queue adds no row to review. The version that came with the library does not know the queue: it shows two `STOP` rows, "triggers" and "No unsafe rule …", and 43 more `REVIEW` rows, 73 in all. The `RECORD` rows must be identical, apart from what the Executive worker did meanwhile.
 5. Run `database/image_generation_status.sql`. Expect `LOOK` for one reason only: no worker account yet. The engine is off.
 
 Two files check different things. Neither replaces the other, and an error message instead of a table counts as `STOP`:
@@ -216,7 +233,7 @@ Expect `succeeded`, no code, 1 attempt, 110 neurons, `ai`, `people` empty, not a
 - [ ] The product is still a draft, and nothing was published
 - [ ] `database/image_generation_status.sql`: `PASS` or `NOTE` in every row, 110 neurons
 - [ ] Cloudflare's dashboard, Workers AI: about 110 neurons today, plan Workers Free, no charge
-- [ ] `database/executive_artwork_people_verify.sql`: `PASS`
+- [ ] `database/executive_artwork_people_verify.sql`: `PASS`, or with the library only its 30 rows to review
 - [ ] Edge Function log: only events, numbers and codes. No address, prompt, key or name
 
 Then retire the test. The worker archives the campaign on its next run. History stays.
@@ -265,11 +282,13 @@ To stop waking it as well: `select cron.unschedule('rose-image-worker');`
 
 ## Rollback
 
-Order: this queue first, always. Only then, if needed at all, `executive_artwork_people_rollback.sql`, and after that the release's own rollback files.
+Order: this queue first, always. Only then, if needed at all, `private_image_library_rollback.sql`, `private_image_intake_rollback.sql`, `executive_artwork_people_rollback.sql`, and after that the release's own rollback files.
+
+If the library was undone under the queue by mistake, nothing private is sent: every likeness is refused. A product picture is still compared with the photos the uploader knows, until the uploader is undone as well.
 
 1. Stop, as above.
 2. Run `database/image_generation_queue_rollback.sql`. It also removes the schedule. Without history the tables go too; with history they stay, readable by administrators only.
-3. Run `database/executive_artwork_people_verify.sql`: `PASS`.
+3. Run `database/executive_artwork_people_verify.sql`: `PASS`, or with the library still applied the 30 rows to review and nothing to stop.
 4. Delete the function and its six secrets, the two Vault secrets, the worker account and the Cloudflare token.
 
 Drafts stay, attached or not, and typed AI. But the database then no longer enforces two rules for them: an administrator could change the type, or link a likeness reference instead of saying who is shown. The pages still ask for both. Answer or leave unattached every waiting draft before a rollback. Live campaigns are not touched. The queue can be applied again later; then run the status file, which reports copies saved in between with another type or without an answer.

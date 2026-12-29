@@ -32,11 +32,20 @@ A changed product, withdrawn permission or changed brand rule cancels the reques
 
 ## What only a person can catch
 
-- **A private photo stored elsewhere.** The check covers the private bucket `rose-executive-assets` only: every file in its `references/` folder, and every file recorded as a likeness in `rose_exec_assets`, in whatever folder of that bucket. It does not look at unrecorded files in `campaigns/`, `generation-references/`, `generation-tests/` or other folders, at other buckets, or at photos that were never uploaded.
+- **A private photo stored elsewhere.** The Private Image Library recognises an exact copy of every photo it holds or has deleted (see "Who is in a photo"). For all others the check covers the private bucket `rose-executive-assets` only: every file in its `references/` folder, and every file recorded as a likeness in `rose_exec_assets`, in whatever folder of that bucket. It does not look at unrecorded files in `campaigns/`, `generation-references/`, `generation-tests/` or other folders, at other buckets, or at photos that were never uploaded.
 - **A changed copy.** The database refuses an exact copy of a private photo as a product picture, and an exact copy of a worker image as a photo, layout or likeness. A copy that was cropped, resized, edited or saved again is a different file, and the database does not recognise it. The administrator pages compare what pictures look like: they still find a smaller, turned or resaved copy of a worker image and record it as AI, but not a cropped or recoloured one. If the person answers there that the two pictures are different, that answer is recorded and believed. That covers both a private photo offered as a product picture and an AI image relabelled as a photo.
 - **A person in the result.** The no-person rule is an instruction to the model, not a guarantee. A shop text that mentions people is left out of the request, and one that names Amanda stops it; the lists of words are short and English only.
 - **A wrong brand on the product.** Rules use the brand saved with the product. If that is wrong, the wrong brand's rule applies. Check it before authorizing the product's picture.
 - **The product itself.** Compare every detail with the real one.
+
+## Who is in a photo: the Private Image Library decides
+
+- **A likeness** can be permitted and sent only while the library lists it as an active reference, at the same path, of a photo marked "Amanda alone" that is not set aside or being deleted. Marked otherwise, not marked, removed, moved, or a library that is missing, locked or damaged: not sent. A converted copy (HEIC, or over 10 MB) has no recorded checksum and is not sent either. This comes on top of `likeness_transfer`, which stays off.
+- **A product picture** is not sent when the library knows its exact bytes, whatever the mark, or has deleted such a photo.
+- It is asked again when a request is made, claimed and continued, and once more just before the call. There the worker states the SHA-256 of the exact files it downloaded. On a no, nothing is sent or counted, the request ends, and the permission for that picture is withdrawn. If the library cannot be read, the request is tried again later.
+- **Not covered:** a wrong answer by the person who marked the photo; a cropped, resized or resaved copy; a photo the library never held; a mark changed in the moment after the call has started. The `comfyui` engine sends nothing off the computer and states no checksums; the other checks apply to it. Campaigns that are already live are not touched by any of this.
+
+`bash tests/db/image-library.sh` tries each case and proves that no call was made and no unit counted.
 
 ## Pausing, and files left behind
 
@@ -122,7 +131,7 @@ Computing measured here, on a different machine: about 0.6 seconds for a 4-megap
 
 ## The release check file
 
-`executive_artwork_people_verify.sql` knows this queue: it says `PASS` with the queue applied, without it, and after its rollback, and `STOP` or `REVIEW` when a part is missing, changed or left behind. It is generated: after any change to `image_generation_queue.sql` run `bash tests/db/rehearsal-checks.sh --rebuild`. Proven by `tests/db/image-release-checks.sh`. The version on `main` does not know the queue yet and shows `STOP` rows for its trigger and file rules. `executive_publication_verify.sql` and `executive_artwork_people_preflight.sql` say `STOP` while the queue is applied; see `RUNBOOK.md`.
+`executive_artwork_people_verify.sql` knows this queue: it finds nothing wrong with the queue applied, without it, and after its rollback (`PASS`, or with the library its 30 functions to review), and `STOP` or `REVIEW` when a part is missing, changed or left behind. It is generated: after any change to `image_generation_queue.sql` run `bash tests/db/rehearsal-checks.sh --rebuild`. Proven by `tests/db/image-release-checks.sh`. The version on `main` does not know the queue yet and shows `STOP` rows for its trigger and file rules. `executive_publication_verify.sql` and `executive_artwork_people_preflight.sql` say `STOP` while the queue is applied; see `RUNBOOK.md`.
 
 ## When the queue itself is broken
 
@@ -134,7 +143,7 @@ The queue adds two file rules and one trigger to tables the release uses. If the
 - **What is missed meanwhile:** an exact copy of a worker's image, saved by hand under a new name and typed as a photo, saved as a reference, or without the answer who is shown. Such a copy can go through every step while the fault lasts. Once the queue can be read again:
   - Attaching, approving, preparing and publishing refuse it until its type is corrected to AI and someone has said who is shown. If both are wrong, correct both in one save. Taking down always works. Repeating a step that already finished during the fault returns its old result and changes nothing; an unfinished publication still cannot go live.
   - The status check reports it in "No copy of a worker picture has another type" and "Who is shown was answered before use", with the number attached and live. Something already live stays live until a person takes it down.
-  - A copy typed AI but recorded as showing Amanda is neither refused nor reported.
+  - A copy recorded as showing Amanda, although the picture was made without her likeness, is refused at the same steps and reported in "Nothing made without her likeness is recorded as Amanda". The way out is to correct who is shown.
 - **Not covered:** someone taking away the right to *call* `rose_image_object_allowed`. PostgreSQL then refuses every read of private files. The release check file reports it; `image_generation_queue_rollback.sql` or applying the queue again repairs it.
 
 `bash tests/db/image-faults.sh` tries each fault in the database and on the real administrator pages.
