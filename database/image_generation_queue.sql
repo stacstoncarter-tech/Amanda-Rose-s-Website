@@ -22,6 +22,14 @@
 --   AND the owner has set likeness_transfer for the provider in rose_image_limits. It is off by default and has
 --   no function: the provider terms on uploaded photos are unresolved (see README.md). ComfyUI sends nothing out.
 --
+-- PRIVATE IMAGE LIBRARY (private_image_library.sql, optional here): it alone says who is in a photo. A likeness is sent
+-- only while it is an active reference there, at the same path, of a photo marked "Amanda alone" that is not set aside or
+-- being deleted. Without the library, or when it cannot be read, no likeness is sent. A converted copy has no recorded
+-- checksum and is not sent. Just before each call the worker states the SHA-256 of the exact bytes it is about to send
+-- (rose_image_spend): a likeness must match its photo, and a product picture must be unknown to the library, also among
+-- deleted photos. Otherwise nothing is sent or counted, and that permission ends. A mark changed after the call has
+-- started cannot call it back.
+--
 -- PRIVATE PHOTOS: an exact copy of anything in references/ or of any saved likeness is refused as a product
 -- picture, when it is authorized and again before each call. A re-saved, cropped or resized copy is a different
 -- file to the database: ONLY A PERSON can catch that, which is why no_person must be confirmed.
@@ -50,7 +58,7 @@
 -- an image, tell whether it shows a person, or judge the product. Decoding happens in the worker; the rest is the
 -- reviewer's job. Engine, model and seed are the worker's statement, checked against the owner's settings.
 --
--- LOCK ORDER: worker, campaign, product, job, limits. Recovery and assignment skip locked rows.
+-- LOCK ORDER: worker, campaign, product, job, library (0.2 seconds at most), limits. Recovery and assignment skip locked rows.
 begin;
 set local lock_timeout='3s';
 do $$ begin
@@ -262,6 +270,12 @@ create or replace function public.rose_image_private_copy(p_path text,p_etag tex
   or exists(select 1 from public.rose_image_references r where r.role='likeness' and r.etag=p_etag and r.size::text=p_size) $$;
 create or replace function public.rose_image_worker_copy(p_etag text,p_size text) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
  select exists(select 1 from public.rose_image_jobs j where j.result_md5=p_etag and j.result_size::text=p_size) or exists(select 1 from public.rose_image_audit a where a.event='file_left' and a.detail->>'md5'=p_etag and a.detail->>'size'=p_size) $$;
+-- The checksum that the library records for this likeness, or nothing when it may not be sent. Any error means nothing.
+create or replace function public.rose_image_person_sha(p_asset uuid,p_path text) returns text language plpgsql stable security invoker set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$ begin
+ return (select i.sha256 from public.rose_private_image_references l join public.rose_private_images i on i.id=l.image_id join public.rose_exec_assets a on a.id=l.asset_id
+  where l.asset_id=p_asset and l.kind='likeness' and l.removed_at is null and not l.converted and l.file_path=p_path and a.kind='likeness' and a.disabled_at is null and a.object_path=p_path
+   and i.subject='amanda_alone' and i.status in ('pending','accepted'));
+exception when others then return null; end $$;
 create or replace function public.rose_image_authorize_reference(p_role text,p_product uuid,p_path text,p_asset uuid,p_confirmations jsonb,p_note text) returns uuid
 language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
 declare me uuid:=public.rose_image_admin(); need text[]; k text; confirmed jsonb:='{}'; path text:=p_path; o storage.objects; p public.shopping_offers; r uuid; begin
@@ -270,6 +284,7 @@ declare me uuid:=public.rose_image_admin(); need text[]; k text; confirmed jsonb
   select * into p from public.shopping_offers where id=p_product and category<>'codes'; if not found then raise exception 'Unknown product'; end if;
  elsif p_role='likeness' then need:=array['rights','likeness_consent','ai_use','provider_transfer'];
   select object_path into path from public.rose_exec_assets where id=p_asset and kind='likeness' and disabled_at is null; if not found or p_product is not null or p_path is not null then raise exception 'Choose a saved likeness reference'; end if;
+  if public.rose_image_person_sha(p_asset,path) is null then raise exception 'Only a reference in the Private Image Library, of a photo marked "Amanda alone", can be permitted. A converted copy cannot'; end if;
  else raise exception 'Choose a product or likeness reference'; end if;
  foreach k in array need loop
   if (p_confirmations->k) is distinct from 'true'::jsonb then raise exception 'Confirm before authorizing: %',k; end if;
@@ -294,7 +309,7 @@ declare me uuid:=public.rose_image_admin(); begin
 -- Still authorized, and still the same stored file for the same product?
 create or replace function public.rose_image_reference_ok(p_ref public.rose_image_references) returns boolean language sql stable security invoker set search_path=pg_catalog,pg_temp as $$
  select coalesce(p_ref.id is not null and p_ref.withdrawn_at is null and exists(select 1 from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=p_ref.object_path and btrim(o.metadata->>'eTag','"')=p_ref.etag and o.metadata->>'size'=p_ref.size::text)
-  and (p_ref.role='likeness' and exists(select 1 from public.rose_exec_assets a where a.id=p_ref.asset_id and a.disabled_at is null) or p_ref.role='product' and exists(select 1 from public.shopping_offers p where p.id=p_ref.product_id and p.name=p_ref.product_name and p.url=p_ref.product_url) and not public.rose_image_private_copy(p_ref.object_path,p_ref.etag,p_ref.size::text)),false) $$;
+  and (p_ref.role='likeness' and exists(select 1 from public.rose_exec_assets a where a.id=p_ref.asset_id and a.disabled_at is null and a.object_path=p_ref.object_path) and public.rose_image_person_sha(p_ref.asset_id,p_ref.object_path) is not null or p_ref.role='product' and exists(select 1 from public.shopping_offers p where p.id=p_ref.product_id and p.name=p_ref.product_name and p.url=p_ref.product_url) and not public.rose_image_private_copy(p_ref.object_path,p_ref.etag,p_ref.size::text)),false) $$;
 
 -- What may be made for a campaign right now, or the reasons why nothing may.
 create or replace function public.rose_image_plan(p_campaign uuid,p_engine text default null) returns jsonb language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $$
@@ -484,14 +499,35 @@ declare j public.rose_image_jobs:=public.rose_image_held(p_job,p_token); begin
  if j.neurons_reserved is null and (select paused from public.rose_exec_settings where id) then return public.rose_image_defer(j,'paused',clock_timestamp()); end if;
  if not public.rose_image_current(j) then perform public.rose_image_mark_stale(j); return 'stale'; end if;
  update public.rose_image_jobs set lease_expires_at=least(deadline_at,clock_timestamp()+make_interval(secs=>p_lease_seconds)) where id=j.id; return 'running'; end $$;
--- Called immediately before each provider call. The price is computed here, not by the worker, and counted for
--- good. One call per attempt: a repeated question is refused, so a lost answer costs an attempt, never money.
-create or replace function public.rose_image_spend(p_job uuid,p_token text) returns text language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
-declare j public.rose_image_jobs:=public.rose_image_held(p_job,p_token); l public.rose_image_limits; e public.rose_image_engines; cost numeric; used numeric; today date; begin
+-- Which references of this request may not be sent, by the checksums of the bytes about to be sent. A photo that is being
+-- marked, removed or deleted at this moment is waited for, briefly. An unreadable library is an error: no call then.
+create or replace function public.rose_image_unsendable(p_job public.rose_image_jobs,p_sha256 text[]) returns uuid[] language plpgsql volatile security invoker set search_path=pg_catalog,pg_temp set lock_timeout='200ms' as $$
+declare r record; bad uuid[]:='{}'; library boolean:=to_regclass('public.rose_private_images') is not null; begin
+ if cardinality(p_sha256) is distinct from cardinality(p_job.reference_ids) or exists(select 1 from unnest(p_sha256) x where (x ~ '^[0-9a-f]{64}$') is not true) then raise exception 'State the checksum of every picture that is about to be sent'; end if;
+ for r in select v.id,x.role,x.asset_id,p_sha256[v.n] as sha from unnest(p_job.reference_ids) with ordinality v(id,n) left join public.rose_image_references x on x.id=v.id order by v.n loop
+  if r.role='likeness' then
+   if library then perform 1 from public.rose_private_image_references l join public.rose_private_images i on i.id=l.image_id
+     where l.asset_id=r.asset_id and l.removed_at is null and not l.converted and i.sha256=r.sha and i.subject='amanda_alone' and i.status in ('pending','accepted') for share of l,i; end if;
+   if not library or not found then bad:=bad||r.id; end if;
+  elsif r.role is distinct from 'product' then bad:=bad||r.id;
+  elsif library then
+   if exists(select 1 from public.rose_private_images i where i.sha256=r.sha) or exists(select 1 from public.rose_private_image_deletions d where d.sha256=r.sha) then bad:=bad||r.id; end if;
+  end if;
+ end loop;
+ return bad; end $$;
+drop function if exists public.rose_image_spend(uuid,text);
+-- Called immediately before each provider call, with the SHA-256 of each picture about to be sent, in the order of the
+-- request. The price is computed here, not by the worker, and counted for good. One call per attempt: a repeated question is refused, so a lost answer costs an attempt, never money.
+create or replace function public.rose_image_spend(p_job uuid,p_token text,p_sha256 text[]) returns text language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
+declare j public.rose_image_jobs:=public.rose_image_held(p_job,p_token); l public.rose_image_limits; e public.rose_image_engines; cost numeric; used numeric; today date; bad uuid[]; begin
  if j.status<>'running' then return j.status; end if;
  if j.neurons_reserved is not null then return 'already_spent'; end if;
  if (select paused from public.rose_exec_settings where id) then return public.rose_image_defer(j,'paused',clock_timestamp()); end if;
  if not public.rose_image_current(j) then perform public.rose_image_mark_stale(j); return 'stale'; end if;
+ bad:=public.rose_image_unsendable(j,p_sha256);
+ if cardinality(bad)>0 then
+  update public.rose_image_references set withdrawn_at=clock_timestamp() where id=any(bad) and withdrawn_at is null;
+  perform public.rose_image_log(j,'reference_refused',jsonb_build_object('references',bad)); perform public.rose_image_mark_stale(j); return 'stale'; end if;
  select * into e from public.rose_image_engines where id=j.engine_id and enabled and kind='cloudflare'; if not found then raise exception 'That image engine is not enabled'; end if;
  select * into l from public.rose_image_limits where provider='cloudflare' for update; today:=public.rose_image_day(clock_timestamp());
  if l.stopped_until>clock_timestamp() then return public.rose_image_defer(j,l.stop_reason,l.stopped_until); end if;
@@ -614,8 +650,8 @@ create or replace function public.rose_image_file_facts(p_path text,p_etag text,
 -- When the queue cannot be read, a person's own photos and artwork are saved as if there were no queue. A row that
 -- says it comes from the worker, by its path or its note, is still held to 'ai' and cannot be added. An exact copy
 -- saved by hand under a new name goes unnoticed at that moment. Once the queue can be read again,
--- image_generation_status.sql reports such a copy when it is not typed 'ai' or nobody has said who is shown, and
--- rose_image_step_guard refuses it. Neither looks again at a copy typed 'ai' that was recorded as showing Amanda.
+-- image_generation_status.sql reports such a copy when it is not typed 'ai' or nobody has said who is shown, or
+-- when it is recorded as showing Amanda although it was made without her likeness; and rose_image_step_guard refuses it.
 create or replace function public.rose_image_asset_guard() returns trigger language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
 declare etag text; bytes text; f record; moved boolean:=true; unread boolean:=false;
  marked boolean:=new.object_path ~ '^campaigns/[^/]+/[0-9a-f]{8}-[0-9a-f]{4}-8'; claims boolean:=marked or new.source_note like 'AI-generated image from the image worker.%'; begin
@@ -644,18 +680,20 @@ drop trigger if exists rose_image_asset_source on public.rose_exec_assets;
 create trigger rose_image_asset_source before insert or update on public.rose_exec_assets for each row execute function public.rose_image_asset_guard();
 -- The same rule once more where artwork is attached, approved, prepared and published. It matters for one case only: an
 -- exact copy that was saved by hand while the queue could not be read, or before it was applied again, with another
--- type than 'ai' or without an answer. Correcting the record is the way out, and taking down is never refused. If the
+-- type than 'ai', without an answer, or as showing Amanda although it was made without her likeness. Correcting the record is the way out, and taking down is never refused. If the
 -- queue cannot be read now either, the step goes on as if there were no queue.
 create or replace function public.rose_image_step_guard() returns trigger language plpgsql security definer set search_path=pg_catalog,pg_temp as $$
 declare x public.rose_exec_assets; etag text; bytes text; f record; typed boolean; begin
  if tg_table_name='rose_exec_tasks' then select a.* into x from public.rose_exec_assets a where a.id::text=to_jsonb(new)->'output'->>'asset_id';
  else select a.* into x from public.rose_exec_tasks t join public.rose_exec_assets a on a.id::text=t.output->>'asset_id' where t.campaign_id=new.campaign_id and t.kind='image'; end if;
  typed:=x.image_type is not distinct from 'ai';
- if x.id is null or (typed and x.people is not null) then return new; end if;
+ if x.id is null or (typed and x.people='none') then return new; end if;
  select btrim(o.metadata->>'eTag','"'),o.metadata->>'size' into etag,bytes from storage.objects o where o.bucket_id='rose-executive-assets' and o.name=x.object_path;
  begin select * into strict f from public.rose_image_file_facts(x.object_path,etag,bytes); exception when others then return new; end;
- if f.issued or f.made then raise exception 'This image was made with AI by the image worker. %',case when typed then 'Look at the picture and say who is shown'
+ if not (f.issued or f.made) then return new; end if;
+ if not typed or x.people is null then raise exception 'This image was made with AI by the image worker. %',case when typed then 'Look at the picture and say who is shown'
   when x.people is null then 'Correct its type to AI and say who is shown' else 'Correct its type to AI' end; end if;
+ if x.people='amanda' and not f.person then raise exception 'This image was made with AI without any likeness of Amanda. Correct who is shown. If it shows a person, it cannot be used'; end if;
  return new; end $$;
 drop trigger if exists rose_image_step on public.rose_exec_tasks;
 create trigger rose_image_step before insert or update on public.rose_exec_tasks for each row when (new.kind='image' and new.status='done') execute function public.rose_image_step_guard();
@@ -670,6 +708,6 @@ do $$ declare f regprocedure; begin
 end $$;
 grant execute on function public.rose_image_set_brand_rule(text,text,boolean,boolean,text,boolean),public.rose_image_leftovers(),public.rose_image_authorize_reference(text,uuid,text,uuid,jsonb,text),public.rose_image_withdraw_reference(uuid),public.rose_image_outlook(uuid),
  public.rose_image_request(text,uuid,bigint,text),public.rose_image_cancel(uuid),
- public.rose_image_claim(text[],integer),public.rose_image_heartbeat(uuid,text,integer),public.rose_image_spend(uuid,text),public.rose_image_fail(uuid,text,text),public.rose_image_complete(uuid,text,jsonb),
+ public.rose_image_claim(text[],integer),public.rose_image_heartbeat(uuid,text,integer),public.rose_image_spend(uuid,text,text[]),public.rose_image_fail(uuid,text,text),public.rose_image_complete(uuid,text,jsonb),
  public.rose_image_object_allowed(text,boolean) to authenticated;
 commit;

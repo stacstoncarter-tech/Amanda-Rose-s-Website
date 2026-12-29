@@ -36,4 +36,15 @@ editor "$d" $UNPEOPLE >/dev/null; same 'the artwork update rolled back under the
 same 'meanwhile no image is allowed for any campaign' "$(su_ "$d" -c "select count(*)>0 and bool_and(w->>'allowed'='false' and w->'reasons'?'artwork_update_missing') from (select public.rose_image_plan(id) w from rose_exec_campaigns where status<>'archived') x")" t
 editor "$d" $UQ; same 'the queue rolled back, too late: the artwork pre-flight passes' "$(overall "$d" $PEOPLEPRE)" PASS
 editor "$d" $PEOPLE >/dev/null; same 'the artwork update again: as before' "$(shape "$d")/$(overall "$d" $PEOPLEPOST)" "$right/PASS"
+# With the Private Image Library, installed after or before the queue: nothing stops, and 30 rows ask for a person to confirm
+# the library's own functions. Each of the two files can be undone while the other stays.
+IN=database/private_image_intake.sql; LI=database/private_image_library.sql; UIN=database/private_image_intake_rollback.sql; ULI=database/private_image_library_rollback.sql
+rows(){ check "$d" $PEOPLEPOST | awk -F' \\| ' '!/OVERALL/{if($1=="STOP")s++;if($1=="WAIT")w++;if($1=="REVIEW")r++;if($1=="REVIEW"&&$2 ~ /^Function rose_private_image_/)p++} END{print s+0"/"w+0"/"r+0"/"p+0}'; }
+same 'before the library: no row to confirm' "$(rows)" 0/0/0/0
+base=$(shape "$d"); editor "$d" $IN; editor "$d" $LI; both=$(shape "$d"); same 'release and library: 30 rows of the library to confirm' "$(rows)" 0/0/30/30
+editor "$d" $Q; all=$(shape "$d"); same 'and the queue on top: the same 30 rows and no other' "$(rows)" 0/0/30/30
+editor "$d" $UQ; same 'the queue undone: the library as before' "$(shape "$d")/$(rows)" "$both/0/0/30/30"
+editor "$d" $Q; editor "$d" $ULI; editor "$d" $UIN; same 'the library undone under the queue: no row to confirm' "$(rows)" 0/0/0/0
+editor "$d" $IN; editor "$d" $LI; same 'the library after the queue: the same result' "$(shape "$d")/$(rows)" "$all/0/0/30/30"
+editor "$d" $UQ; editor "$d" $ULI; editor "$d" $UIN; same 'everything undone, the queue first: as before' "$(shape "$d")/$(rows)" "$base/0/0/0/0"
 finish

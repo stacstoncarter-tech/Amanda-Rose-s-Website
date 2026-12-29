@@ -92,5 +92,8 @@ test('the program opens no port, signs in again when needed and logs nothing pri
 });
 test('no call is made without an allowed reservation, and changed reference files are refused',async()=>{
  for(const [answer,state] of [['deferred','deferred'],['stale','stale'],['already_spent','queued']]){let called=false;const f=fake({rose_image_spend:()=>answer}),a={...testAdapter(),generate:async(_,{reserve})=>{await reserve();called=true}};assert.equal(await runOnce({api:f.api,adapter:a}),state);assert(!called)}
+ // The checksums stated before the call are those of the exact bytes the engine was given, in the same order.
+ {const sum=(k,b)=>require('node:crypto').createHash(k).update(b).digest('hex'),parts={a:good,b:Buffer.concat([good,Buffer.from([1])])};let given;const x=fake({rose_image_spend:()=>'allowed',api:{claim:async()=>({...job(),references:Object.entries(parts).map(([p,b])=>({path:p,md5:sum('md5',b),size:b.length}))}),download:async p=>parts[p]}});
+ await runOnce({api:x.api,adapter:{...testAdapter(),generate:async(_,{references,reserve})=>{given=references.map(b=>sum('sha256',b));await reserve();throw Error('enough')}}});assert.equal(given.length,2);assert.deepEqual(x.calls.find(c=>c[0]==='rose_image_spend')[1].p_sha256,given)}
  const f=fake({api:{claim:async()=>({...job(),references:[{path:'x',md5:'0'.repeat(32),size:good.length}]}),download:async()=>good}});await runOnce({api:f.api,adapter:testAdapter()});assert.equal(f.calls.find(c=>c[0]==='rose_image_fail')[1].p_code,'reference_unusable');
 });

@@ -50,11 +50,12 @@ async function runOnce({api,adapter,lease=120,beat=lease*1000/3,limit=20*60000,l
  try{
   if(['id','model','licence','workflow_sha256'].some(k=>job.engine[k]!==adapter[k]))throw new EngineError('engine_mismatch');
   stop.signal.throwIfAborted();
-  const references=[];for(const r of job.references||[]){let b;try{b=await api.download(r.path)}catch{throw new EngineError('reference_unavailable')}
-   if(b.length!==Number(r.size)||crypto.createHash('md5').update(b).digest('hex')!==r.md5)throw new EngineError('reference_unusable');references.push(b)}
+  const references=[],sums=[];for(const r of job.references||[]){let b;try{b=await api.download(r.path)}catch{throw new EngineError('reference_unavailable')}
+   if(b.length!==Number(r.size)||crypto.createHash('md5').update(b).digest('hex')!==r.md5)throw new EngineError('reference_unusable');references.push(b);sums.push(crypto.createHash('sha256').update(b).digest('hex'))}
   stop.signal.throwIfAborted();
-  // The database counts the cost of a call before it is made. Any answer but 'allowed' means: do not call.
-  const reserve=async()=>{let v;try{v=await api.rpc('rose_image_spend',held)}catch(e){throw new EngineError(e.lost?'gone':'engine_unavailable')}
+  // The database checks what is about to be sent, by checksum, and counts the cost of the call before it is made. Any
+  // answer but 'allowed' means: do not call.
+  const reserve=async()=>{let v;try{v=await api.rpc('rose_image_spend',{...held,p_sha256:sums})}catch(e){throw new EngineError(e.lost?'gone':'engine_unavailable')}
    if(v==='already_spent')throw new EngineError('engine_unavailable');if(v!=='allowed'){released=v;throw new EngineError('gone')}note('neurons_reserved')};
   // A last look before drawing: pausing, or a withdrawn permission, stops the request here.
   let go;try{go=await api.rpc('rose_image_heartbeat',{...held,p_lease_seconds:lease})}catch(e){throw new EngineError(e.lost?'gone':'engine_unavailable')}if(go!=='running'){released=go;throw new EngineError('gone')}
