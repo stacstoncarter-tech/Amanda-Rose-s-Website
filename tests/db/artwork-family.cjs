@@ -102,12 +102,33 @@ const THEIRS='A parent or guardian of every other child in this photo gave writt
   await api.sql(`update rose_exec_events set campaign_id='${x.c}' where campaign_id='${r.c}' and position('${GIVEN}' in detail)>0`);assert.deepEqual(await review(r,[AGREE]),[0,1],'a confirmation of another campaign counted');
   {const e=await open('executive.html'),b=await opened(e,r.name);await go(e,b,'Reject','Campaign rejected');await e.context().close()}assert.deepEqual(await review(r,'Not now','Not approved: no parent agreed'),[0,1]);
   assert(u.c);pass(stage+': one confirmation per campaign and file; taking down or rejecting any campaign with the file ends it for all; a child answer outweighs every "No", in either order')};
- await several('without');
+ // More ways to miss that another campaign used the file.
+ const forgotten=async(stage,all)=>{const name=n=>'QA '+stage+' '+n,answers="event='artwork_child_answer'";
+  const reject=async(x,text='Campaign rejected.')=>{const e=await open('executive.html'),b=await opened(e,x.name);await go(e,b,'Reject',text);const said=await e.locator('#status').innerText();await e.context().close();return said};
+  // C is rejected before it was ever approved.
+  const f=stage+' early reject',a=await ready(name('early A'),f,OWN),c=await ready(name('early C'),f,OWN);assert.equal((await log(c.c,LINE[OWN])).length,1,'every campaign has its own line');await review(a,[AGREE]);await reject(c);assert.deepEqual(await act(a,PUB,'Not now',STOP),[0,1],'rejecting C ends the permission for A');assert.equal(await shown(a.c),'hidden');
+  if(!all)return pass(stage+': rejecting a campaign that was never approved ends the permission too');
+  // Campaigns from before these answers were recorded have no line. Taking them down or rejecting them writes one.
+  const g=stage+' older',l=await ready(name('older live'),g,'No'),r=await ready(name('older waiting'),g,'No');await review(l,'Not now');await act(l,PUB,'Not now',LIVE);const m=await ready(name('newer'),g,OWN);
+  const forget=x=>api.sql(`delete from rose_exec_events where ${answers} and campaign_id='${x.c}'`);await forget(l);await forget(r);await review(m,[AGREE]);assert.equal((await log(l.c,'')).length,0);
+  await act(l,DOWN,'Not now',GONE);{const kept=await log(l.c,'');assert.equal(kept.length,1);assert.doesNotMatch(kept[0],/child/,'no answer is invented')}assert.deepEqual(await act(m,PUB,'Not now',STOP),[0,1],'taking down an older campaign ends it');
+  await review(m,[AGREE]);await reject(r);assert.equal((await log(r.c,'')).length,1);assert.deepEqual(await act(m,PUB,'Not now',STOP),[0,1],'rejecting an older campaign ends it');
+  // A line that cannot be written never stops a rejection or a take-down, and the page says so.
+  await forget(r);api.fail.insert=['error'];assert.match(await reject(r),/could not be recorded which picture/);await act(m,PUB,[AGREE],LIVE);await forget(m);api.fail.insert=['error'];await act(m,DOWN,'Not now','could not be recorded which picture');assert.equal(await shown(m.c),'hidden');api.fail.insert=[];
+  // One visit, two campaigns: a "No" is asked for in each.
+  {const v=stage+' visit',v1=await ready(name('visit one'),v,'No'),v2=await ready(name('visit two'),v,'No');await api.sql(`set session_replication_role=replica;update rose_exec_assets set source_note=replace(source_note,'[No child is shown.]','') where campaign_id in ('${v1.c}','${v2.c}')`);
+   const p=await open('executive.html');for(const [x,answer,text,n] of [[v1,'No','Campaign approved',[1,0]],[v1,'No','Campaign approved',[0,0]],[v2,OWN,'Not approved: no parent agreed',[1,1]]]){const b=await opened(p,x.name);await say(p,answer,'Not now');await go(p,b,'Approve campaign',text);assert.deepEqual(await asked(p),n,'a No was reused for another campaign, or asked for twice')}await p.context().close()}
+  // Many newer "No" lines hide neither an older child answer nor an older take-down.
+  const k=stage+' many',x=await ready(name('many A'),k,OWN),y=await ready(name('many B'),k,OWN);await review(x,[AGREE]);await review(y,[AGREE]);await act(y,PUB,'Not now',LIVE);await act(y,DOWN,'Not now',GONE);
+  const h=/checksum ([0-9a-f]{64})/.exec((await log(x.c))[0])[1],none=await campaign(name('many none'));await api.sql(`insert into rose_exec_events(campaign_id,event,detail) select '${none}','artwork_child_answer','[No child is shown.] Answered by an administrator. File with checksum ${h}.' from generate_series(1,1100)`);
+  assert.deepEqual(await act(x,PUB,'Not now',STOP),[0,1],'an older take-down was pushed out');const z=await ready(name('many C'),k,'No');assert.deepEqual(z.n,[0,0]);assert((await last(z.c)).source_note.includes(LINE[OWN]),'an older child answer was pushed out');
+  pass(stage+': rejecting a campaign that was never approved, campaigns without a line, a failed record, two campaigns in one visit and 1100 newer "No" lines')};
+ await several('without');await forgotten('early',true);
  // ---- Everything installed. ----
  for(const f of ['executive_artwork_people','private_image_intake','private_image_library'])await owner(f);api.types.clear();await page.context().close();page=await open('executive-creative.html');await choose(page,c0);
  for(const library of ['installed','marked child'])await matrix(page,c0,library);
  await page.route('**/rpc/rose_private_image_lookup',r=>setTimeout(()=>r.fulfill({json:[]}).catch(()=>{}),900));await page.evaluate(()=>{const real=window.setTimeout;window.setTimeout=(f,ms,...a)=>real(f,ms===20000?250:ms,...a)});await matrix(page,c0,'slow');await page.context().close();
- await several('with');await run('installed',{type:'photo',said:OTHERS,both:true});const known=await run('marked',{type:'layout',marked:true});pass('with the library, also when the photo is marked "A child": the same way to the website');
+ await several('with');await forgotten('library',false);await run('installed',{type:'photo',said:OTHERS,both:true});const known=await run('marked',{type:'layout',marked:true});pass('with the library, also when the photo is marked "A child": the same way to the website');
  page=await open('executive-creative.html');await choose(page,c0);await say(page,OWN);
  {const before=await count();await save(page,'nobody marked','photo','Image stored privately','none');assert.deepEqual(await asked(page),[0,0]);await api.sql(`update rose_private_images set sha256='${sha(variant(png,'nobody two'))}' where sha256='${sha(variant(png,'QA marked layout'))}'`);await save(page,'nobody two','photo','it is recorded as “No person is shown”, but the Private Image Library says that it shows a child','none');assert.deepEqual(await count(),before.map(n=>n+1));
   await save(page,'then none','photo','Image stored privately');await correct(page);await page.check('#type-form [value=none]');await press(page,'#fix-save','someone said that this picture shows a child');

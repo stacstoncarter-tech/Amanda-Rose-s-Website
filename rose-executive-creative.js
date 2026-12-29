@@ -479,7 +479,7 @@ async function correct(a,blob){
    }
   }
  }
- if(change.people==='none'&&window.RoseReferenceCheck.shows(window.RoseReferenceCheck.answered(a,tasks)))throw Error('Not saved: someone said that this picture shows a child, so “No person is shown” cannot be right. If that answer was wrong, import the picture again.');
+ if(change.people==='none'&&window.RoseReferenceCheck.shows(window.RoseReferenceCheck.answered(a,tasks)))throw Error('Not saved: someone said that this picture shows a child, so “No person is shown” cannot be right. A “Yes” stays with the file. If it was wrong, choose another picture.');
  if(change.people==='amanda'){const child=await mayUseSaved(a,blob,{again:a.people==='none',type:change.image_type||a.image_type});change.note=clean.answer(change.note??a.source_note,child)}
  if(!Object.keys(change).length)throw Error('Nothing was changed, so nothing was saved.');
  if(change.reference||change.people==='amanda')await mayRefer(change.reference||a.reference_id,'Not saved: ');
