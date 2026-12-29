@@ -24,6 +24,7 @@ async function open(browser,name,width,state={}){
   const ok=(v,status=200)=>route.fulfill({status,contentType:'application/json',headers,body:JSON.stringify(v)}),task=(kind,status,output)=>({campaign_id:cid,kind,status,output,reason:''});
   if(method==='OPTIONS')return ok(null);
   if(p==='/auth/v1/user')return ok({id:user,email:'qa@example.com'});
+  const none=require('./executive-no-library.cjs')(new URL(req.url()));if(none)return ok(none,404);
   if(p.endsWith('/shop_admins'))return ok([{user_id:user}]);
   if(p.startsWith('/storage/v1/object/authenticated/'))return route.fulfill({status:200,contentType:'image/png',headers,body:png});
   if(p.includes('/object/list/'))return ok(fileList([...s.assets.map(a=>[a.object_path,png])]));
@@ -66,7 +67,7 @@ async function requirements(browser,width){
  assert(await button.isDisabled(),'import must need a saved likeness');
  await reference('pose');await page.locator('#references article').waitFor();assert(await button.isDisabled(),'a pose reference must not stand in for a likeness');
  t.s.assets=[];const saved=await reference('likeness');await page.waitForFunction(()=>!document.querySelector('#image-form button').disabled);
- assert.deepEqual(Object.keys(saved).sort(),['p_campaign','p_kind','p_note','p_path','p_reference']);assert.equal(saved.p_note,note);assert.match(saved.p_path,/^references\/[0-9a-f-]{36}\.png$/);
+ assert.deepEqual(Object.keys(saved).sort(),['p_campaign','p_kind','p_note','p_path','p_reference']);assert.equal(saved.p_note,note+' [No child is shown.]');assert.match(saved.p_path,/^references\/[0-9a-f-]{36}\.png$/);
  const upload=t.writes.filter(w=>w.path.startsWith('/storage/'));assert.equal(upload.length,2);assert(upload[1].body.equals(png),'the chosen file is stored unchanged');assert(!t.sent.join('\n').includes('private-file-name'),'the file name must not be sent');
  await page.check('#people [value=amanda]');await page.selectOption('#likeness',{index:1});await page.locator('#image-file').setInputFiles({...file('art.png'),buffer:variant(png,'artwork')});await page.locator('#image-note').fill(note);await page.check('#image-type [value=photo]');
  const imported=await t.saves(()=>button.click(),'/rose_exec_register_asset');assert.equal(imported.p_reference,t.s.assets[0].id);assert.equal(imported.p_kind,'campaign_image');
@@ -79,6 +80,7 @@ async function creative(browser,width){
  await page.locator('#artwork button').click();await page.locator('#attach-form').waitFor();
  for(const [kind,link] of Object.entries(links)){
   const text='Synthetic note with '+link+' in it';
+  await page.check('#people [value=amanda]');
   await page.locator('#reference-file').setInputFiles(file('a.png'));await page.locator('#reference-note').fill(text);await page.locator('#reference-confirm').check();await t.refused('reference source note',kind,()=>page.locator('#reference-form button').click());
   if(!await page.locator('#attach-form').isVisible()){await page.locator('#artwork button').first().click();await page.locator('#attach-form').waitFor()}
   await page.locator('#image-evidence').fill(text);await page.locator('#image-confirm').check();await t.refused('image review evidence',kind,()=>page.locator('#attach-form button').click());
@@ -104,7 +106,7 @@ async function command(browser,width){
   await page.locator('#search').fill('');await page.waitForTimeout(300);
  }
  if(process.env.SHOT_DIR){await fill('See '+album);await form.getByRole('button',{name:'Reject'}).click();await page.waitForFunction(()=>/Remove the/.test(document.querySelector('#status').textContent));await page.screenshot({path:path.join(process.env.SHOT_DIR,'links-executive-'+width+'.png')})}
- await fill(note);await t.saves(()=>form.getByRole('button',{name:'Approve campaign'}).click(),'/rose_exec_review_campaign').then(b=>assert.deepEqual(b,{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,image_type:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note}));
+ await fill(note);await t.saves(()=>form.getByRole('button',{name:'Approve campaign'}).click(),'/rose_exec_review_campaign').then(b=>assert.deepEqual(b,{p_campaign:cid,p_fingerprint:fp,p_decision:'approved',p_checks:{product_accuracy:true,authorized_likeness:true,image_type:true,claims_and_disclosure:true,affiliate_attribution:true},p_evidence:note+' [No child is shown.]'}));
  await t.clean();console.log('DONE '+width+'px Command Center: specialist title and mission, both review decisions, product search');
 }
 // Links that were saved before this check, or directly in the database.

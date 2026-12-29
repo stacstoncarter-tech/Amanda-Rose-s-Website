@@ -29,9 +29,10 @@ const pass=text=>console.log('PASS '+width+'px '+text);
  await page.context().close();page=await link('QA Boots');
  assert.equal(await page.locator('#campaign').inputValue(),boots);assert(!page.url().includes('#'));assert.match(await page.locator('#clean-now').innerText(),/your answers are kept, and this picture stays saved/);assert.equal(await page.locator('#attach-form').isVisible(),false);await shot(page,'clean-copy');
  const second=await open('executive-creative.html','two');await second.selectOption('#campaign',boots);await view(second);
+ for(const [a,t] of [['Not now','was not answered'],['Yes','a child cannot be used']]){await page.evaluate(a=>{window.childAnswer=a},a);await press(page,'#clean-make',t)}await page.evaluate(()=>{window.childAnswer='No child'});assert.equal(await rows(boots),1);assert(!api.log.some(x=>x.startsWith('POST /storage/v1/object/rose-executive-assets/campaigns')));
  api.fail.POST=['lost'];api.fail.rose_exec_register_asset=['lost'];await press(page,'#clean-make','Clean copy saved. Next: compare it');assert.equal(await rows(boots),2);await shot(page,'clean-ready');
  const copy=await latest(boots);nothingHidden(bytes(copy),'copy');assert.deepEqual([copy.image_type,copy.reference_id,copy.source_revision],['photo',ref,saved.source_revision]);
- assert.equal(copy.source_note,NOTE+' [Clean copy of '+saved.id.slice(0,8)+'. Removed: camera or location details, editing details.]');assert(bytes(copy).equals(await jpeg('boots')),'the picture data is untouched');
+ assert.equal(copy.source_note,NOTE+' [No child is shown.] [Clean copy of '+saved.id.slice(0,8)+'. Removed: camera or location details, editing details.]');assert(bytes(copy).equals(await jpeg('boots')),'the picture data is untouched');
  assert(bytes(saved).equals(kept));assert.deepEqual(await row(`select * from rose_exec_assets where id='${saved.id}'`),saved,'the earlier record is unchanged');
  // The second administrator still sees the old state: the same copy is opened, no other one is made.
  await press(second,'#clean-make','This is the clean copy');assert.equal(await rows(boots),2);await second.context().close();
@@ -51,7 +52,7 @@ const pass=text=>console.log('PASS '+width+'px '+text);
  await page.goto(base+'executive-creative.html');await page.locator('#references article').waitFor();
  // Straight from a phone, sideways, with location: chosen, saved, attached.
  const mug=await campaign('QA Mug'),raw=await phone('mug',6,f.icc(),f.seg(0xE2,f.ascii('MPF\0x')));await choose(page,mug);
- const put=async(b,people,type,name)=>{await page.setInputFiles('#image-file',file(b,name));await page.check(`#people [value=${people}]`);if(people==='amanda')await pickRef(page,'#likeness','likeness one');if(type)await page.check('#image-type [value='+type+']');await page.fill('#image-note',NOTE)};
+ const put=async(b,people,type,name)=>{await page.setInputFiles('#image-file',file(b,name));await page.check(`#people [value=${people}]`);if(people==='amanda')if(people==='amanda')await pickRef(page,'#likeness','likeness one');if(type)await page.check('#image-type [value='+type+']');await page.fill('#image-note',NOTE)};
  await put(Buffer.concat([raw,await jpeg('mug')]),'none','photo');await page.locator('#file-note',{hasText:'Ready.'}).waitFor();assert.match(await page.locator('#file-note').innerText(),/Hidden details such as location or editing data are left out.*Your own file is not changed/);assert(!/EXIF|IPTC|XMP|C2PA|metadata/i.test(await page.locator('main').innerText()));await shot(page,'chosen');
  await press(page,'#image-form button','Image stored privately. Next: compare it');let art=await latest(mug);nothingHidden(bytes(art),'phone picture');assert(bytes(art).includes(f.profile()));assert.match(art.source_note,/ \[Clean copy\. Removed: camera or location details, editing details, extra pictures or data\. Turned upright\.\]$/);
  assert.deepEqual(await page.evaluate(()=>[document.querySelector('#preview').naturalWidth,document.querySelector('#preview').naturalHeight]),[750,600]);await shot(page,'opened');

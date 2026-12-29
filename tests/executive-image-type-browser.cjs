@@ -29,6 +29,7 @@ async function world(width){
   if(name==='rose_exec_publication_queue')return send([gate()]);if(name==='rose_exec_release_problems')return send({files:[],next:null});
   if(name==='rose_exec_assets'){const old=noPeople(new URL(req.url()));if(old)return send(old,400)}if(name==='rose_exec_assets')return send(assetRows(b.assets,u));
   if(p.includes('/object/list/'))return send(fileList(b.files));
+  const none=require('./executive-no-library.cjs')(u);if(none)return send(none,404);
   if(name==='rose_exec_register_asset'){const r=j();let a=b.assets.find(a=>a.object_path===r.p_path);if(!a)b.assets.push(a={id:'art'+b.assets.length,kind:r.p_kind,object_path:r.p_path,campaign_id:r.p_campaign,reference_id:r.p_reference,source_revision:REV,source_note:r.p_note,image_type:null,created_at:REV});return send(a.id)}
   if(name==='rose_exec_set_image_type'){const r=j(),a=b.assets.find(a=>a.id===r.p_asset);if(!Object.hasOwn(types,r.p_type))return send({message:'Choose how the image was made'},400);if(a.image_type&&a.image_type!==r.p_type&&b.image?.asset_id===a.id){b.image=null;b.review=null}a.image_type=r.p_type;return send(r.p_type)}
   if(name==='rose_exec_attach_asset'){b.image={asset_id:j().p_asset,evidence:j().p_evidence,recorded:++b.times};return send(null)}

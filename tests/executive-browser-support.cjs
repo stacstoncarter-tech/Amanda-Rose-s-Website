@@ -13,6 +13,7 @@ async function launch(options={}){
  browser.newContext=async(...args)=>{const context=await newContext(...args);await context.route('**/rose-supabase.js',route=>route.fulfill({contentType:'text/javascript',body:config}));await context.route(url=>/(^|\.)shopmy\.us$/.test(url.hostname),route=>route.fulfill({contentType:'text/html',body:'<title>ShopMy stand-in</title>'}));await context.route(isApi,route=>{unmocked.push(route.request().method()+' '+new URL(route.request().url()).pathname);return route.abort()});return context};
  browser.newPage=async(...args)=>(await browser.newContext(...args)).newPage();
  browser.close=async()=>{await close();if(unmocked.length)throw Error('Unmocked Supabase requests: '+[...new Set(unmocked)].join(', '))};
+ const open=browser.newContext;browser.newContext=async(...args)=>{const context=await open(...args);await require('./executive-no-library.cjs').answers(context);return context};
  return browser;
 }
 // Storage's file list for references/, from [[path, bytes]], and the REST filters the pages use on asset rows.

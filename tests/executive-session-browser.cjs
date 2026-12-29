@@ -39,6 +39,7 @@ async function setup({locks=true,viewport,skew=0,life=3600}={}){
    if(name==='put'){if(b.objects.has(key))return ok({statusCode:'409',error:'Duplicate',message:'exists'},400);b.objects.set(key,{body:req.postDataBuffer(),type:req.headers()['content-type']});return ok({})}
    if(name==='delete'){if(b.assets.some(a=>a.object_path===key))return ok({message:'Object not found'},400);b.objects.delete(key);return ok({})}
    const o=b.objects.get(key);return route.fulfill({status:200,headers,contentType:o.type,body:o.body}).catch(()=>{})}
+  const none=require('./executive-no-library.cjs')(new URL(req.url()));if(none)return ok(none,404);
   if(name==='rose_exec_register_asset'){const j=body(),known=b.assets.find(a=>a.object_path===j.p_path);if(known)return ok(known.id);b.asset(j.p_kind,j.p_campaign,j.p_note,j.p_path);return ok('id')}
   if(name==='rose_exec_set_image_type'){const j=body();(b.assets.find(a=>a.id===j.p_asset)||b.assets.at(-1)).image_type=j.p_type;return ok(j.p_type)}
   if(name==='rose_exec_attach_asset'){const j=body();Object.assign(b.tasks.find(t=>t.campaign_id===j.p_campaign&&t.kind==='image'),{status:'done',output:{asset_id:j.p_asset,evidence:j.p_evidence}});return ok(null)}
@@ -222,7 +223,7 @@ for(const width of [390,1440]){
  });
  check('Executive '+width+'px: the typed review survives a renewal, and is recorded by that administrator',at,async b=>{
   const page=await executive(b);for(const event of ['woken','notified']){const seen=page.waitForResponse(r=>r.url().includes('/shop_admins'));const r=await unseen(page,session(b,'one'),event,false,card+'textarea');assert.deepEqual([r.open,r.typed],[true,TYPED]);await seen}
-  assert.equal(await page.inputValue(card+'textarea'),TYPED);await approve(page).click();await says(page,'Campaign approved');assert.deepEqual(b.reviews.map(r=>[r.uid,r.p_decision,r.p_evidence]),[['one','approved',TYPED]]);
+  assert.equal(await page.inputValue(card+'textarea'),TYPED);await approve(page).click();await says(page,'Campaign approved');assert.deepEqual(b.reviews.map(r=>[r.uid,r.p_decision,r.p_evidence]),[['one','approved',TYPED+' [No child is shown.]']]);
  });
  check('Executive '+width+'px: an outage hides the page but the same administrator keeps the typed review',at,async b=>{
   const page=await executive(b);b.fault.user=503;await approve(page).click();await says(page,'session was kept');assert(!await page.locator('#workspace').isVisible());b.fault={};
