@@ -23,8 +23,9 @@ const THEIRS='A parent or guardian of every other child in this photo gave writt
  const proven=(text,a,type='photo',said=OWN,both=false)=>{for(const t of [LINE[said],GIVEN,sha(bytes(a)),said===OWN?OURS:THEIRS,...(type==='layout'?[' The photo was only cropped or had text added.']:[]),...(said===OWN?[]:['Where it is kept: “'+WHERE+'”',both?'Our own child is in it too, and a parent agrees to the same use.':'None of our own children is in it.'])])assert(text.includes(t),t+' is missing in '+text)};
  // Everything a visitor's browser receives for this product, and what a visitor can ask for directly.
  const visitor=async(c,type)=>{const id=await api.sql(`select product_id from rose_exec_campaigns where id='${c}'`),v=await api.context(browser,{who:'nobody',viewport:{width,height:844}}),p=await v.newPage(),got=[];await v.clearCookies();await v.addInitScript(()=>localStorage.clear());
-  p.on('response',r=>{if(!r.url().startsWith(base))got.push(r.text().catch(()=>'').then(t=>r.url()+' '+t))});for(let n=1;;n++){await p.goto(base+'product.html?id='+id);// On a busy computer the shop may give up waiting and show the ordinary page.
-   if(await p.locator('.map-campaign img').first().waitFor({timeout:8000}).then(()=>true,()=>false))break;assert(n<3,'the campaign is not shown to a visitor: '+await p.locator('body').innerText())}
+  p.on('response',r=>{if(!r.url().startsWith(base))got.push(r.text().catch(()=>'').then(t=>r.url()+' '+t))});await p.goto(base+'product.html?id='+id);
+  // The finished campaign picture, not the space kept for it.
+  await p.locator('.map-campaign:not(.is-loading) img').waitFor();assert((await p.locator('.map-campaign img').getAttribute('src')).includes('/public/rose-campaign-public/'));
   await p.waitForLoadState('networkidle');got.push(await p.content(),await p.locator('body').innerText());
   const all=(await Promise.all(got)).join('\n');assert(got.length>3);assert.match(all,/rose_public_campaign/);assert.doesNotMatch(all.replace(/<script[^]*?<\/script>/g,''),/\bchild|parent agrees|a parent|guardian|permission|signed form|Shows a|artwork_child/i);await v.close();
   assert.deepEqual(Object.keys(JSON.parse(await api.as(null,`select public.rose_public_campaign('${id}')`))).sort(),['artwork','image_type','shop_url']);
