@@ -19,13 +19,31 @@ HEIC: a preview needs a browser that can open the photo, which is Safari. Elsewh
 
 A person marks who is in the photo: Amanda alone, other people, a child, or unsure. Nothing is guessed. Only "Amanda alone" with written permission can become a reference, for a likeness or a pose, and the database checks this again when saving. Marking "Amanda alone" a photo that was ever marked a child or other people needs an extra confirmation. Every change of this mark is recorded with the account and time.
 
-Campaign artwork and image services: a photo that shows, or may show, a child must never be used. `rose_private_image_lookup` answers this for a checksum as `people_ok`, which is true only for "Amanda alone". Unmarked, unsure and deleted photos count as "may show a child". Callers must refuse unless it is true.
+Image services: a photo that shows, or may show, a child must never be sent to one. `rose_private_image_lookup` answers this for a checksum as `people_ok`, which is true only for "Amanda alone". Unmarked, unsure and deleted photos count as "may show a child". Callers must refuse unless it is true. They must also refuse any picture whose note, evidence or activity log contains `[Shows a child:`.
+
+Campaign artwork: the same rule, with one exception for real photos and a confirmed permission. See "Children in a campaign".
 
 One shared check, `mayUse` in `rose-executive-reference.js`, stands in every way a picture becomes a reference or artwork:
 
-1. The library is asked by the checksum of the exact file. A photo it knows passes only when `people_ok` is true, whatever a person answers.
-2. For any other picture a person sees that picture and answers "Does it show, or might it show, a child?". "Yes", "Not sure" and no answer refuse it. "No child" is recorded as `[No child is shown.]` in the note or evidence of that record. An answer given at approving or publishing goes into the activity log (`artwork_child_answer`) with the checksum of the file, and counts for exactly that file; the approval stays valid. So each picture is asked about once.
+1. The library is asked by the checksum of the exact file. A photo it knows passes only when `people_ok` is true, whatever a person answers. Artwork whose photo is marked "A child" and not set aside goes on to the question; "No" is then refused.
+2. For any other picture a person sees that picture and answers "Does this picture show a child?" with "No", "Yes, only our own", "Yes, other children too" or "Not sure". "Not sure" and no answer refuse it. The others are recorded as `[No child is shown.]`, `[Shows a child: our own.]` or `[Shows a child: others too.]` in the note or evidence of that record. An answer given at approving or publishing goes into the activity log (`artwork_child_answer`) with the checksum of the file, and counts for exactly that file; the approval stays valid. So each picture is asked about once.
 3. Artwork marked "No person is shown" is not asked about. The library is still asked.
+
+### Children in a campaign
+
+Allowed only as campaign artwork, only as a real photo or a layout that was only cropped or had text added, and only together with Amanda. Never as a likeness or pose reference, never made or changed with AI, and never sent to an image service.
+
+- When the picture is approved for a campaign, the permission is asked for, with the picture and the text that visitors will read. Without it there is no approval. Publishing asks if it is missing.
+- **Only our own children:** a parent agrees that the photo becomes public on the website and may be used in posts with a shopping link.
+- **Other children too:** a parent or guardian of every other child gave written permission for exactly this use, and one line says where that permission is kept. Never write the name of a child there. The page points at words that look like a name and refuses links, but cannot recognise every name. A second question asks whether our own child is in it too; then a parent has to agree as well.
+- Both also state that the photo shows no school name, address or other detail that tells where a child is, and that the text names no child.
+- It counts for exactly one file, by checksum. A changed file asks again.
+- Recorded in the evidence of the review and in the activity log (`artwork_child_answer`): `[Permission to publish confirmed.]` with the answer, the account, the time, the checksum, the wording and the place. Only administrators can read these. The page cannot know whether someone is a parent or whether the paper exists; it records who said so.
+- **A permission is withdrawn:** press "Take down" on every campaign with this photo. That ends the confirmation for this file everywhere, so it cannot be published again without a new one. A second campaign that is still live stays live until it is taken down too. Posts on other sites have to be deleted there, and copies that others made cannot be taken back.
+- The public file is named by a random-looking code, never by the name of the chosen file.
+- Children **without** Amanda cannot be saved yet: the database can only record "no person" or "Amanda is shown", and neither would be true. It needs a small database change.
+
+### Where it is checked
 
 | Way in | Library | Question |
 | --- | --- | --- |
@@ -82,7 +100,7 @@ Merge and deploy as usual. No database step. Until step 2:
 - Creative Production and Executive Command Center work as before and ask the question about a child. They need nothing else.
 - `image-library.html` and `bulk-upload.html` open after sign-in, but show "Could not find the function public.rose_private_image_browse…" or "…rose_private_image_usage()… in the schema cache", with empty lists. Nothing can be uploaded. No other page links to them.
 
-**Check that leaves nothing behind.** Sign in to Creative Production, open a campaign, fill in "Import campaign artwork" with a made-up picture and "Amanda is shown", press "Save artwork", and answer "Yes". The question must appear once, and the page must say "a picture that shows, or might show, a child cannot be used". Nothing is uploaded or recorded. It needs a saved likeness reference; if there is none, skip the check and say so in the report.
+**Check that leaves nothing behind.** Sign in to Creative Production, open a campaign, fill in "Import campaign artwork" with a made-up picture and "Amanda is shown", press "Save artwork", and answer "Not sure". The question must appear once, and the page must say "a picture cannot be used while you are not sure whether it shows a child". Nothing is uploaded or recorded. It needs a saved likeness reference; if there is none, skip the check and say so in the report.
 
 **Saving a test picture is optional** and needs the owner's separate approval, because it leaves a private record and a private file that no page can delete. See "A saved test picture" below.
 

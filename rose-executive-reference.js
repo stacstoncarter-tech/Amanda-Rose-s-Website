@@ -124,51 +124,112 @@ async function decide(matches,blob,{name,hide,until=()=>true}){
 }
 const describe=a=>'“'+own(a.source_note).slice(0,60)+'”, saved '+new Date(a.created_at).toLocaleString();
 // ---- Children. The one check for every way in which a picture becomes a reference or artwork, or goes on to the website. ----
-// The Private Image Library decides about a picture it knows: only "Amanda alone" passes. About any other picture a person
-// is asked, unless nobody is shown (person: false) or it was answered before (answered). No answer counts as "a child".
-const CHILD='A picture that shows, or might show, a child cannot be used.',NO_CHILD='[No child is shown.]',ANSWER='artwork_child_answer',waitMs=20000;
+// A person says whether a child is shown, unless nobody is shown (person: false), the library says "Amanda alone", or it was
+// answered before. "Not sure" and no answer refuse. A child may be shown only in artwork that is a real photo, or a layout
+// that was only cropped or had text added, and it only goes public after someone confirmed the permission for exactly this
+// file. Never as a reference, and never in a picture that was made or changed with AI.
+// '[Shows a child:' in the note, evidence or log of a picture means: never send it to an image service.
+// AGREED with the checksum of a file means: the permission was confirmed for that file, until a campaign with it is taken down.
+const NO_CHILD='[No child is shown.]',OWN_CHILD='[Shows a child: our own.]',OTHERS='[Shows a child: others too.]',AGREED='[Permission to publish confirmed.]',ANSWER='artwork_child_answer',DOWN='website_taken_down',waitMs=20000;
+const PLACE=' It shows no school name, address or other detail that tells where a child is, and the text with it names no child.',crop=type=>type==='layout'?' The photo was only cropped or had text added.':'';
+const wording={
+ own:type=>'The only children in this photo are our own, and a parent agrees: it becomes public on the website and may be used in posts with a shopping link.'+PLACE+crop(type),
+ others:type=>'A parent or guardian of every other child in this photo gave written permission for exactly this use: it is public on the website and in posts, next to shopping links that can earn money.'+PLACE+crop(type),
+ both:()=>'Our own child is in it too, and a parent agrees to the same use.',none:()=>'None of our own children is in it.'};
 // Answers of this visit, by the checksum of the exact file, so that a retry does not ask again.
-const sure=new Set(),clearAnswer=()=>sure.clear();
+const sure=new Map(),clearAnswer=()=>sure.clear();
 const sha=async file=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
-const says=text=>String(text||'').includes(NO_CHILD);
+// 'others', 'own', 'no' or ''. When more than one was ever said, the one that asks for more counts.
+const LINES={others:OTHERS,own:OWN_CHILD,no:NO_CHILD},says=text=>Object.keys(LINES).find(k=>String(text||'').includes(LINES[k]))||'';
+const proves=(text,hash,said)=>[LINES[said],AGREED,hash].every(t=>text.includes(t));
 // The answer is kept in the picture's own note, or in the record of attaching it.
-const answered=(a,tasks)=>says(window.RoseImagePrepare.added(a.source_note))||tasks.some(t=>t.kind==='image'&&t.output?.asset_id===a.id&&says(t.output.evidence));
-function askChild(file){
+const answered=(a,tasks)=>says([window.RoseImagePrepare.added(a.source_note),...tasks.filter(t=>t.kind==='image'&&t.output?.asset_id===a.id).map(t=>t.output.evidence)].join(' '));
+// Shows the picture with a text and some buttons. Answers with the value of the button, or '' when it was closed. field: one
+// line to fill in; then the answer is that text, and check(text) may refuse it with a message.
+function askAbout(file,{name,title:words,parts,choices,field}){
  return new Promise((done,fail)=>{
-  const make=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n},box=make('dialog','','compare child');let answer='';
+  const make=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n},box=make('dialog','','compare child-box '+name);let answer='';
   if(!box.showModal){fail(Error('This browser cannot show the question. Update it, then try again.'));return}
-  const title=make('h2','Does it show, or might it show, a child?'),img=make('img'),warning=make('p','Loading the picture…','note'),actions=make('div','','actions'),url=URL.createObjectURL(file);
-  title.id='child-title';title.tabIndex=-1;box.setAttribute('aria-labelledby',title.id);img.alt='The picture you are asked about';img.src=url;
-  const button=(text,value,cls)=>{const b=make('button',text,cls);b.type='button';b.disabled=!!value;b.onclick=()=>{answer=value;box.close()};actions.append(b);return b},choices=[button('No child','no'),button('Yes','yes'),button('Not sure','unsure')];button('Not now','','secondary');
-  box.append(title,img,make('p','A child in the background, in a mirror or on a photo also counts.'),warning,actions);
+  const title=make('h2',words),img=make('img'),warning=make('p','Loading the picture…','note'),actions=make('div','','actions'),url=URL.createObjectURL(file);
+  title.id='child-title';title.tabIndex=-1;box.setAttribute('aria-labelledby',title.id);img.alt='The picture you are asked about';img.src=url;warning.setAttribute('role','status');
+  let input=null;const label=field?make('label',field.label):null;if(field){input=make('input');input.type='text';input.maxLength=200;input.autocomplete='off';input.placeholder=field.example;label.append(input)}
+  const button=(text,value,cls)=>{const b=make('button',text,cls);b.type='button';b.disabled=!!value;b.onclick=()=>{if(value&&field){const problem=field.check(input.value.trim());if(problem){warning.textContent=problem;input.focus();return}}answer=value&&field?input.value.trim():value;box.close()};actions.append(b);return b},buttons=choices.map(([text,value])=>button(text,value));button('Not now','','secondary');
+  box.append(title,img,...parts.map(([text,cls])=>make('p',text,cls)),...(field?[label,make('p',field.hint,'muted')]:[]),warning,actions);
   box.onclose=()=>{close=null;URL.revokeObjectURL(url);box.remove();done(answer)};close=()=>{answer='';box.close()};
   document.body.append(box);box.showModal();title.focus();
-  img.decode().catch(e=>{if(!img.complete||!img.naturalWidth)throw e}).then(()=>{warning.textContent='';for(const b of choices)b.disabled=false},()=>{warning.textContent='The picture could not be shown, so no answer is possible now.'});
+  img.decode().catch(e=>{if(!img.complete||!img.naturalWidth)throw e}).then(()=>{warning.textContent='';for(const b of buttons)b.disabled=false},()=>{warning.textContent='The picture could not be shown, so no answer is possible now.'});
  });
 }
+const askChild=file=>askAbout(file,{name:'child',title:'Does this picture show a child?',parts:[['A child in the background, in a mirror or on a photo also counts.']],choices:[['No','no'],['Yes, only our own','own'],['Yes, other children too','others'],['Not sure','unsure']]});
+// A name cannot be recognised for certain. These only point at words that look like one; the person decides.
+const naming=/\b(?:[Nn]amed|[Cc]alled|[Ss]ons?|[Dd]aughters?|(?:[Mm]y|[Oo]ur|[Hh]er|Amanda['’]s)\s+(?:little\s+|baby\s+)?(?:child|children|kids?|baby|boys?|girls?|toddler|one)),?\s+(\p{Lu}\p{Ll}+)/u;
+const common=/^(?:January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Christmas|Easter|Google|Drive|Dropbox|Gmail|Word|Amanda|Rose)$/;
+// In the line about where the permission is kept: a capitalised word that does not begin it, or one with 's.
+const nameIn=(text,place=false)=>naming.exec(String(text||''))?.[1]||(place?[...text.matchAll(/(?<![\p{L}\p{N}])(\p{Lu}\p{Ll}+)(['’]s)?(?![\p{L}])/gu)].find(m=>!common.test(m[1])&&(m[2]||m.index>0&&!/[.!?]\s*$/.test(text.slice(0,m.index))))?.[1]||'':'');
+const visitors=text=>{const name=nameIn(text);return [...(text?[['Visitors will read: '+text]]:[]),...(name?[['Check this text: “'+name+'” might be the name of a child. If it is, press “Not now” and correct the product in Shop Manager first.','warn']]:[])]};
+const askParent=(file,type,publicText)=>askAbout(file,{name:'agree',title:'Does a parent agree?',parts:[[wording.own(type)],...visitors(publicText)],choices:[['Yes, a parent agrees','yes']]});
+const askBoth=file=>askAbout(file,{name:'agree both',title:'Is our own child in it too?',parts:[['If so, a parent has to agree as well: it becomes public on the website and may be used in posts with a shopping link.']],choices:[['Yes, and a parent agrees','both'],['No, only other children','none']]});
+function askOthers(file,type,publicText){
+ let shown='';const check=text=>{
+  if((text.match(/[\p{L}\p{N}]/gu)||[]).length<8)return 'Write where the written permission is kept.';
+  if(window.RoseAlbumLinks?.has(text)||/https?:|www\./i.test(text))return 'Do not put a link here. Describe the place in words.';
+  if(/[[\]]/.test(text))return 'Do not use [ or ] here.';
+  const name=nameIn(text,true);if(name&&shown!==text){shown=text;return '“'+name+'” looks like a name. Do not write the name of a child here. If it is not one, press the button again.'}
+  return ''};
+ return askAbout(file,{name:'agree others',title:'Is there written permission for every other child?',parts:[[wording.others(type)],...visitors(publicText)],field:{label:'Where is the written permission kept?',example:'signed form in our folder, 3 January',hint:'Only administrators see this. Do not write the name of a child; this page cannot recognise every name.',check},choices:[['Yes, we have it for every child','yes']]});
+}
 // files: the picture that is used, then other copies of it, such as the chosen file before cleaning. send(name,body) calls
-// one database function and fails with its status and code. direct: a new reference; a photo of the library becomes one only
-// there, with its permission. bad(reason) makes the error; kept ends the sentence "could not be checked, so …".
-// log(path,method,body): one request to the activity log, for answers that have no other record. They are kept there with the
-// checksum of the file, and found again.
-// True when a person or the library said that no child is shown.
-async function mayUse(files,{send,person=true,answered=false,direct=false,log,campaign,bad=Error,kept='nothing was changed.'}){
- const mine=round,running=()=>{if(mine!==round)throw Error('Stopped')},hashes=[...new Set(await Promise.all(files.map(sha)))];
- const known=await library(hashes,{send,direct,bad,kept});
- if(known.length)return person;
- if(!person)return false;
- if(answered)return true;
- if(!sure.has(hashes[0])){
-  // An unreadable log only means that the question is asked.
-  const rows=log?await timed(log('rose_exec_events?select=detail&event=eq.'+ANSWER+'&detail=like.*'+hashes[0]+'*&limit=1','GET')).catch(e=>{running();if(e.stopped)throw e;return null}):null;running();
-  if(Array.isArray(rows)&&rows.some(r=>says(r?.detail)&&r.detail.includes(hashes[0])))return true;
-  const answer=await askChild(files[0]);running();
-  if(!answer)throw bad('the question whether it shows a child was not answered, so '+kept);
-  if(answer!=='no')throw bad(CHILD[0].toLowerCase()+CHILD.slice(1)+' Choose another picture.');
-  sure.add(hashes[0]);
+// one database function and fails with its status and code. use: 'artwork', 'reference' (saved already), or 'direct', a new
+// reference; a photo of the library becomes one only there, with its permission. type, note: how artwork was made, and its
+// note. answer: what was answered before (answered). account: who is signed in. publicText: set when the picture is approved
+// or published, and only then the permission is asked for. bad(reason) makes the error; kept ends the sentence "could not be
+// checked, so …". log(path,method,body): one request to the activity log.
+// Returns the line to keep with the picture: '', one of LINES, or the whole record of the permission.
+async function mayUse(files,{send,person=true,answer='',use='artwork',type,note='',publicText,account='',log,campaign,bad=Error,kept='nothing was changed.'}){
+ const mine=round,running=()=>{if(mine!==round)throw Error('Stopped')},hashes=[...new Set(await Promise.all(files.map(sha)))],[hash]=hashes,artwork=use==='artwork',child=a=>a==='own'||a==='others';
+ const known=await library(hashes,{send,direct:use==='direct',children:artwork,bad,kept}),marked=known.some(r=>r.people_ok!==true);
+ if(!person&&(marked||child(answer)))throw bad('it is recorded as “No person is shown”, but '+(marked?'the Private Image Library says that it shows a child.':'someone said that it shows a child.')+' Correct who is shown.');
+ if(known.length&&!marked&&!child(answer))return person?NO_CHILD:'';
+ if(!person)return '';
+ const record=async detail=>{if(campaign)await timed(log('rose_exec_events','POST',{campaign_id:campaign,event:ANSWER,detail})).catch(e=>{running();if(e.stopped)throw e;throw bad('your answer about a child could not be recorded, so '+kept+' Try again.')});running()};
+ // The newest answers for exactly this file. An unreadable log only means that the question is asked.
+ const events=async query=>{const r=log?await timed(log('rose_exec_events?'+query,'GET')).catch(e=>{running();if(e.stopped)throw e;return null}):null;running();return Array.isArray(r)?r:null};
+ let rows=null;const logged=async()=>rows??=((await events('select=detail,created_at,campaign_id&event=eq.'+ANSWER+'&detail=like.*'+hash+'*&order=created_at.desc,id&limit=50'))||[]).filter(r=>String(r?.detail||'').includes(hash));
+ // The library's "A child" outweighs an earlier "No".
+ const counts=a=>child(a)||a==='no'&&!marked?a:'';
+ let said=counts(answer)||counts(sure.get(hash))||counts(says((await logged())[0]?.detail)),asked=false;
+ if(!said){
+  said=await askChild(files[0]);running();asked=true;
+  if(!said)throw bad('the question whether it shows a child was not answered, so '+kept+' Press the button again and choose an answer.');
+  if(said==='unsure')throw bad('a picture cannot be used while you are not sure whether it shows a child. Look closely or ask someone who knows, or choose another picture.');
+  if(said==='no'&&marked)throw bad('you answered “No”, but the Private Image Library says that it shows a child. If the library is wrong, correct it there first.');
+  sure.set(hash,said);
  }
- if(campaign)await timed(log('rose_exec_events','POST',{campaign_id:campaign,event:ANSWER,detail:NO_CHILD+' Answered by an administrator for the file with checksum '+hashes[0]+'.'})).catch(e=>{running();if(e.stopped)throw e;throw bad('your answer about a child could not be recorded, so '+kept+' Try again.')});
- running();return true;
+ if(said==='no'){
+  // An answer that is only in this visit still has to be kept.
+  if(asked||campaign&&!answer&&!(await logged()).length)await record(NO_CHILD+' Answered by an administrator for the file with checksum '+hash+'.');
+  return NO_CHILD;
+ }
+ if(!artwork)throw bad('a picture that shows a child cannot be a reference. Choose another picture.');
+ const {saysAI,declaresAI}=window.RoseImagePrepare;let ai=type==='ai'||saysAI(note);
+ for(const f of files)ai||=await declaresAI(new Uint8Array(await f.arrayBuffer())).catch(()=>false);running();
+ if(ai)throw bad('a picture of a child must not be made or changed with AI. Choose a real photo.');
+ if(!['photo','layout'].includes(type))throw bad('it shows a child, so record first how the picture was made. Only a real photo, or a layout made from one, can be used.');
+ if(publicText===undefined)return LINES[said];
+ // Taking down a campaign that used this file ends the permission. If that cannot be read, the question is asked.
+ const given=(await logged()).filter(r=>proves(r.detail,hash,said));
+ if(given.length){
+  const uses=[...new Set([campaign,...rows.map(r=>r.campaign_id)].filter(Boolean))],down=await events('select=created_at&event=eq.'+DOWN+'&campaign_id=in.('+uses.join(',')+')&order=created_at.desc,id&limit=1');
+  if(down&&(!down.length||Date.parse(given[0].created_at)>Date.parse(down[0].created_at)))return given[0].detail;
+ }
+ const no=words=>{running();throw bad(words+', so '+kept)};let text;
+ if(said==='own'){if(await askParent(files[0],type,publicText)!=='yes')no('no parent agreed that this photo of your child becomes public');text='“'+wording.own(type)+'”'}
+ else{
+  const where=await askOthers(files[0],type,publicText);if(!where)no('the written permission for every other child was not confirmed');running();
+  const both=await askBoth(files[0]);if(!both)no('the question whether your own child is in it too was not answered');text='“'+wording.others(type)+'” Where it is kept: “'+where+'”. “'+wording[both]()+'”';
+ }
+ running();const detail=LINES[said]+' '+AGREED+' Account '+account+', '+new Date().toISOString().slice(0,16)+'Z, file with checksum '+hash+': '+text;
+ await record(detail);return detail;
 }
 // A saved likeness reference that is chosen for new artwork. Only the library's answer counts; nobody is asked.
 async function mayRefer(path,{read,bad,...options}){
@@ -177,8 +238,9 @@ async function mayRefer(path,{read,bad,...options}){
 }
 // Waits for an answer, but not for ever. A later answer is ignored.
 function timed(answer){let timer;return Promise.race([answer,new Promise((_,fail)=>{timer=setTimeout(()=>fail(Object.assign(Error('No answer'),{late:true})),waitMs)})]).finally(()=>clearTimeout(timer))}
-// What the library knows about these files. Fails unless it allows every one it knows.
-async function library(hashes,{send,direct=false,bad,kept}){
+// What the library knows about these files. Fails unless it allows every one it knows. children: artwork, where a photo that is
+// marked "A child" and not set aside goes on to the question about it.
+async function library(hashes,{send,direct=false,children=false,bad,kept}){
  const mine=round,running=()=>{if(mine!==round)throw Error('Stopped')},again=' Try again in a minute; if this stays, tell the person who runs the website.',unknown='the Private Image Library could not be checked, so '+kept+again;
  const known=await timed(send('rose_private_image_lookup',{p_hashes:hashes})).catch(e=>{
   running();if(e.stopped)throw e;
@@ -190,8 +252,8 @@ async function library(hashes,{send,direct=false,bad,kept}){
  running();if(!Array.isArray(known)||known.some(r=>!hashes.includes(r?.sha256)||typeof r.status!=='string'))throw bad(unknown);
  if(known.some(r=>['deleted','deleting'].includes(r.status)))throw bad('it was deleted from the Private Image Library. '+(direct?'To use it, import it there again.':'Choose another picture.'));
  if(direct&&known.length)throw bad('it is in the Private Image Library. Make it a reference there, so that its permission is recorded.');
- if(known.some(r=>r.people_ok!==true))throw bad('the Private Image Library does not say that it shows only Amanda, so it might show a child or someone else. Choose another picture. If it shows only Amanda, mark it that way in the library first.');
+ if(known.some(r=>r.people_ok!==true&&!(children&&r.subject==='child'&&['pending','accepted'].includes(r.status))))throw bad('the Private Image Library does not say that it shows only Amanda, so it might show a child or someone else. Choose another picture. If it shows only Amanda, mark it that way in the library first.'+(children?' If it shows a child, mark it “A child” there.':''));
  return known;
 }
-window.RoseReferenceCheck=Object.freeze({matches,savedAI,decide,forget,mayUse,mayRefer,answered,says,clearAnswer,NO_CHILD});
+window.RoseReferenceCheck=Object.freeze({matches,savedAI,decide,forget,mayUse,mayRefer,answered,says,clearAnswer,NO_CHILD,shows:a=>['own','others'].includes(a)});
 })();
