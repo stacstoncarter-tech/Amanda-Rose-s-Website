@@ -19,6 +19,7 @@ async function admin(browser,width,s,who){
   if(method==='OPTIONS')return ok(null);assert.equal(req.headers().authorization,'Bearer '+who);
   if(p==='/auth/v1/user')return ok({id:who,email:who+'@example.com'});
   if(p.endsWith('/shop_admins'))return ok([{user_id:who}]);
+  if(p.endsWith('/rose_exec_events'))return s.log==='offline'?route.abort('failed'):ok([]);
   if(p.endsWith('/rose_exec_reviews'))return ok([]);
   if(p.endsWith('/rose_exec_campaigns'))return ok([first,second].map((id,i)=>({id,product:{name:'QA product '+(i+1),url:'https://example.com/'+i,source_updated_at:s.revision[id]},status:'blocked'})));
   if(p.endsWith('/rose_exec_tasks'))return ok([first,second].flatMap(id=>['creative','image'].map(kind=>({campaign_id:id,kind,status:'blocked',reason:''}))));
@@ -109,7 +110,7 @@ async function admin(browser,width,s,who){
     const attached=s.attached.length,attach=async text=>{await p.locator('#image-confirm').check();await press('#attach-form button',text)};await p.locator('#attach-form').waitFor();s.library=null;
     s.assets.at(-1).source_note='Synthetic artwork saved before the question';await one.open();await answer('Not sure');await p.selectOption('#campaign',second);await p.locator('#artwork article',{hasText:'saved before the question'}).getByRole('button').click();await p.locator('#attach-form').waitFor();await asked();
     await attach('while you are not sure');assert.equal(await asked(),1);await answer('Not now');await attach('was not answered');await answer('No');for(const [library,text] of [...says,...unclear.slice(0,2)]){s.library=library;await attach(text)}assert.equal(s.attached.length,attached);assert.equal(await asked(),1);
-    s.library=null;await attach('Reviewed image attached');assert.equal(await asked(),1);assert.match(s.evidence,/\[No child is shown\.\]$/);assert.equal(s.attached.length,attached+1);
+    s.library=null;s.log='offline';await attach('earlier answers about a child could not be read, so nothing was changed. Try again');s.log='';await attach('Reviewed image attached');assert.equal(await asked(),1);assert.match(s.evidence,/\[No child is shown\.\]$/);assert.equal(s.attached.length,attached+1);
     // The checks below count references, so those made here go.
     for(const k of s.kept())if(!before.has(k))s.objects.delete(k);s.assets=s.assets.filter(a=>before.has(a.id)||a.kind==='campaign_image');await one.open()}
    console.log('PASS '+width+'px artwork and references: a child, no answer, another file, a library record without "Amanda alone" and an unclear library answer send nothing; saved artwork is asked about when it is attached');

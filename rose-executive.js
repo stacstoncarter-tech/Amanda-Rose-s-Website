@@ -72,7 +72,7 @@ async function isReference(art,blob){
 // Artwork may have been attached before Creative Production asked about children. An answer given here goes into the activity
 // log, which changes neither the approval nor a live campaign.
 const reviewed=c=>{const r=data.gates.get(c)?.review;return r?.matches?String(r.evidence||''):''},childNoted=(c,art)=>window.RoseReferenceCheck.answered(art,data.tasks.filter(t=>t.campaign_id===c))||window.RoseReferenceCheck.says(reviewed(c));
-const hasChild=(c,art)=>window.RoseReferenceCheck.shows(childNoted(c,art||{})),withdraw='If a permission is withdrawn, take down every campaign with this photo. The same file then needs a new confirmation before it can be published again. Posts on other sites have to be deleted there.';
+const hasChild=(c,art)=>window.RoseReferenceCheck.shows(childNoted(c,art||{})),withdraw='If a permission is withdrawn, take down every campaign with this photo. The same file then needs a new confirmation before it can be published again. Rejecting a campaign also ends the confirmation. Posts on other sites have to be deleted there.';
 async function mayUse(c,art,blob,what,type=art.image_type){
  const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,person:art.people!=='none',answer:childNoted(c,art),type,note:art.source_note,publicText:data.gates.get(c)?.preview?.caption||'',account:owner,bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
 }

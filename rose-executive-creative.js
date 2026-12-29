@@ -57,7 +57,7 @@ async function request(path,method='GET',body,contentType,range){
  }catch(e){alive(mine);throw e}
  finally{clearTimeout(timer);live.signal.removeEventListener('abort',stop)}
 }
-const rest=path=>request('/rest/v1/'+path);
+const rest=(path,method='GET',body)=>request('/rest/v1/'+path,method,body&&JSON.stringify(body),body&&'application/json');
 const rpc=(name,body)=>request('/rest/v1/rpc/rose_exec_'+name,'POST',JSON.stringify(body),'application/json');
 function clearLists(){shop.clear();for(const id of ['campaign','likeness','brief','handoff','references','artwork'])$(id).replaceChildren();$('next-step').textContent=''}
 function resetForms(){for(const id of ['reference-form','image-form','affiliate-form'])$(id).reset();draftReview=null;gone=null;selected={};pendingUpload=null;leftovers=[]}
@@ -314,11 +314,11 @@ async function mayUse(files,options){const mine=epoch;try{return await window.Ro
 async function mayRefer(id,start){
  const mine=epoch,a=assets.find(x=>x.id===id),bad=reason=>Error(start+'the likeness reference '+(a?nameOf(a):'chosen for it')+' cannot be used: '+reason.replace('Choose another picture','Choose another reference'));if(!a)throw bad('it is no longer available. Refresh and choose again.');
  try{
-  await window.RoseReferenceCheck.mayRefer(a.object_path,{read:privateFile,send:(name,body)=>request('/rest/v1/rpc/'+name,'POST',JSON.stringify(body),'application/json'),bad});alive(mine);
+  await window.RoseReferenceCheck.mayRefer(a.object_path,{read:privateFile,send:(name,body)=>request('/rest/v1/rpc/'+name,'POST',JSON.stringify(body),'application/json'),log:rest,bad});alive(mine);
  }catch(e){alive(mine);throw e}
 }
 // A picture that is saved already. It is asked about once, unless nobody is shown.
-const mayUseSaved=(a,blob,{again=false,type=a.image_type}={})=>mayUse([blob],{person:a.people!=='none'||again,answer:again?'':window.RoseReferenceCheck.answered(a,tasks),use:a.kind==='campaign_image'?'artwork':'reference',type,note:a.source_note,bad:reason=>Error('Not saved: '+reason)});
+const mayUseSaved=(a,blob,{again=false,type=a.image_type}={})=>mayUse([blob],{person:a.people!=='none'||again,answer:again?'':window.RoseReferenceCheck.answered(a,tasks),use:a.kind==='campaign_image'?'artwork':'reference',type,note:a.source_note,campaign:a.campaign_id||null,bad:reason=>Error('Not saved: '+reason)});
 async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,from){
  if(!file)throw Error('Choose an image first');
  const mine=epoch,named=links.has(file.name)?'The chosen image':file.name,bad=reason=>Error('“'+named+'” was not saved: '+reason);
@@ -336,7 +336,7 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
  // A file extension or MIME alone is not proof of valid image content.
  try{if(!await isType(file))throw 0;(await createImageBitmap(file)).close()}catch{alive(mine);throw bad('the image is damaged or is not really a '+allowed[file.type].toUpperCase()+'.')}
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
- const child=await mayUse([file,original],{person:(from?.people||shown)!=='none',answer:from?window.RoseReferenceCheck.answered(from,tasks):'',use:kind==='campaign_image'?'artwork':'direct',type,note:from?.source_note,bad,kept:'nothing was uploaded. Your entries are kept.'});
+ const child=await mayUse([file,original],{person:(from?.people||shown)!=='none',answer:from?window.RoseReferenceCheck.answered(from,tasks):'',use:kind==='campaign_image'?'artwork':'direct',type,note:from?.source_note,campaign,bad,kept:'nothing was uploaded. Your entries are kept.'});
  alive(mine);
  // The private reference photo itself must never become artwork. If that cannot be ruled out, nothing is saved.
  if(kind==='campaign_image'){
