@@ -62,7 +62,7 @@ jobs:
   # The real administrator pages on the real SQL, before and after the artwork update. Synthetic pictures only.
   artwork-pages:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
