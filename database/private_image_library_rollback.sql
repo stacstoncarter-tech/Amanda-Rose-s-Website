@@ -10,6 +10,9 @@ do $$ begin
  if exists(select 1 from public.rose_private_images where status='deleting') then raise exception 'A deletion has not finished; rollback refused'; end if;
  if exists(select 1 from public.rose_private_image_copies c join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=c.path) then raise exception 'A copy for a reference was never finished; delete it on the page first'; end if;
 end $$;
+drop trigger rose_private_image_guard on public.rose_exec_assets;
+drop trigger rose_private_image_guard on public.rose_exec_tasks;
+drop function public.rose_private_image_guard(),public.rose_private_image_reference_check(uuid);
 drop function public.rose_private_image_tag(uuid[],jsonb,boolean),public.rose_private_image_browse(jsonb,integer,integer),public.rose_private_image_overview(),
  public.rose_private_image_promote(uuid,text,text),public.rose_private_image_reference_remove(uuid,text,uuid[]),public.rose_private_image_reference_uses(uuid),public.rose_private_image_delete(uuid[],boolean),
  public.rose_private_image_copy_plan(uuid,text),public.rose_private_image_reference_ready(uuid,text),public.rose_private_image_reference_link(uuid,uuid);

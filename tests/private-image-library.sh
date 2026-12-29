@@ -12,7 +12,7 @@ runtest(){ local out; out=$(q -f "$1" 2>&1) || { echo "$out"; echo "FAIL $1"; re
 # Everything the released campaign files created: functions, tables, columns, constraints, triggers, rules, grants.
 campaign(){ q -c "select md5(string_agg(d,E'\n' order by d)) from (
  select p.oid::regprocedure||pg_get_functiondef(p.oid)||coalesce(p.proacl::text,'') d from pg_proc p where pronamespace='public'::regnamespace and proname ~ '^rose_(exec|public)_'
- union all select tgname||tgrelid::regclass||pg_get_triggerdef(oid) from pg_trigger where not tgisinternal
+ union all select tgname||tgrelid::regclass||pg_get_triggerdef(oid) from pg_trigger where not tgisinternal and tgname not like 'rose_private_%'
  union all select polname||polrelid::regclass||coalesce(pg_get_expr(polqual,polrelid),'')||coalesce(pg_get_expr(polwithcheck,polrelid),'') from pg_policy where polname not like 'rose_private_%'
  union all select c.oid::regclass||c.relrowsecurity::text||coalesce(c.relacl::text,'') from pg_class c where relnamespace in ('public'::regnamespace,'storage'::regnamespace) and relkind in ('r','v') and relname not like 'rose_private_%'
  union all select a.attrelid::regclass||a.attname||format_type(a.atttypid,a.atttypmod) from pg_attribute a join pg_class c on c.oid=a.attrelid where c.relnamespace='public'::regnamespace and relname not like 'rose_private_%' and a.attnum>0 and not a.attisdropped

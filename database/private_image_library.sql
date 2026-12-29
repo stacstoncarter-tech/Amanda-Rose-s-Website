@@ -8,14 +8,17 @@
 --
 -- A REFERENCE comes only from an image marked "Amanda alone" with written permission. The database enforces it for
 -- references made here, by registering them with the released rose_exec_register_asset. A file uploaded directly in
--- Creative Production is a different path: that page asks this library about it, but the database cannot.
+-- Creative Production is a different path: that page asks this library about its checksum, which the database cannot.
+-- NEW ARTWORK: two triggers, on rose_exec_assets and rose_exec_tasks, refuse a new link to a reference, and a new
+-- attachment of artwork made with one, unless this library allows its photo. See rose_private_image_reference_check.
+-- They look only at the moment of linking or attaching. Existing links, approvals and publications are not checked.
 -- The campaign system copies a reference's note into its review history for good, so the note holds only a reference
 -- number. Source and permission are kept here.
 --
 -- REMOVING a reference keeps its record, because finished artwork points to it, but moves the record's file path to
 -- revoked/<id>. The released checks need that file, so from that moment no campaign can be reviewed, published or
 -- shown with it, and the released storage rule lets an administrator delete the file. No released function, rule,
--- trigger or column changes. Live campaigns that use it are named first and are taken down in the same step.
+-- trigger or column changes; the two triggers are additions. Live campaigns that use it are named first and are taken down in the same step.
 --
 -- DELETING a photo is permanent and has two steps, because files can only be deleted through the Storage API.
 -- rose_private_image_delete first clears the tags and marks the photo 'deleting', and returns its files. Called again
@@ -325,10 +328,42 @@ begin
  return jsonb_build_object('files',files,'left',n);
 end $$;
 
+-- Refuses a likeness reference whose photo this library knows, unless it is "Amanda alone" and not set aside, being
+-- deleted or unfinished: the same answer as people_ok in rose_private_image_lookup. A reference it does not know passes.
+-- Known means: made or listed here, or, for one made in Creative Production, a photo here of the same size and type.
+-- The database cannot compare bytes, so of two different pictures of exactly the same size and type, one can answer
+-- for the other. That refuses too much, never too little. The lock makes a change of the mark at the same moment
+-- finish first, or wait. Internal.
+create function public.rose_private_image_reference_check(p_asset uuid) returns void language plpgsql volatile security definer set search_path='' as $$
+declare i public.rose_private_images;
+begin
+ for i in select x.* from public.rose_private_images x where x.id in (
+   select r.image_id from public.rose_private_image_references r where r.asset_id=p_asset
+   union all select m.id from public.rose_exec_assets a join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=a.object_path
+    join public.rose_private_images m on m.byte_size::text=o.metadata->>'size' and m.media_type=o.metadata->>'mimetype'
+    where a.id=p_asset and not exists(select 1 from public.rose_private_image_references r where r.asset_id=p_asset)) order by x.id for share of x loop
+  if (i.subject='amanda_alone' and i.status in ('pending','accepted')) is not true then
+   raise exception 'This likeness reference cannot be used: the Private Image Library does not say that it shows only Amanda, so it might show a child or someone else. Choose another reference. If it shows only Amanda, mark it that way in the library first';
+  end if;
+ end loop;
+end $$;
+create function public.rose_private_image_guard() returns trigger language plpgsql volatile security definer set search_path='' as $$
+begin
+ if tg_table_name='rose_exec_assets' then
+  if new.reference_id is not null and (tg_op='INSERT' or new.reference_id is distinct from old.reference_id) then perform public.rose_private_image_reference_check(new.reference_id); end if;
+ elsif new.kind='image' and new.status='done' and (tg_op='INSERT' or (new.kind,new.status,new.output,new.campaign_id) is distinct from (old.kind,old.status,old.output,old.campaign_id)) then
+  perform public.rose_private_image_reference_check(a.reference_id) from public.rose_exec_assets a where a.id::text=new.output->>'asset_id' and a.reference_id is not null;
+ end if;
+ return new;
+end $$;
+-- The name sorts after the released triggers, so their refusals and campaign lock come first.
+create trigger rose_private_image_guard before insert or update on public.rose_exec_assets for each row execute function public.rose_private_image_guard();
+create trigger rose_private_image_guard before insert or update on public.rose_exec_tasks for each row execute function public.rose_private_image_guard();
+
 do $$ declare f record; begin
- for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('rose_private_image_tag','rose_private_image_reference_uses','rose_private_image_browse','rose_private_image_overview','rose_private_image_promote','rose_private_image_reference_remove','rose_private_image_reference_ready','rose_private_image_reference_link','rose_private_image_copy_plan','rose_private_image_delete') loop
+ for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('rose_private_image_tag','rose_private_image_reference_uses','rose_private_image_browse','rose_private_image_overview','rose_private_image_promote','rose_private_image_reference_remove','rose_private_image_reference_ready','rose_private_image_reference_link','rose_private_image_copy_plan','rose_private_image_delete','rose_private_image_reference_check','rose_private_image_guard') loop
   execute format('revoke all on function %s from public,anon,authenticated,service_role',f.sig);
-  if f.sig::text !~ 'reference_(uses|ready)' then execute format('grant execute on function %s to authenticated',f.sig); end if;
+  if f.sig::text !~ 'reference_(uses|ready|check)|_guard' then execute format('grant execute on function %s to authenticated',f.sig); end if;
  end loop;
 end $$;
 notify pgrst,'reload schema';

@@ -73,6 +73,15 @@ const pass=text=>console.log('PASS '+width+'px '+text),sha=b=>crypto.createHash(
  await view(page);await correct(page);await page.check('#type-form [value=amanda]');await page.selectOption('#likeness-fix',{index:1});await say(page,'No child');await press(page,'#fix-save','Not saved: the likeness reference');assert.equal(await row(),'none');
  await mark('amanda_alone');await press(page,'#fix-save','Correction saved');assert.equal(await row(),'amanda');await save('new for alone','amanda','Image stored privately');await api.sql(`delete from rose_private_images where sha256='${likely}'`);
  pass('a likeness reference that the library marks as child, other people or not sure cannot be used for new artwork or linked; "Amanda alone" can');
+ // The database refuses what the page could not know, for example a mark changed in between; the page shows that message
+ // and leaves nothing behind. Here the library's photo has the size of the reference but another checksum.
+ const NO='This likeness reference cannot be used: the Private Image Library does not say that it shows only Amanda';
+ await api.sql(`delete from rose_private_images where sha256='${sha(variant(png,'same size'))}'`);await add('same size','accepted','amanda_alone');const size=s=>api.sql(`update rose_private_images set byte_size=${variant(png,'likeness').length},subject='${s}' where sha256='${sha(variant(png,'same size'))}'`);
+ await save('for the database','amanda','Image stored privately');await size('child');before=await count();
+ await save('for the database two','amanda',NO);const told=await page.locator('#status').textContent();assert.match(told,/was not saved.*mark it that way in the library first/);assert.doesNotMatch(told,/[.][.]|undefined|P0001/);assert.deepEqual(await count(),before);await shot(page,'library-database-refused');
+ await view(page);await say(page,'Yes');await page.fill('#image-evidence','I compared this picture');await page.check('#image-confirm');await press(page,'#attach-form button',NO);console.log('   shown: '+told.trim());
+ await api.sql(`delete from rose_private_images where sha256='${sha(variant(png,'same size'))}'`);
+ pass('a refusal by the database is shown as it is, for saving and for attaching, and no file or record stays');
  // Allowing a disabled reference again is a way in as well.
  const likeness=await api.sql("select id from rose_exec_assets where kind='likeness'");await add('likeness','accepted','child');const ref=()=>page.locator('#references article',{hasText:'likeness one'}).getByRole('button').click().then(()=>page.locator('#reference-use').waitFor());await ref();await press(page,'#reference-toggle','Disabled for new use');await ref();await press(page,'#reference-toggle','does not say that it shows only Amanda');assert.equal(await api.sql(`select disabled_at is not null from rose_exec_assets where id='${likeness}'`),'t');
  pass('a correction to "Amanda", saved artwork, the review and a disabled reference ask the same question once, and the library wins');
