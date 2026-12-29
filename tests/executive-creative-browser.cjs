@@ -77,6 +77,8 @@ for(const width of [390,1440]){
  // Artwork saved before types existed can be viewed but not attached until its type is recorded.
  assets[1].image_type=null;await page.locator('#refresh').click();await page.getByText('Image type not recorded').waitFor();await page.locator('#artwork button').click();await page.locator('#type-form').waitFor();assert.equal(await page.locator('#attach-form').isVisible(),false);assert.match(await page.locator('#type-now').innerText(),/not recorded/);
  faults.type=['missing'];await page.check('#type-form [value=photo]');await page.locator('#type-form button').click();await status('Could not find the function');typed.length=0;await page.locator('#type-form button').click();await status('Image type recorded');assert.deepEqual(typed,['photo']);
+ // The list is read again after the message; until then the page ignores another press.
+ await page.locator('#artwork article',{hasText:'Image type: Real photo'}).waitFor();await page.waitForLoadState('networkidle');
  await page.locator('#artwork button').click();await page.locator('#attach-form').waitFor();
  await page.locator('#image-evidence').fill('Synthetic check https://www.icloud.com/sharedalbum/#BEARERFAKE');await page.locator('#image-confirm').check();await page.locator('#attach-form button').click();await status('Remove the private photo link');assert.equal(tasks[2].status,'blocked');
  await page.locator('#image-evidence').fill('Synthetic checked image fidelity and likeness');await page.locator('#image-confirm').check();faults.attach=['reject'];await page.locator('#attach-form button').click();await status('product changed after this was prepared');assert.equal(tasks[2].status,'blocked');

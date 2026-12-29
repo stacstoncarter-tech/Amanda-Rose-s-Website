@@ -63,6 +63,10 @@ jobs:
   artwork-pages:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [pages, family]
     services:
       postgres:
         image: postgres:17
@@ -79,11 +83,13 @@ jobs:
           npx playwright install --with-deps chromium
       - run: bash tests/db/artwork-pages.sh
         env:
+          PART: ${{ matrix.part }}
           PGHOST: 127.0.0.1
           PGPORT: '5432'
           PGUSER: postgres
       # The ShopMy step: earlier, possible, several and pasted links.
       - run: bash tests/db/shopmy-pages.sh
+        if: matrix.part == 'pages'
         env:
           PGHOST: 127.0.0.1
           PGPORT: '5432'
