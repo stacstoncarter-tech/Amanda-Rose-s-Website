@@ -28,6 +28,11 @@ if [ "${1:-}" = --rebuild ]; then # after an intended change to a migration file
  own "$old" -f $GATE; own "$old" -f $REL; own "$old" -f $PEOPLE; fns "$want" >"$tmp/fn-people"; inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/' >"$tmp/exp-people"
  own "$old" -f $UNPEOPLE; inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/' | grep -vxFf "$tmp/exp-post" | sed "s/^  (null,/  ('public.kept_by_rollback',/" >"$tmp/exp-kept"
  grep "rose_exec_assets_check" "$tmp/exp-post" | sed "s/^  (null,/  ('public.kept_by_rollback',/;s/')\$/ NOT VALID')/" >>"$tmp/exp-kept"
+ # Two more triggers when the Private Image Library is installed, wherever it was applied. Its own functions stay a REVIEW.
+ own "$old" -f database/private_image_intake.sql; own "$old" -f database/private_image_library.sql
+ inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/' | grep "^  (null,'trigger','.*: rose_private_image_" | sed "s/^  (null,/  ('public.rose_private_image_references',/" >"$tmp/exp-library"
+ [ "$(wc -l <"$tmp/exp-library")" = 2 ] || { echo 'Expected two triggers of the library'; exit 1; }
+ cat "$tmp/exp-library" >>"$tmp/exp-post"; cat "$tmp/exp-library" >>"$tmp/exp-people"
  python3 tests/db/check-files.py "$tmp" && wc -l $PRE $POST $PEOPLEPRE $PEOPLEPOST; exit; fi
 psql -X -q -U postgres -d "$old" -f tests/db/rehearsal-fixture.sql >/dev/null || exit 1
 make "$new" "$old"; own "$new" -f $GATE; own "$new" -f $REL; worker "$new" >/dev/null; su_ "$new" -c "insert into cron.job_run_details(jobid,status,start_time) select jobid,'succeeded',now() from cron.job"; pause "$old"
