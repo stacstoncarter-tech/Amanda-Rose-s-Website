@@ -59,8 +59,8 @@ select 'PASS: with Amanda shown the reference and the likeness check stay requir
 
 do $$ declare c uuid:=pg_temp.camp('PEOPLE wrong'); bad text; r uuid:=pg_temp.ref(); f text; a uuid; begin
  foreach bad in array array['','None','someone','another','amanda ','none,amanda'] loop
-  perform pg_temp.must_fail(format('select pg_temp.import(%L,%L,null)',c,bad),'%anyone else cannot be used%'); perform pg_temp.must_fail(format('select pg_temp.import(%L,%L,%L)',c,bad,r),'%anyone else cannot be used%'); end loop;
- perform pg_temp.must_fail(format('select pg_temp.import(%L,null,null)',c),'%anyone else cannot be used%');
+  perform pg_temp.must_fail(format('select pg_temp.import(%L,%L,null)',c,bad),'%Choose wh%'); perform pg_temp.must_fail(format('select pg_temp.import(%L,%L,%L)',c,bad,r),'%Choose wh%'); end loop;
+ perform pg_temp.must_fail(format('select pg_temp.import(%L,null,null)',c),'%Choose wh%');
  perform pg_temp.must_fail(format('select pg_temp.import(%L,''none'',null,''drawing'')',c),'%how the image was made%'); perform pg_temp.must_fail(format('select pg_temp.import(%L,''none'',null,null)',c),'%how the image was made%');
  perform pg_temp.must_fail(format('select pg_temp.import(%L,''none'',null,''photo'',''my      own      photo'')',c),'%readable characters%');
  perform pg_temp.must_fail(format('select public.rose_exec_import_artwork(''references/00000000-0000-4000-8000-0000000000ff.png'',%L,null,''Synthetic artwork provenance'',''photo'',''none'')',c),'%Invalid campaign file path%');
@@ -135,7 +135,7 @@ do $$ declare c uuid:=pg_temp.camp('PEOPLE refused'); r uuid:=pg_temp.ref(); a u
  -- The first administrator repeating what is already stored is told so, not refused.
  perform pg_temp.want(public.rose_exec_correct_artwork(a,old,'{"note":"Synthetic note by the second"}')='{"changed":false}','Repeat');
  perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"note":"too short"}'')',a),'%readable%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"note":null}'')',a),'%readable%');
- perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"image_type":null}'')',a),'%how the image was made%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"people":null}'')',a),'%anyone else%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"people":"friend"}'')',a),'%anyone else%');
+ perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"image_type":null}'')',a),'%how the image was made%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"people":null}'')',a),'%Choose wh%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"people":"friend"}'')',a),'%Choose wh%');
  perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"object_path":"x"}'')',a),'%Nothing to correct%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{}'')',a),'%Nothing to correct%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,''[]'')',a),'%Nothing to correct%');
  perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"reference":"not a reference"}'')',a),'%cannot be used%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,%L)',a,jsonb_build_object('reference',a)),'%cannot be used%');
  perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"people":"none"}'')',r),'%Only the note%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"image_type":"ai"}'')',r),'%Only the note%');

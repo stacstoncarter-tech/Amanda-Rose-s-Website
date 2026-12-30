@@ -19,7 +19,7 @@ HEIC: a preview needs a browser that can open the photo, which is Safari. Elsewh
 
 A person marks who is in the photo: Amanda alone, other people, a child, or unsure. Nothing is guessed. Only "Amanda alone" with written permission can become a reference, for a likeness or a pose, and the database checks this again when saving. Marking "Amanda alone" a photo that was ever marked a child or other people needs an extra confirmation. Every change of this mark is recorded with the account and time.
 
-Image services: a photo that shows, or may show, a child must never be sent to one. `rose_private_image_lookup` answers this for a checksum as `people_ok`, which is true only for "Amanda alone". Unmarked, unsure and deleted photos count as "may show a child". Callers must refuse unless it is true. They must also refuse any picture whose note, evidence or activity log contains `[Shows a child:`.
+Image services: a photo that shows, or may show, a child must never be sent to one. `rose_private_image_lookup` answers this for a checksum as `people_ok`, which is true only for "Amanda alone". Unmarked, unsure and deleted photos count as "may show a child". Callers must refuse unless it is true. They must also refuse any picture whose note, evidence or activity log contains `[Shows a child:` or `[Shows another adult.]`, and any artwork recorded in `rose_exec_assets.people` as `children`, `adults` or `amanda_adults`.
 
 Campaign artwork: the same rule, with one exception for real photos and a confirmed permission. See "Children in a campaign".
 
@@ -41,10 +41,31 @@ Allowed only as campaign artwork, only as a real photo or one that was only crop
 - Recorded in the evidence of the review and in the activity log (`artwork_child_answer`): `[Permission to publish confirmed.]` with the answer, the account, the time, a code for the public text, the image type, the wording, the place and the checksum. Only administrators can read these. The page cannot know whether someone is a parent or whether the paper exists; it records who said so.
 - **A permission is withdrawn:** press "Take down" on every campaign with this photo. That ends the confirmation for this file in every campaign, so it cannot be published again without a new one. "Reject" ends it in the same way. Rejecting or taking down also records which file the campaign used, if no line says so yet; if that fails, the page says so and the campaign is still rejected or taken down. A second campaign that is still live stays live until it is taken down too. Posts on other sites have to be deleted there, and copies that others made cannot be taken back.
 - The public file is named by a random-looking code, never by the name of the chosen file.
-- A "Yes" stays with the file and cannot be undone. If it was wrong, choose another picture.
+- Once a picture is saved, a "Yes" stays with the file and cannot be undone. The question says so. A new picture that is refused, such as an AI picture or a collage, leaves nothing behind. For a picture that is already saved, and for a reference photo, a "Yes" is kept even if the page then refuses, so that nobody can answer "No" later without noticing. If a "Yes" was wrong, choose another picture.
 - Known limit: someone refused because of a collage can still save the same picture as "Real photo". The page cannot see the difference.
 - **Only children, without Amanda:** a third answer to "Who is shown?", offered once `database/executive_artwork_children.sql` is installed (step 3 of the runbook). No likeness reference is asked for; the questions and permissions are the same as above. "No" and "Not sure" are refused, because they contradict the answer. The database itself accepts it only for a real photo or a layout, and only without a likeness reference. Visitors get the same three fields as for any picture, and never this answer.
-- **Another adult,** such as a father, a grandparent or a friend, alone or next to Amanda or the children, cannot be recorded, and neither answer would be true. Choose "Another adult is shown"; the picture is then refused. The page cannot see who is in a picture, so the person who saves it and the reviewer have to look.
+- **Another adult** is in the picture as well: see "Other adults in a campaign".
+
+### Other adults in a campaign
+
+A real photo, or one that was only cropped or had text added, may show other adults, such as relatives, grandparents, friends or the owner. Two answers to "Who is shown?", offered once `database/executive_artwork_children.sql` is installed (step 3 of the runbook):
+
+- "Amanda and another adult are shown, with or without children." The likeness reference of Amanda stays required.
+- "Another adult is shown, with or without children. No Amanda." No likeness reference is asked for.
+
+"Amanda is shown" now says "No other adult", so nothing more is asked there. A person in the background counts too.
+
+- When the picture is saved, one question: does it show a child?
+- When it is approved, one question with one line for where the permission is kept: every adult other than Amanda gave written permission for public use on the website and in posts, next to shopping links that can earn money. If our own children are in it, the same question also asks for the agreement of a parent. If other children are in it, it also covers the written permission for each of them, and a second question asks whether our own child is there too.
+- Asked once for each campaign and exact file, and recorded like the permission for children, with `[Shows another adult.]` in the line. "Take down" or "Reject" of any campaign with the file ends every permission for it, for adults and children together.
+- Never write a person's name in that line. Visitors get the same three fields as for any picture.
+- Refused: "Not sure", collages, pictures made or changed with AI, and such a photo as a reference.
+- Once a picture is saved or corrected as showing another adult, no other answer is accepted for that file and it cannot be a reference. The question names the chosen answer and says so before; "Not now" goes back. A refused save leaves nothing behind. If it was saved wrongly, choose another picture.
+- Changing who is shown, the picture, the public text or the image type ends the confirmation: the permission is asked for again.
+- If the same file is live in another campaign without that answer, the page names that campaign when the picture is saved.
+- The library: a photo marked "Other people" can be used only with these two answers. "Amanda alone" contradicts them and is refused. "A child" is accepted when the question about a child is answered with "Yes". "Unsure" and unmarked photos are refused. A likeness reference must still be "Amanda alone".
+- Pictures that are live, approved or saved already stay as they are, also those with a person made with AI.
+- Limits: nobody but the person who saves the picture and the reviewer can see who is in it, or whether the paper exists. A direct administrator call can skip the questions, but not the rules about AI and the reference.
 
 ### Where it is checked
 
@@ -53,9 +74,9 @@ Allowed only as campaign artwork, only as a real photo or one that was only crop
 | New reference in Creative Production | yes; a photo it knows is refused and made a reference in the library | yes |
 | Reference made in the library | the database accepts only "Amanda alone" with permission | answered there |
 | A disabled reference is allowed again | yes | if not answered before |
-| New artwork | yes: chosen file, clean copy and the chosen likeness reference | if Amanda or only children are shown |
+| New artwork | yes: chosen file, clean copy and the chosen likeness reference | if a person is shown |
 | Clean copy of saved artwork | yes | if not answered before |
-| Record corrected to "Amanda is shown" or "Only children are shown" | yes, and the likeness reference if there is one | if not answered before |
+| Record corrected to an answer with a person | yes, and the likeness reference if there is one | if not answered before |
 | Artwork linked to another likeness reference | the reference | no |
 | Saved artwork is attached to a campaign | yes | if not answered before |
 | Combined review, approval | yes | if not answered before |
@@ -278,18 +299,18 @@ diff <(grep '^RECORD' v-before.txt) <(grep '^RECORD' v-after.txt)
 
 Do not judge this step by the first row of a campaign pre-flight: the row "Bulk image intake is not installed" in `executive_publication_preflight.sql` does not recognise these names.
 
-### Step 3: only children, without Amanda
+### Step 3: only children, and other adults
 
-Optional and separate: `database/executive_artwork_children.sql` lets the database record "only children are shown". It needs the artwork update (`executive_artwork_people.sql`). It works with and without step 2; if both are planned, do step 2 first. The website goes first: until this file is installed the pages do not offer the answer. The owner approves this step after a fresh backup, made after step 2 (if step 2 was done) and restored once as described there; the backup from before step 2 is not enough. The worker does not have to be paused.
+Optional and separate: `database/executive_artwork_children.sql` lets the database record "only children", "another adult" and "Amanda and another adult". It is one update for all of them. It needs the artwork update (`executive_artwork_people.sql`). It works with and without step 2; if both are planned, do step 2 first. The website goes first: until this file is installed the pages do not offer these answers. The owner approves this step after a fresh backup, made after step 2 (if step 2 was done) and restored once as described there; the backup from before step 2 is not enough. The worker does not have to be paused.
 
 | Use | File | SHA-256 |
 | --- | --- | --- |
 | check before | `database/executive_artwork_children_preflight.sql` | `cee4cbbadf74bd0c874888a628d224edd42bb03832d3cca3c95253495477cba0` |
-| apply | `database/executive_artwork_children.sql` | `49f36ec9a81b10f3c9128288c2d4284d8c0fd73ca2d830c4352fa5f5db02108d` |
-| check after | `database/executive_artwork_children_verify.sql` | `66c4e4ec087aa1f33475b3593bc6eacf6510c23dae54dcef5429396aa8b630c7` |
-| V | `database/executive_artwork_people_verify.sql` | `a34401c809830bfd3ee99bada9639a6be481e176c573919ed4d6dd124ee5a5e3` |
-| repair, only later if needed | `database/executive_artwork_children_repair.sql` | `39d3ba81397eea72b69147a3c0a86a5f7f1f6303c285dbfb9bc8ba14942c5f46` |
-| undo | `database/executive_artwork_children_rollback.sql` | `042788c913057d64eae15f83fa84361ceeb349b491b64fe58b9e59d16a547ec5` |
+| apply | `database/executive_artwork_children.sql` | `7d4ec73f532a707fe89a188225a0301ecdfc9c9ed9f33b8bc05a20fd94c7b71b` |
+| check after | `database/executive_artwork_children_verify.sql` | `11cc4de43488562ae9bd0c1010f3e2956e9112bb332c9f58c3f4de7068409b60` |
+| V | `database/executive_artwork_people_verify.sql` | `63c3ba060785db7d18e0af4b6d1a7d97aa2d768c10d89a38a5a372d267b5bdc6` |
+| repair, only later if needed | `database/executive_artwork_children_repair.sql` | `e2e45ca9193dd894dead82b679a950b8d08e5bcb876253fb9980243bfa34f04c` |
+| undo | `database/executive_artwork_children_rollback.sql` | `33e87679d579ae9aab268ee7bf30ddef06cc4862691e76a0e9b211561b6cdd0f` |
 
 Connect as in step 2, points 1 to 4, with `shasum -a 256 database/executive_artwork_*.sql`. V must be the file of this table: it knows both states, with and without this step, and stops on a mixture. An older copy would report a false `STOP` afterwards.
 
@@ -324,17 +345,33 @@ Connect as in step 2, points 1 to 4, with `shasum -a 256 database/executive_artw
 diff <(grep '^RECORD' ~/rose-release/v-before.txt) <(grep '^RECORD' ~/rose-release/v-after.txt)
 ```
 
-4. **Page.** Press Refresh in Creative Production: "Only children are shown, in whole or in part. No Amanda and no other adult." is offered. Nothing has to be saved. If it is not offered after a minute, run `notify pgrst, 'reload schema';`.
+4. **Page.** Press Refresh in Creative Production: five answers to "Who is shown?" are offered, among them "Only children are shown", "Amanda and another adult are shown" and "Another adult is shown". Nothing has to be saved. If they are not offered after a minute, run `notify pgrst, 'reload schema';`.
 
-**Undo:** `\i database/executive_artwork_children_rollback.sql`, before any rollback of the artwork update, the release or the gate. It refuses and changes nothing once a record says "only children": then leave the update installed, and take campaigns down if they should not be public. Unused, it restores exactly the state before.
+**Undo:** `\i database/executive_artwork_children_rollback.sql`, before any rollback of the artwork update, the release or the gate. It refuses and changes nothing once a record says "only children" or names another adult: then leave the update installed, and take campaigns down if they should not be public. Unused, it restores exactly the state before.
 
-**If the gate or release file is applied again later:** there is one way back. Do not use `executive_artwork_people.sql` or `executive_artwork_children.sql`: they refuse then and change nothing.
+**If the gate or release file is applied again later:** there is one way back. Do not use `executive_artwork_people.sql` or `executive_artwork_children.sql`: once a picture with one of the three new answers exists, both refuse and change nothing. If no such picture exists yet, the people file is accepted, but it does not finish the repair: go on with the points below all the same.
 
 1. If the gate file was applied: `\i database/executive_publication_release.sql`.
 2. `\i database/executive_artwork_children_repair.sql`. The last line must be `COMMIT`. "Apply executive_publication_release.sql first" means that point 1 is missing.
 3. Both checks as under "After". V names the same files in its `STOP` row until this is done.
 
-The gate file clears the approval of every campaign with a recorded answer to "Who is shown?": only children, no person, and Amanda. They leave the website at once. The repair publishes nothing, so each of them needs a new combined review and "Publish to website" again. The same is true for one that was approved between the older file and the repair. Campaigns with artwork from before that question keep their approval and stay on the website. Campaigns that were taken down, rejected or never approved stay hidden.
+The gate file clears the approval of every campaign with a recorded answer to "Who is shown?": only children, no person, Amanda, and other adults. They leave the website at once. The repair publishes nothing, so each of them needs a new combined review and "Publish to website" again. The same is true for one that was approved between the older file and the repair. Campaigns with artwork from before that question keep their approval and stay on the website. Campaigns that were taken down, rejected or never approved stay hidden.
+
+**If only the artwork update was rolled back by mistake:** no approval is cleared, so the repair shows again what was live and is still approved. If a permission was withdrawn in the meantime, press "Take down" on every campaign with that photo before the repair. "Reject" is not enough then, because the rolled-back database refuses to record it for such a picture.
+
+**An earlier version of this file** was never released. If it is found anyway ("An earlier version of this update is installed"), the file and the repair refuse. Run `database/executive_artwork_children_rollback.sql`, then `database/executive_artwork_children.sql`.
+
+### Release plan: children and other adults
+
+Each point only after the one before. The owner approves points 1 and 4.
+
+1. **Website.** Merge and deploy as usual, no database step. Until point 4 the pages work as before and do not offer the new answers. Then every administrator reloads or closes every open tab of Creative Production and Executive Command Center, on every device: a tab from before the release does not ask for the permission of other adults. Open Creative Production once and check that it loads.
+2. **Fresh backup** of the live database, after any library step, as in "Before" of step 2.
+3. **Rehearsal on the copy.** Restore that backup into the separate, empty database and compare the `RECORD` rows (step 2, "Before", point 2). Then do all of step 3 there: check before, apply, check after, V. Stop if one result differs from the expected one. If people changed campaigns since the backup, make a new one.
+4. **SQL** on the live database: step 3, points 1 and 2.
+5. **Verification:** step 3, point 3. V has no `STOP`, the first row is the same as before, and the live campaigns are still on the website.
+6. **The owner's iPhone.** Close or reload every admin tab that is still open from before the release. In Creative Production press Refresh and open a campaign. "Who is shown?" offers five answers. Choose "Another adult is shown", a made-up picture and "Real photo", press "Save artwork" and answer "Not sure". The page must say "a picture cannot be used while you are not sure whether it shows a child". Nothing is saved. Then the first real photo, only with the written permission at hand: save, attach, approve (the question about the permission appears), publish, look at the product page.
+7. **If something is wrong:** take the campaign down first. Before the pages go back to the previous version, take down every campaign with other adults, and approve or publish none of them on the older pages: those ask only about children, not about the permission of other adults. The SQL can be undone only while no picture with a new answer is recorded.
 
 ### A saved test picture
 
@@ -375,4 +412,4 @@ Visitors and signed-in people who are not administrators can do none of this. An
 
 ## Tests
 
-`tests/private-image-intake.sh` and `tests/private-image-library.sh` need a disposable PostgreSQL. `tests/image-library-browser.cjs` drives both pages against that SQL. `tests/db/library-guard.sh` covers the check of the likeness reference in the database, with existing campaigns, without and with the artwork update. `tests/db/artwork-children.sh` and `tests/db/artwork-children.cjs` cover pictures of only children. `tests/bulk-intake.test.cjs` and `tests/bulk-upload-browser.cjs` cover the uploader alone.
+`tests/private-image-intake.sh` and `tests/private-image-library.sh` need a disposable PostgreSQL. `tests/image-library-browser.cjs` drives both pages against that SQL. `tests/db/library-guard.sh` covers the check of the likeness reference in the database, with existing campaigns, without and with the artwork update. `tests/db/artwork-children.sh`, `tests/db/artwork-children.cjs` and `tests/db/artwork-adults.cjs` cover pictures of only children and of other adults. `tests/bulk-intake.test.cjs` and `tests/bulk-upload-browser.cjs` cover the uploader alone.

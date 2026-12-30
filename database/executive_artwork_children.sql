@@ -1,4 +1,4 @@
--- PROPOSED, NOT APPLIED. A third answer to "Who is shown?": children, without Amanda or any other adult.
+-- PROPOSED, NOT APPLIED. More answers to "Who is shown?": only children, and other adults with or without Amanda.
 -- Apply after executive_artwork_people.sql. The Private Image Library may be installed or not; it makes no difference.
 -- Before: executive_artwork_children_preflight.sql. After: executive_artwork_children_verify.sql and
 -- executive_artwork_people_verify.sql, which knows both states. Reverse with executive_artwork_children_rollback.sql.
@@ -6,16 +6,20 @@
 -- and nothing else. Not executive_artwork_people.sql and not this file: both refuse then and change nothing. Until the
 -- repair, artwork with a recorded answer to "Who is shown?" is blocked, never published by mistake.
 --
--- 'children' is accepted only for campaign artwork that is a real photo or a layout made from one, never AI, and never
--- with a likeness reference. The reviewer confirms who is shown. It is part of the approved fingerprint.
--- NOT CHECKED HERE: the picture itself, whether the layout is a collage, and the permission of the parents. The pages
--- ask for those and write the answers to the administrator-only activity log. Another adult cannot be recorded.
+-- 'children': only children, no adult. 'adults': another adult without Amanda, alone or with children. 'amanda_adults':
+-- Amanda and another adult, with or without children. 'amanda' stays: Amanda, alone or with children, no other adult.
+-- The three new answers are accepted only for campaign artwork that is a real photo or a layout made from one, never AI.
+-- With Amanda the likeness reference stays required; without Amanda there is none. The reviewer confirms who is shown,
+-- and it is part of the approved fingerprint.
+-- NOT CHECKED HERE: the picture itself, whether the layout is a collage, whether a child is with the adults, and every
+-- permission. The pages ask for those and write the answers to the administrator-only activity log.
 -- Visitors never see the answer: rose_public_campaign returns the same three fields as before.
 -- No existing row, approval, fingerprint or published campaign changes.
 begin;
 set local lock_timeout='3s';
 do $$ begin
  if to_regprocedure('public.rose_exec_import_artwork(text,uuid,uuid,text,text,text)') is null or to_regprocedure('public.rose_public_campaign(uuid)') is null then raise exception 'Apply executive_artwork_people.sql first'; end if;
+ if coalesce((select prosrc from pg_proc where oid=to_regprocedure('public.rose_exec_people_shown()')),'amanda_adults') not like '%amanda_adults%' then raise exception 'An earlier version of this update is installed. Run executive_artwork_children_rollback.sql, then executive_artwork_children.sql. Nothing was changed'; end if;
 end $$;
 -- What every campaign says to administrators and to visitors. Compared again at the end; a difference undoes everything.
 create temporary table rose_children_before on commit drop as
@@ -23,30 +27,30 @@ create temporary table rose_children_before on commit drop as
 alter table public.rose_exec_assets drop constraint if exists rose_exec_assets_people_check;
 alter table public.rose_exec_assets add constraint rose_exec_assets_people_check check(
  people is null or (kind='campaign_image' and (people='amanda' or (people='none' and reference_id is null)
-  or (people='children' and reference_id is null and coalesce(image_type,'') in ('photo','layout')))));
+  or (coalesce(image_type,'') in ('photo','layout') and (people='amanda_adults' or (people in ('children','adults') and reference_id is null))))));
 
--- Tells the pages which answers this database accepts. Without this function they do not offer the new one.
+-- Tells the pages which answers this database accepts. Without this function they do not offer the new ones.
 create or replace function public.rose_exec_people_shown() returns text[]
 language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $$
 begin
  perform public.rose_exec_assert_admin();
- return array['none','amanda','children'];
+ return array['none','amanda','children','adults','amanda_adults'];
 end $$;
 revoke all on function public.rose_exec_people_shown() from public,anon,authenticated,service_role;
 grant execute on function public.rose_exec_people_shown() to authenticated;
 
--- The next five functions are the ones in executive_artwork_people.sql, plus the new answer. Nothing else differs.
+-- The next five functions are the ones in executive_artwork_people.sql, plus the new answers. Nothing else differs.
 create or replace function public.rose_exec_import_artwork(p_path text,p_campaign uuid,p_reference uuid,p_note text,p_image_type text,p_people text)
 returns uuid language plpgsql volatile security invoker set search_path=pg_catalog,pg_temp as $$
 declare c public.rose_exec_campaigns; asset uuid; rev timestamptz; existing public.rose_exec_assets;
 begin
  perform public.rose_exec_assert_admin();
- if p_people is null or p_people not in ('none','amanda','children') then raise exception 'Choose whether no person, Amanda, or only children without Amanda are shown. Artwork that shows anyone else cannot be used'; end if;
+ if p_people is null or p_people not in ('none','amanda','children','adults','amanda_adults') then raise exception 'Choose who is shown: no person, Amanda, only children, or another adult with or without Amanda'; end if;
  if p_image_type is null or p_image_type not in ('photo','layout','ai') then raise exception 'Choose how the image was made: a real photo, a layout made from a photo, or AI'; end if;
  if not public.rose_exec_evidence_ok(p_note) or length(trim(p_note))>1500 then raise exception 'Document source and authorized use in at least 20 readable characters; repeated spaces do not count'; end if;
  c:=public.rose_exec_current_campaign(p_campaign); rev:=(c.product->>'source_updated_at')::timestamptz;
- if p_people='children' and p_image_type='ai' then raise exception 'Children can only be shown in a real photo, or one that was only cropped or had text added'; end if;
- if p_people in ('none','children') then
+ if p_people in ('children','adults','amanda_adults') and p_image_type='ai' then raise exception 'Children and other adults can only be shown in a real photo, or one that was only cropped or had text added'; end if;
+ if p_people in ('none','children','adults') then
   if p_reference is not null then raise exception 'Artwork without Amanda has no likeness reference'; end if;
  elsif not exists(select 1 from public.rose_exec_assets a join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=a.object_path
    where a.id=p_reference and a.kind='likeness' and a.disabled_at is null) then raise exception 'Amanda is shown, so an authorized likeness reference that is not disabled is required'; end if;
@@ -74,7 +78,7 @@ begin
  where x.id=p_asset and x.kind='campaign_image' and x.campaign_id=p_campaign and x.source_revision=(c.product->>'source_updated_at')::timestamptz;
  if not found then raise exception 'Current campaign image not found'; end if;
  if not public.rose_exec_evidence_ok(a.source_note) then raise exception 'The note saved with this artwork is too short to count as evidence; correct the note first'; end if;
- if a.people is null or a.people not in ('none','children') then
+ if a.people is null or a.people not in ('none','children','adults') then
   select x.* into r from public.rose_exec_assets x join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=x.object_path where x.id=a.reference_id and x.kind='likeness';
   if not found then raise exception 'Likeness reference missing; choose the authorized reference for this artwork first'; end if;
   if r.disabled_at is not null then raise exception 'The likeness reference of this artwork was disabled for new use; choose another reference first'; end if;
@@ -97,7 +101,7 @@ language sql stable security invoker set search_path=pg_catalog,pg_temp set time
   'creative',cr.output,'copy',cp.output,'affiliate',f.output,'image',i.output,
   'artwork',jsonb_build_object('asset',a.id,'path',a.object_path,'note',a.source_note,'type',a.image_type,'object',o.id,'version',to_jsonb(o)->>'version','etag',to_jsonb(o)->'metadata'->>'eTag','updated',extract(epoch from o.updated_at)::text)
    ||case when a.people is null then '{}'::jsonb else jsonb_build_object('people',a.people) end,
-  'likeness',case when a.people in ('none','children') then null else jsonb_build_object('asset',r.id,'path',r.object_path,'note',r.source_note,'object',ro.id,'version',to_jsonb(ro)->>'version','etag',to_jsonb(ro)->'metadata'->>'eTag','updated',extract(epoch from ro.updated_at)::text) end)
+  'likeness',case when a.people in ('none','children','adults') then null else jsonb_build_object('asset',r.id,'path',r.object_path,'note',r.source_note,'object',ro.id,'version',to_jsonb(ro)->>'version','etag',to_jsonb(ro)->'metadata'->>'eTag','updated',extract(epoch from ro.updated_at)::text) end)
  from public.rose_exec_campaigns c
  join public.shopping_offers p on p.id=c.product_id and public.rose_exec_offer_available(to_jsonb(p)) and public.rose_exec_same_product(c.product,p)
  join public.rose_exec_tasks cr on cr.campaign_id=c.id and cr.kind='creative' and cr.status='done'
@@ -113,8 +117,8 @@ language sql stable security invoker set search_path=pg_catalog,pg_temp set time
  join storage.objects o on o.bucket_id=b.id and o.name=a.object_path and o.updated_at is not null
  left join storage.objects ro on ro.bucket_id=b.id and ro.name=r.object_path and ro.updated_at is not null
  where c.id=p_campaign and c.status<>'archived'
-  -- Without a likeness only when an administrator recorded that no person, or children without Amanda, are shown. Anything else, also no answer, needs one.
-  and case when a.people in ('none','children') then a.reference_id is null else ro.id is not null end;
+  -- Without a likeness only when an administrator recorded that Amanda is not shown. Anything else, also no answer, needs one.
+  and case when a.people in ('none','children','adults') then a.reference_id is null else ro.id is not null end;
 $$;
 
 create or replace function public.rose_exec_review_campaign(p_campaign uuid,p_fingerprint text,p_decision text,p_checks jsonb,p_evidence text) returns jsonb
@@ -137,7 +141,7 @@ begin
  end if;
  -- The reviewer confirms who is shown. The likeness question exists only when Amanda is, or when it was never recorded.
  foreach k in array array['product_accuracy','image_type','claims_and_disclosure','affiliate_attribution']
-  ||case when b->'artwork'->>'people' is null then array['authorized_likeness'] when b->'artwork'->>'people' in ('none','children') then array['people_shown'] else array['people_shown','authorized_likeness'] end loop
+  ||case when b->'artwork'->>'people' is null then array['authorized_likeness'] when b->'artwork'->>'people' in ('none','children','adults') then array['people_shown'] else array['people_shown','authorized_likeness'] end loop
   if p_decision='approved' and (p_checks->k) is distinct from 'true'::jsonb then raise exception 'Approval requires every check: %',k; end if;
   checks:=checks||jsonb_build_object(k,coalesce(p_checks->k='true'::jsonb,false));
  end loop;
@@ -169,7 +173,7 @@ begin
  old:=jsonb_build_object('note',a.source_note,'image_type',a.image_type,'people',a.people,'reference',a.reference_id);
  want:=old||p_change;
  if want->>'note' is not null then want:=want||jsonb_build_object('note',btrim(want->>'note',E' \t\r\n')); end if;
- if want->>'people' in ('none','children') then
+ if want->>'people' in ('none','children','adults') then
   if p_change->>'reference' is not null then raise exception 'Artwork without Amanda has no likeness reference'; end if;
   want:=want||'{"reference":null}'::jsonb;
  end if;
@@ -178,9 +182,9 @@ begin
  if a.kind<>'campaign_image' and want-'note' is distinct from old-'note' then raise exception 'Only the note of a reference can be corrected'; end if;
  if want->'note' is distinct from old->'note' and (not public.rose_exec_evidence_ok(want->>'note') or length(want->>'note')>1500) then raise exception 'Document source and authorized use in at least 20 readable characters; repeated spaces do not count'; end if;
  if want->'image_type' is distinct from old->'image_type' and (want->>'image_type' in ('photo','layout','ai')) is not true then raise exception 'Choose how the image was made: a real photo, a layout made from a photo, or AI'; end if;
- if want->'people' is distinct from old->'people' and (want->>'people' in ('none','amanda','children')) is not true then raise exception 'Choose whether no person, Amanda, or only children without Amanda are shown. Artwork that shows anyone else cannot be used'; end if;
- if want->>'people'='children' and (want->>'image_type' in ('photo','layout')) is not true then raise exception 'Children can only be shown in a real photo, or one that was only cropped or had text added'; end if;
- if want->>'people'='amanda' and old->>'people' is distinct from 'amanda' and want->>'reference' is null then raise exception 'Amanda is shown, so choose the authorized likeness reference'; end if;
+ if want->'people' is distinct from old->'people' and (want->>'people' in ('none','amanda','children','adults','amanda_adults')) is not true then raise exception 'Choose who is shown: no person, Amanda, only children, or another adult with or without Amanda'; end if;
+ if want->>'people' in ('children','adults','amanda_adults') and (want->>'image_type' in ('photo','layout')) is not true then raise exception 'Children and other adults can only be shown in a real photo, or one that was only cropped or had text added'; end if;
+ if want->>'people' in ('amanda','amanda_adults') and want->'people' is distinct from old->'people' and want->>'reference' is null then raise exception 'Amanda is shown, so choose the authorized likeness reference'; end if;
  if want->>'reference' is not null and want->'reference' is distinct from old->'reference' and not exists(select 1 from public.rose_exec_assets r join storage.objects o on o.bucket_id='rose-executive-assets' and o.name=r.object_path
    where r.id::text=want->>'reference' and r.kind='likeness' and r.disabled_at is null and public.rose_exec_evidence_ok(r.source_note)) then
   raise exception 'That likeness reference cannot be used: it is missing, disabled for new use, or its note is too short'; end if;
@@ -217,7 +221,7 @@ begin
  perform 1 from public.rose_exec_campaigns where id=c for update;
  select image_type into before from public.rose_exec_assets where id=p_asset for update;
  if before is not distinct from p_type then return p_type; end if;
- if p_type='ai' and exists(select 1 from public.rose_exec_assets where id=p_asset and people='children') then raise exception 'Children can only be shown in a real photo, or one that was only cropped or had text added'; end if;
+ if p_type='ai' and exists(select 1 from public.rose_exec_assets where id=p_asset and people in ('children','adults','amanda_adults')) then raise exception 'Children and other adults can only be shown in a real photo, or one that was only cropped or had text added'; end if;
  update public.rose_exec_assets set image_type=p_type where id=p_asset;
  insert into public.rose_exec_events(campaign_id,event,detail) values(c,'image_type_recorded','Artwork '||p_asset||': '||coalesce(before,'not recorded')||' to '||p_type||', by administrator '||me||'.');
  if before is not null and exists(select 1 from public.rose_exec_tasks t where t.campaign_id=c and t.kind='image' and t.output->>'asset_id'=p_asset::text) then

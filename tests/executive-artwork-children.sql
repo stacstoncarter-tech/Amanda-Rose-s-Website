@@ -1,4 +1,4 @@
--- Children without Amanda as campaign artwork: what is accepted, what the reviewer confirms, what visitors get, corrections.
+-- Only children, and other adults with or without Amanda, as campaign artwork: what is accepted, what the reviewer confirms, what visitors get, corrections.
 -- Everything rolls back; files are synthetic metadata, never real images. Run through tests/db/artwork-children.sh.
 begin;
 \o /dev/null
@@ -26,7 +26,7 @@ set session authorization authenticator; set role authenticated;
 select pg_temp.become('one') \g /dev/null
 
 do $$ declare c uuid:=pg_temp.camp('CHILDREN photo'); a uuid; j jsonb; r uuid:=pg_temp.ref(); begin
- perform pg_temp.want(public.rose_exec_people_shown()=array['none','amanda','children'],'The accepted answers');
+ perform pg_temp.want(public.rose_exec_people_shown()=array['none','amanda','children','adults','amanda_adults'],'The accepted answers');
  a:=pg_temp.import(c,'children',null); perform pg_temp.attach(c,a); perform pg_temp.want(pg_temp.state(c)='review_required []','Attached: '||pg_temp.state(c));
  j:=public.rose_exec_publication_status(c)->'preview'; perform pg_temp.want(j->>'people'='children' and j->>'image_type'='photo','Reviewer sees: '||j::text);
  perform pg_temp.must_fail(format('select pg_temp.checked(%L,%L)',c,'{product_accuracy,authorized_likeness,image_type,claims_and_disclosure,affiliate_attribution}'),'%every check: people_shown%');
@@ -47,7 +47,7 @@ do $$ declare c uuid:=pg_temp.camp('CHILDREN refused'); r uuid:=pg_temp.ref(); a
  perform pg_temp.must_fail(format('select pg_temp.import(%L,''children'',null,''ai'')',c),'%only be shown in a real photo%');
  perform pg_temp.must_fail(format('select pg_temp.import(%L,''children'',null,null)',c),'%Choose how the image was made%');
  perform pg_temp.must_fail(format('select pg_temp.import(%L,''children'',%L)',c,r),'%without Amanda has no likeness reference%');
- foreach x in array array['child','Children','children ','other','adult',''] loop perform pg_temp.must_fail(format('select pg_temp.import(%L,%L,null)',c,x),'%anyone else cannot be used%'); end loop;
+ foreach x in array array['child','Children','children ','other','adult','amanda_children',''] loop perform pg_temp.must_fail(format('select pg_temp.import(%L,%L,null)',c,x),'%Choose who is shown%'); end loop;
  a:=pg_temp.import(c,'children',null,'layout'); perform pg_temp.attach(c,a); perform pg_temp.approve(c); perform pg_temp.publish(c);
  -- Any other way to the same record: the type function, a correction, a direct write.
  perform pg_temp.must_fail(format('select public.rose_exec_set_image_type(%L,''ai'')',a),'%only be shown in a real photo%'); perform pg_temp.want(public.rose_exec_set_image_type(a,'layout')='layout','The older call');
@@ -59,6 +59,27 @@ do $$ declare c uuid:=pg_temp.camp('CHILDREN refused'); r uuid:=pg_temp.ref(); a
  perform pg_temp.must_fail(format('update public.rose_exec_assets set people=''children'' where id=%L',r),'%');
 end $$;
 select 'PASS: AI, no image type, a likeness reference and any other word are refused in every way in, and refused changes keep the campaign live';
+
+-- Other adults: without Amanda as above; with Amanda the likeness reference and its check stay.
+do $$ declare c uuid; a uuid; r uuid:=pg_temp.ref(); x text; j jsonb; begin
+ foreach x in array array['adults','amanda_adults'] loop
+  c:=pg_temp.camp('ADULTS '||x); perform pg_temp.must_fail(format('select pg_temp.import(%L,%L,%L,''ai'')',c,x,case when x='adults' then null else r end),'%only be shown in a real photo%');
+  perform pg_temp.must_fail(format('select pg_temp.import(%L,%L,%L)',c,x,case when x='adults' then r end),case x when 'adults' then '%without Amanda has no likeness reference%' else '%authorized likeness reference that is not disabled is required%' end);
+  a:=pg_temp.import(c,x,case when x='adults' then null else r end,case when x='adults' then 'layout' else 'photo' end); perform pg_temp.attach(c,a);
+  perform pg_temp.become('two');
+  if x='adults' then perform pg_temp.approve(c);
+  else perform pg_temp.must_fail(format('select pg_temp.approve(%L)',c),'%every check: authorized_likeness%'); perform pg_temp.checked(c,array['product_accuracy','people_shown','authorized_likeness','image_type','claims_and_disclosure','affiliate_attribution']); end if;
+  perform pg_temp.want((select binding->'artwork'->>'people'=x and checks->'people_shown'='true' and (binding->'likeness'<>'null')=(x='amanda_adults') from public.rose_exec_reviews where campaign_id=c),'What the review recorded');
+  perform pg_temp.publish(c); perform pg_temp.want(pg_temp.site(c)='live','Not live');
+  perform pg_temp.want((select array_agg(k order by k) from jsonb_object_keys(pg_temp.public(c)) k)=array['artwork','image_type','shop_url'] and pg_temp.public(c)::text !~* 'adult|people','Public answer: '||pg_temp.public(c)::text);
+  perform pg_temp.must_fail(format('select public.rose_exec_set_image_type(%L,''ai'')',a),'%only be shown in a real photo%'); perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"image_type":"ai"}'',true)',a),'%only be shown in a real photo%');
+  perform pg_temp.must_fail(format('insert into public.rose_exec_assets(object_path,kind,campaign_id,source_revision,reference_id,source_note,image_type,people) values(%L,''campaign_image'',%L,now(),%L,''Synthetic direct table write'',%L,%L)','direct-'||x,c,case when x='adults' then r end,case when x='adults' then 'photo' else 'ai' end,x),'%'); end loop;
+ -- From one to the other: the reference has to be chosen, and goes when Amanda is not there.
+ j:=pg_temp.correct(a,'{"people":"adults"}',true); perform pg_temp.want((select people='adults' and reference_id is null from public.rose_exec_assets where id=a) and pg_temp.public(c) is null,'To adults: '||j::text);
+ perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"people":"amanda_adults"}'')',a),'%choose the authorized likeness reference%');
+ j:=pg_temp.correct(a,format('{"people":"amanda_adults","reference":"%s"}',r)); j:=pg_temp.correct(a,'{"people":"amanda"}'); perform pg_temp.want((select people='amanda' and reference_id=r from public.rose_exec_assets where id=a),'Reference kept');
+end $$;
+select 'PASS: other adults with and without Amanda: only real photos and layouts, the likeness reference exactly when Amanda is shown, nothing for visitors';
 
 do $$ declare c uuid:=pg_temp.camp('CHILDREN corrected'); r uuid:=pg_temp.ref(); a uuid; j jsonb; begin
  a:=pg_temp.import(c,'amanda',r); perform pg_temp.attach(c,a); perform public.rose_exec_review_campaign(c,pg_temp.fp(c),'approved','{"product_accuracy":true,"people_shown":true,"authorized_likeness":true,"image_type":true,"claims_and_disclosure":true,"affiliate_attribution":true}','Synthetic combined review evidence only'); perform pg_temp.publish(c);

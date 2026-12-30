@@ -31,10 +31,13 @@ const CHECKS=['product_accuracy','people_shown','image_type','claims_and_disclos
  pass('without the SQL: the new answer is not offered anywhere, and the two others work as before');
  // Only the one answer "this function does not exist" hides it; any other error is shown like every failed reading.
  await owner('executive_artwork_children');api.fail.rose_exec_people_shown=['error','error','error'];await page.evaluate(()=>{document.querySelector('#status').textContent=''});await page.click('#refresh');await says(page,'Synthetic server error');api.fail={};await api.idle();
- await choose(page,c0);await there(page,true);assert.equal(await row(page).innerText(),'Only children are shown, in whole or in part. No Amanda and no other adult.');
+ // The earlier version of the update, which knows only children: other adults stay refused, in plain words.
+ const answers=list=>{api.types.clear();return api.sql(`set role rose_test_owner; create or replace function public.rose_exec_people_shown() returns text[] language plpgsql stable security invoker set search_path=pg_catalog,pg_temp as $f$ begin perform public.rose_exec_assert_admin(); return array[${list.map(x=>"'"+x+"'")}]; end $f$`)};await answers(['none','amanda','children']);
+ await choose(page,c0);await there(page,true);for(const n of ['adults','amanda-adults'])assert.equal(await page.locator('#people-'+n).isVisible(),false);assert.equal(await row(page).innerText(),'Only children are shown, in whole or in part. No Amanda and no other adult.');
  await page.check('#people [value=other]');assert.match(await page.locator('#people-note').textContent(),/Another adult cannot be recorded, so a picture with one cannot be used here, also when it shows children[.]/);assert(await page.locator('#image-form button').isDisabled());assert.match(await page.locator('#people').innerText(),/Another adult is shown, alone, with Amanda or with children[.]/);await shot(page,'children-adult');
  await page.check('#people [value=children]');assert.equal(await page.locator('#likeness-row').isVisible(),false);await shot(page,'children-choice');
- pass('with the SQL: the answer is offered, no likeness is asked for, and a picture with another adult is refused in plain words');
+ await answers(['none','amanda','children','adults','amanda_adults']);await choose(page,c0);await there(page,true);assert.equal(await page.locator('#people-other-row').isVisible(),false);
+ pass('with the SQL: the answer is offered, no likeness is asked for, and with the earlier version of the SQL a picture with another adult is refused in plain words');
 
  const stage=async library=>{kind=library;const T=t=>library+' '+t,c=await campaign(T('refusals'));await choose(page,c);
   // No step more for the two other answers.

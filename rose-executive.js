@@ -72,9 +72,10 @@ async function isReference(art,blob){
 // Artwork may have been attached before Creative Production asked about children. An answer given here goes into the activity
 // log, which changes neither the approval nor a live campaign.
 const reviewed=c=>{const r=data.gates.get(c)?.review;return r?.matches?String(r.evidence||''):''},childNoted=(c,art)=>window.RoseReferenceCheck.answered(art,data.tasks.filter(t=>t.campaign_id===c))||window.RoseReferenceCheck.says(reviewed(c));
-const hasChild=(c,art)=>window.RoseReferenceCheck.shows(childNoted(c,art||{})),withdraw='If a permission is withdrawn, take down every campaign with this photo. The same file then needs a new confirmation before it can be published again. Rejecting a campaign also ends the confirmation. Posts on other sites have to be deleted there.';
+// What a permission is needed for, as the start of a sentence, or ''.
+const permissionFor=(c,art)=>{const child=window.RoseReferenceCheck.shows(childNoted(c,art||{})),adult=next.withAdults(art?.people);return child&&adult?'A child and another adult are shown':adult?'Another adult is shown':child?'A child is shown':''},withdraw='If a permission is withdrawn, take down every campaign with this photo. The same file then needs a new confirmation before it can be published again. Rejecting a campaign also ends the confirmation. Posts on other sites have to be deleted there.';
 async function mayUse(c,art,blob,what,type=art.image_type){
- const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,person:art.people!=='none',only:art.people==='children',answer:childNoted(c,art),type,note:art.source_note,publicText:data.gates.get(c)?.preview?.caption||'',account:owner,bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
+ const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,people:art.people||'',saved:true,answer:childNoted(c,art),type,note:art.source_note,publicText:data.gates.get(c)?.preview?.caption||'',account:owner,bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
 }
 // The same picture may be saved as AI elsewhere, for example when its clean copy was downloaded and imported again. A person
 // compares each pair that was not compared before. Answers false when the review must be done again first.
@@ -127,7 +128,7 @@ async function publishCampaign(id,fingerprint,path){
  say('Published to the website product page. No social post was made.'+(left?' The previous public file could not be deleted; see “Public files to remove”.':''));
 }
 // Which picture a rejected or ended campaign used. The rejection or take-down already counts, whatever happens here.
-const unknownUse=' It could not be recorded which picture this was. If it shows a child, also take down or reject every other campaign with it.';
+const unknownUse=' It could not be recorded which picture this was. If it shows a child or another adult, also take down or reject every other campaign with it.';
 const publicCopy=path=>call('/storage/v1/object/public/rose-campaign-public/'+encodeURIComponent(path),{},r=>{if(!r.ok)throw Error('Not found');return r.blob()});
 // First the public copy, which is exactly what was shown, but not for long, because it is waiting to be deleted. Then the
 // private file, if it can still be the same one.
@@ -161,7 +162,7 @@ function websitePanel(c,g){
  if(state==='missing'||state==='unknown'){if(g.ready===true)box.append(text('p',state==='missing'?'Not published. Website publishing is not installed yet.':'Website publication could not be checked. Refresh to try again.','muted'));return box}
  if(state==='live'){
   const line=text('p','');line.append(pill('Live on website',true),document.createTextNode(' Since '+date(p.published_at)+'. '));const a=text('a','Open product page');a.href='product.html?id='+encodeURIComponent(c.product_id);a.target='_blank';a.rel='noopener';line.append(a);
-  box.append(line,text('p','Website only. Social posting is not built.','muted'),...(hasChild(c.id,data.assets?.find(a=>a.object_path===g.preview?.artwork_path))?[text('p','A child is shown. '+withdraw,'muted')]:[]),down('Take down'));return box}
+  box.append(line,text('p','Website only. Social posting is not built.','muted'),...(t=>t?[text('p',t+'. '+withdraw,'muted')]:[])(permissionFor(c.id,data.assets?.find(a=>a.object_path===g.preview?.artwork_path))),down('Take down'));return box}
  if(state==='lapsed')box.append(pill('No longer showing',false,true),text('p','This campaign was published, but the product, approval or file has changed. The product page is back to the retailer link. The public file still exists until you take it down'+(p.available?' or publish the new version':'')+'.'));
  if(state==='preparing')box.append(pill('Publication unfinished',false,true),text('p','An earlier attempt did not finish. Nothing is shown on the website. Publish again to continue, or cancel it.'));
  if(p.available===true&&g.preview&&g.fingerprint)box.append(text('p','Publishing makes the approved artwork public and points this product’s shop button to '+g.preview.affiliate_url+'. The retailer link stays on record.'),button('Publish to website',()=>publishCampaign(c.id,g.fingerprint,g.preview.artwork_path)));
@@ -204,7 +205,7 @@ function gatePanel(c){
  box.append(websitePanel(c,g));
  const v=g.preview;if(!v||!g.fingerprint)return box;
  // What a person answered about look-alike AI artwork. Approve stays off until this is known.
- const compared=text('p',''),kid=text('p',''),record=r=>{kid.textContent=hasChild(c.id,r)?'Children: a child is shown. The permission is asked for before this file becomes public. '+withdraw:'';kid.hidden=!kid.textContent;const ids=window.RoseImagePrepare.differs(r.source_note);compared.hidden=!ids.length;compared.replaceChildren(text('strong','Compared with saved AI artwork: '),document.createTextNode('A person looked at both pictures and answered “Different pictures” for '+ids.map(i=>{const a=data.assets?.find(x=>x.id.startsWith(i));return a?nameOf(a)+' (record '+i+')':'record '+i}).join('; ')+'. Check that this is right.'))};
+ const compared=text('p',''),kid=text('p',''),record=r=>{const who=permissionFor(c.id,r);kid.textContent=who?(who==='A child is shown'?'Children: a child is shown':'Permission: '+who[0].toLowerCase()+who.slice(1))+'. The permission is asked for before this file becomes public. '+withdraw:'';kid.hidden=!kid.textContent;const ids=window.RoseImagePrepare.differs(r.source_note);compared.hidden=!ids.length;compared.replaceChildren(text('strong','Compared with saved AI artwork: '),document.createTextNode('A person looked at both pictures and answered “Different pictures” for '+ids.map(i=>{const a=data.assets?.find(x=>x.id.startsWith(i));return a?nameOf(a)+' (record '+i+')':'record '+i}).join('; ')+'. Check that this is right.'))};
  let saved=data.assets?.find(a=>a.object_path===v.artwork_path);compared.hidden=kid.hidden=true;if(saved)record(saved);
  const made=Object.hasOwn(imageTypes,v.image_type||'')?imageTypes[v.image_type]:null,d=document.createElement('details');d.append(text('summary','Review exact campaign evidence'),field('Product',v.name),field('Retailer link (unchanged)',v.retailer_url,true),field('ShopMy link',v.affiliate_url,true),field('Caption',v.caption),field('People',next.people[v.people]?next.people[v.people]+'.':'Not recorded, so the likeness reference applies'),kid,field('Image type',made?made.is+'.':'Not recorded'),compared,field('Label visitors will see',made?.seen));
  const form=text('form','','review'),load=text('button','Load the picture','secondary'),img=document.createElement('img');load.type='button';img.alt='Private campaign artwork under review';img.hidden=true;

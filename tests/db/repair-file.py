@@ -30,7 +30,7 @@ print("""-- PROPOSED, NOT APPLIED. Repairs executive_artwork_children.sql after 
 -- repeated. After: executive_artwork_children_verify.sql and executive_artwork_people_verify.sql.
 --
 -- WHAT HAPPENS TO CAMPAIGNS: the gate file clears the approval of every campaign whose artwork has a recorded answer to
--- "Who is shown?": children, no person, or Amanda. This file does not bring an approval back and publishes nothing, so
+-- "Who is shown?": no person, Amanda, only children, or another adult. This file does not bring an approval back and publishes nothing, so
 -- each of them needs a new combined review and a new "Publish to website". Artwork from before that question keeps its
 -- approval and stays on the website. A campaign with a recorded answer that was approved between the older file and
 -- this one leaves the website until it is reviewed again, because nobody confirmed who is shown.
@@ -41,6 +41,7 @@ begin;
 set local lock_timeout='3s';
 do $$ begin
  if to_regprocedure('public.rose_exec_people_shown()') is null then raise exception 'Nothing to repair: executive_artwork_children.sql is not installed. Nothing was changed'; end if;
+ if coalesce((select prosrc from pg_proc where oid=to_regprocedure('public.rose_exec_people_shown()')),'amanda_adults') not like '%amanda_adults%' then raise exception 'An earlier version of this update is installed. Run executive_artwork_children_rollback.sql, then executive_artwork_children.sql. Nothing was changed'; end if;
  if coalesce((select prosrc from pg_proc where oid=to_regprocedure('public.rose_exec_publication_status(uuid)')),'') not like '%rose_exec_release_info%'
   or coalesce((select prosrc from pg_proc where oid=to_regprocedure('public.rose_exec_guard_task()')),'') not like '%rose_exec_release_receipt%' then
   raise exception 'Apply executive_publication_release.sql first, then this file again. Nothing was changed'; end if;
