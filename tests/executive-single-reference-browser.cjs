@@ -25,6 +25,7 @@ async function admin(browser,width,s,who){
   if(p.endsWith('/rose_exec_tasks'))return ok([first,second].flatMap(id=>['creative','image'].map(kind=>({campaign_id:id,kind,status:'blocked',reason:''}))));
   if(p.endsWith('/rose_exec_publication_queue'))return ok([]);
   if(p.endsWith('/rose_exec_assets')){const old=noPeople(new URL(req.url()));if(old)return ok(old,400)}if(p.endsWith('/rose_exec_assets'))return ok(s.assets);
+  if(p.endsWith('/rpc/rose_exec_people_shown'))return ok(require('./executive-no-library.cjs')(new URL(req.url())),404);
   if(p.endsWith('/rpc/rose_private_image_lookup')){const h=req.postDataJSON().p_hashes,l=s.library;assert(h.length&&h.every(x=>/^[0-9a-f]{64}$/.test(x)));s.asked.push(h);
    return !l?ok(require('./executive-no-library.cjs')(new URL(req.url())),404):l.reply?ok(...l.reply):l.offline?route.abort('failed'):ok([{sha256:h.at(-1),status:'accepted',stored:true,subject:null,people_ok:false,...l}])}
   if(p.includes('/object/list/'))return s.broken==='list'?route.abort('failed'):s.broken==='refused'?ok({message:'no'},403):ok(fileList(s.objects));

@@ -31,7 +31,7 @@ One shared check, `mayUse` in `rose-executive-reference.js`, stands in every way
 
 ### Children in a campaign
 
-Allowed only as campaign artwork, only as a real photo or one that was only cropped or had text added (a second question asks whether a layout is a collage; a collage is refused), and only together with Amanda. Never as a likeness or pose reference, never made or changed with AI, and never sent to an image service.
+Allowed only as campaign artwork, only as a real photo or one that was only cropped or had text added (a second question asks whether a layout is a collage; a collage is refused), and only with Amanda or with no adult at all. Never as a likeness or pose reference, never made or changed with AI, and never sent to an image service.
 
 - When the picture is approved for a campaign, the permission is asked for, with the picture and the text that visitors will read. Without it there is no approval. Publishing asks if it is missing.
 - **Only our own children:** a parent agrees that the photo becomes public on the website and may be used in posts with a shopping link.
@@ -43,7 +43,8 @@ Allowed only as campaign artwork, only as a real photo or one that was only crop
 - The public file is named by a random-looking code, never by the name of the chosen file.
 - A "Yes" stays with the file and cannot be undone. If it was wrong, choose another picture.
 - Known limit: someone refused because of a collage can still save the same picture as "Real photo". The page cannot see the difference.
-- Children **without** Amanda cannot be saved yet: the database can only record "no person" or "Amanda is shown", and neither would be true. It needs a small database change.
+- **Only children, without Amanda:** a third answer to "Who is shown?", offered once `database/executive_artwork_children.sql` is installed (step 3 of the runbook). No likeness reference is asked for; the questions and permissions are the same as above. "No" and "Not sure" are refused, because they contradict the answer. The database itself accepts it only for a real photo or a layout, and only without a likeness reference. Visitors get the same three fields as for any picture, and never this answer.
+- **Another adult,** such as a father, a grandparent or a friend, alone or next to Amanda or the children, cannot be recorded, and neither answer would be true. Choose "Another adult is shown"; the picture is then refused. The page cannot see who is in a picture, so the person who saves it and the reviewer have to look.
 
 ### Where it is checked
 
@@ -52,9 +53,9 @@ Allowed only as campaign artwork, only as a real photo or one that was only crop
 | New reference in Creative Production | yes; a photo it knows is refused and made a reference in the library | yes |
 | Reference made in the library | the database accepts only "Amanda alone" with permission | answered there |
 | A disabled reference is allowed again | yes | if not answered before |
-| New artwork | yes: chosen file, clean copy and the chosen likeness reference | if Amanda is shown |
+| New artwork | yes: chosen file, clean copy and the chosen likeness reference | if Amanda or only children are shown |
 | Clean copy of saved artwork | yes | if not answered before |
-| Record corrected to "Amanda is shown" | yes, and its likeness reference | if not answered before |
+| Record corrected to "Amanda is shown" or "Only children are shown" | yes, and the likeness reference if there is one | if not answered before |
 | Artwork linked to another likeness reference | the reference | no |
 | Saved artwork is attached to a campaign | yes | if not answered before |
 | Combined review, approval | yes | if not answered before |
@@ -91,7 +92,7 @@ Removing a reference names the live campaigns that use it. After the administrat
 
 ## Release runbook
 
-Status: rehearsed on a local database only. NOT APPLIED to production. Two separate steps, each only with the owner's approval.
+Status: rehearsed on a local database only. NOT APPLIED to production. Three separate steps, each only with the owner's approval.
 
 **Order: the website first, then the SQL.** The new pages work without the SQL and at once ask about children, so nothing waits for the database. The SQL alone changes nothing that anyone sees while the library is empty. The other order also works; there is just no reason for it.
 
@@ -277,6 +278,64 @@ diff <(grep '^RECORD' v-before.txt) <(grep '^RECORD' v-after.txt)
 
 Do not judge this step by the first row of a campaign pre-flight: the row "Bulk image intake is not installed" in `executive_publication_preflight.sql` does not recognise these names.
 
+### Step 3: only children, without Amanda
+
+Optional and separate: `database/executive_artwork_children.sql` lets the database record "only children are shown". It needs the artwork update (`executive_artwork_people.sql`). It works with and without step 2; if both are planned, do step 2 first. The website goes first: until this file is installed the pages do not offer the answer. The owner approves this step after a fresh backup, made after step 2 (if step 2 was done) and restored once as described there; the backup from before step 2 is not enough. The worker does not have to be paused.
+
+| Use | File | SHA-256 |
+| --- | --- | --- |
+| check before | `database/executive_artwork_children_preflight.sql` | `cee4cbbadf74bd0c874888a628d224edd42bb03832d3cca3c95253495477cba0` |
+| apply | `database/executive_artwork_children.sql` | `49f36ec9a81b10f3c9128288c2d4284d8c0fd73ca2d830c4352fa5f5db02108d` |
+| check after | `database/executive_artwork_children_verify.sql` | `66c4e4ec087aa1f33475b3593bc6eacf6510c23dae54dcef5429396aa8b630c7` |
+| V | `database/executive_artwork_people_verify.sql` | `a34401c809830bfd3ee99bada9639a6be481e176c573919ed4d6dd124ee5a5e3` |
+| repair, only later if needed | `database/executive_artwork_children_repair.sql` | `39d3ba81397eea72b69147a3c0a86a5f7f1f6303c285dbfb9bc8ba14942c5f46` |
+| undo | `database/executive_artwork_children_rollback.sql` | `042788c913057d64eae15f83fa84361ceeb349b491b64fe58b9e59d16a547ec5` |
+
+Connect as in step 2, points 1 to 4, with `shasum -a 256 database/executive_artwork_*.sql`. V must be the file of this table: it knows both states, with and without this step, and stops on a mixture. An older copy would report a false `STOP` afterwards.
+
+1. **Before.** The first line of the first file must be `PASS|OVERALL|0 stop, 0 to review, 0 wait, 8 pass. Apply only on PASS`. The `grep` must print nothing. `WAIT` means that someone is using the records at this moment: run it again.
+
+```
+\i database/executive_artwork_children_preflight.sql
+\o ~/rose-release/v-before.txt
+\i database/executive_artwork_people_verify.sql
+\o
+\! grep '^STOP' ~/rose-release/v-before.txt
+```
+
+2. **Apply** once. The last line must be `COMMIT`. After any `ERROR` type `rollback;`: nothing was changed. After "lock timeout" run it again. "Apply executive_artwork_people.sql first" means that the artwork update is missing. After a lost connection connect again and run the check after: `STOP` on "All functions installed" means that it was not applied.
+
+```
+\i database/executive_artwork_children.sql
+```
+
+3. **After.** The first line must be `PASS|OVERALL|0 stop, 0 to review, 0 wait, 7 pass. Now run executive_artwork_people_verify.sql`. Then V: the `grep` prints nothing, both first rows are the same, and the `diff` in the second Terminal window shows at most the last worker run and what people or the worker did meanwhile. V also says "executive_artwork_children.sql is installed" in a `NOTE`.
+
+```
+\i database/executive_artwork_children_verify.sql
+\o ~/rose-release/v-after.txt
+\i database/executive_artwork_people_verify.sql
+\o
+\! grep '^STOP' ~/rose-release/v-after.txt
+\! head -1 ~/rose-release/v-before.txt ; head -1 ~/rose-release/v-after.txt
+```
+
+```sh
+diff <(grep '^RECORD' ~/rose-release/v-before.txt) <(grep '^RECORD' ~/rose-release/v-after.txt)
+```
+
+4. **Page.** Press Refresh in Creative Production: "Only children are shown, in whole or in part. No Amanda and no other adult." is offered. Nothing has to be saved. If it is not offered after a minute, run `notify pgrst, 'reload schema';`.
+
+**Undo:** `\i database/executive_artwork_children_rollback.sql`, before any rollback of the artwork update, the release or the gate. It refuses and changes nothing once a record says "only children": then leave the update installed, and take campaigns down if they should not be public. Unused, it restores exactly the state before.
+
+**If the gate or release file is applied again later:** there is one way back. Do not use `executive_artwork_people.sql` or `executive_artwork_children.sql`: they refuse then and change nothing.
+
+1. If the gate file was applied: `\i database/executive_publication_release.sql`.
+2. `\i database/executive_artwork_children_repair.sql`. The last line must be `COMMIT`. "Apply executive_publication_release.sql first" means that point 1 is missing.
+3. Both checks as under "After". V names the same files in its `STOP` row until this is done.
+
+The gate file clears the approval of every campaign with a recorded answer to "Who is shown?": only children, no person, and Amanda. They leave the website at once. The repair publishes nothing, so each of them needs a new combined review and "Publish to website" again. The same is true for one that was approved between the older file and the repair. Campaigns with artwork from before that question keep their approval and stay on the website. Campaigns that were taken down, rejected or never approved stay hidden.
+
 ### A saved test picture
 
 Only if the owner approved it. Use a made-up picture, never a photo of a person, and begin the note with `TEST RECORD`. Saving creates one record in `rose_exec_assets`, one file in the private bucket `rose-executive-assets`, and lines in the activity log. Nothing becomes public.
@@ -316,4 +375,4 @@ Visitors and signed-in people who are not administrators can do none of this. An
 
 ## Tests
 
-`tests/private-image-intake.sh` and `tests/private-image-library.sh` need a disposable PostgreSQL. `tests/image-library-browser.cjs` drives both pages against that SQL. `tests/db/library-guard.sh` covers the check of the likeness reference in the database, with existing campaigns, without and with the artwork update. `tests/bulk-intake.test.cjs` and `tests/bulk-upload-browser.cjs` cover the uploader alone.
+`tests/private-image-intake.sh` and `tests/private-image-library.sh` need a disposable PostgreSQL. `tests/image-library-browser.cjs` drives both pages against that SQL. `tests/db/library-guard.sh` covers the check of the likeness reference in the database, with existing campaigns, without and with the artwork update. `tests/db/artwork-children.sh` and `tests/db/artwork-children.cjs` cover pictures of only children. `tests/bulk-intake.test.cjs` and `tests/bulk-upload-browser.cjs` cover the uploader alone.

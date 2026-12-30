@@ -4,9 +4,9 @@
 set -uo pipefail
 source "$(dirname "$0")/rehearsal-lib.sh"
 start=${pre}_start; make "$start"; base "$start" $CORE; own "$start" -f $GATE; own "$start" -f $REL
-# PART=family or PART=pages runs only that part.
+# PART=pages, family or children runs only that part.
 PART=${PART:-all}; code=0
-if [ $PART != family ]; then
+if [ $PART = pages ] || [ $PART = all ]; then
 for width in ${WIDTHS:-390 1440}; do d=${pre}_$width; make "$d" "$start"; node tests/db/artwork-pages.cjs "$d" "$width" || code=1; done
 # The clean copy that is made when a picture is chosen, and of artwork saved earlier.
 for width in ${WIDTHS:-390 1440}; do d=${pre}_clean_$width; make "$d" "$start"; node tests/db/artwork-clean.cjs "$d" "$width" || code=1; done
@@ -14,4 +14,7 @@ for width in ${WIDTHS:-390 1440}; do d=${pre}_clean_$width; make "$d" "$start"; 
 for width in ${WIDTHS:-390 1440}; do d=${pre}_library_$width; make "$d" "$start"; node tests/db/artwork-library.cjs "$d" "$width" || code=1; done
 fi
 # Children in a campaign, without and with the library.
-[ $PART = pages ] || for width in ${WIDTHS:-390 1440}; do d=${pre}_family_$width; make "$d" "$start"; node tests/db/artwork-family.cjs "$d" "$width" || code=1; done; exit $code
+[ $PART != family ] && [ $PART != all ] || for width in ${WIDTHS:-390 1440}; do d=${pre}_family_$width; make "$d" "$start"; node tests/db/artwork-family.cjs "$d" "$width" || code=1; done
+# Only children, without Amanda: before and after executive_artwork_children.sql, without and with the library.
+case $PART in pages|family) ;; *) for width in ${WIDTHS:-390 1440}; do d=${pre}_children_$width; make "$d" "$start"; node tests/db/artwork-children.cjs "$d" "$width" || code=1; done ;; esac
+exit $code

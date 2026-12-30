@@ -64,8 +64,8 @@ async function cannotCompare(e){
 }
 // Artwork may have been saved before Creative Production checked it, or another way, so it is compared again here.
 async function isReference(art,blob){
- const none=art.people==='none';
- // Without a person there is no likeness of its own, so every saved reference is known instead.
+ const none=next.withoutAmanda(art.people);
+ // Without Amanda there is no likeness of its own, so every saved reference is known instead.
  const saved=await request('rose_exec_assets?select=object_path&kind='+(none?'in.(likeness,pose)&limit=1000':'eq.likeness&id=eq.'+encodeURIComponent(art.reference_id)));
  return window.RoseReferenceCheck.matches(blob,none?saved.map(a=>a.object_path):saved[0].object_path,comparing('your private photos'));
 }
@@ -74,7 +74,7 @@ async function isReference(art,blob){
 const reviewed=c=>{const r=data.gates.get(c)?.review;return r?.matches?String(r.evidence||''):''},childNoted=(c,art)=>window.RoseReferenceCheck.answered(art,data.tasks.filter(t=>t.campaign_id===c))||window.RoseReferenceCheck.says(reviewed(c));
 const hasChild=(c,art)=>window.RoseReferenceCheck.shows(childNoted(c,art||{})),withdraw='If a permission is withdrawn, take down every campaign with this photo. The same file then needs a new confirmation before it can be published again. Rejecting a campaign also ends the confirmation. Posts on other sites have to be deleted there.';
 async function mayUse(c,art,blob,what,type=art.image_type){
- const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,person:art.people!=='none',answer:childNoted(c,art),type,note:art.source_note,publicText:data.gates.get(c)?.preview?.caption||'',account:owner,bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
+ const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,person:art.people!=='none',only:art.people==='children',answer:childNoted(c,art),type,note:art.source_note,publicText:data.gates.get(c)?.preview?.caption||'',account:owner,bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
 }
 // The same picture may be saved as AI elsewhere, for example when its clean copy was downloaded and imported again. A person
 // compares each pair that was not compared before. Answers false when the review must be done again first.
@@ -214,7 +214,7 @@ function gatePanel(c){
  d.firstChild.onclick=()=>{if(!d.open&&img.hidden)load.onclick()};
  form.append(load,img,warning,text('p','The artwork must not be the private reference photo. Publishing refuses the same picture, but does not recognize a cropped, edited or recolored copy of a private photo, so compare them yourself.'));const boxes={};
  // Which questions apply depends on who is shown. Artwork without that answer keeps the earlier five.
- const asked=Object.entries(checks).filter(([k])=>k==='people_shown'?!!v.people:k!=='authorized_likeness'||v.people!=='none');
+ const asked=Object.entries(checks).filter(([k])=>k==='people_shown'?!!v.people:k!=='authorized_likeness'||!next.withoutAmanda(v.people));
  for(const [k,label] of asked){const l=text('label','','exec-check'),i=document.createElement('input');i.type='checkbox';i.name=k;boxes[k]=i;l.append(i,document.createTextNode(k==='image_type'?label+': '+(made?made.is:'not recorded'):k==='people_shown'?label+': '+(next.people[v.people]||'not recorded'):label));form.append(l)}
  const l=text('label','What did you check?'),note=document.createElement('textarea');note.name='evidence';note.minLength=20;note.maxLength=1470;l.append(note);
  const key=c.id+' '+g.fingerprint,draft=drafts.get(key);if(draft){note.value=draft.evidence;for(const k of draft.checked)if(boxes[k])boxes[k].checked=true;d.open=true}

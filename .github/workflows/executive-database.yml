@@ -48,6 +48,11 @@ jobs:
           PGHOST: 127.0.0.1
           PGPORT: '5432'
           PGUSER: postgres
+      - run: bash tests/db/artwork-children.sh
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
       - run: bash tests/db/library-guard.sh
         env:
           PGHOST: 127.0.0.1
@@ -66,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [pages, family]
+        part: [pages, family, children]
     services:
       postgres:
         image: postgres:17

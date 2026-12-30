@@ -420,7 +420,63 @@ HEAD='''-- %s executive_artwork_people.sql. Read only: one statement that change
 write('executive_artwork_people_preflight.sql',HEAD%('Run BEFORE','Apply only on PASS. Keep the RECORD rows.')
  +once(once(body,'@STAGE@',' before this file').replace('@EXP@',lines('exp-post')+',\n'+lines('exp-kept')),"to_regclass(needs) is not null)",
   "to_regclass(needs) is not null\n or needs='public.kept_by_rollback' and exists(select 1 from pg_attribute where attrelid=to_regclass('public.rose_exec_assets') and attname='people' and not attisdropped))"))
-after=body.replace(post,lines('fn-people')); assert after!=body
-after=once(after,"'All 47 present'","'All %d present'"%len(open(L+'fn-people').read().split(')\n')[:-1]))
-after=once(after,"The gate file was applied after the release file: apply executive_publication_release.sql now'","The gate file was applied after the release file: apply executive_publication_release.sql and executive_artwork_people.sql now'")
-write('executive_artwork_people_verify.sql',HEAD%('Run AFTER','Compare the RECORD rows with those from before; only the activity log and last worker run may differ.')+after.replace('@STAGE@',' after this file').replace('@EXP@',lines('exp-people')))
+# This file also knows the later executive_artwork_children.sql. Which of the two states must hold is decided by the traces
+# that file leaves; a mixture of both stops.
+def rows(f): return [x for x in open(L+f,encoding='utf-8').read().splitlines() if x]
+def parts(a,b): return [x for x in a if x in b],[x for x in a if x not in b],[x for x in b if x not in a]
+FN,FNOFF,FNON=parts(rows('fn-people'),rows('fn-children')); library=rows('exp-library')
+EX,EXOFF,EXON=parts([x for x in rows('exp-people') if x not in library],rows('exp-children'))
+assert (len(FNOFF),len(FNON),len(EXOFF),len(EXON))==(6,7,1,1),'The children file changes something else as well'
+KIDS="""select exists(select 1 from pg_constraint where conrelid=to_regclass('public.rose_exec_assets') and conname='rose_exec_assets_people_check' and pg_get_constraintdef(oid) like '%children%') or to_regprocedure('public.rose_exec_people_shown()') is not null"""
+after=once(body,"fn(sig,want,acl) as (values -- every function after this release; acl = anon, authenticated, service_role\n"+post+"\n),",
+ "kids(installed) as materialized ("+KIDS+"),\nfn(sig,want,acl) as (values -- every function after this release; acl = anon, authenticated, service_role\n"+',\n'.join(x.rstrip(',') for x in FN)
+ +"\n union all select * from (values -- without executive_artwork_children.sql\n"+',\n'.join(FNOFF)+"\n ) x(sig,want,acl) where not (select installed from kids)"
+ +"\n union all select * from (values -- with it\n"+',\n'.join(FNON)+"\n ) x(sig,want,acl) where (select installed from kids)\n),")
+after=once(after,"'All 47 present'","'All '||(select count(*) from fn)||' present'")
+after=once(after,"to_regclass(needs) is not null)","to_regclass(needs) is not null\n or needs='children '||case when (select installed from kids) then 'installed' else 'not installed' end)")
+after=once(after,"needs is null or to_regclass(needs)","needs is null or needs not like 'children %' and to_regclass(needs)")
+after=once(after,"""||case when bool_or(sig like 'rose_exec_publication_status%') and count(*)=2 then '. The gate file was applied after the release file: apply executive_publication_release.sql now' else '. An older file may have been applied again' end""",
+ """||'. An older file was applied again. Apply '||case when bool_or(sig like 'rose_exec_publication_status%') then 'executive_publication_release.sql now, then ' else '' end||case when (select installed from kids) then 'executive_artwork_children_repair.sql' else 'executive_artwork_people.sql' end||', and nothing else'""")
+after=once(after," union all select 41,'Approvals cleared"," union all select 42,'Children without Amanda','NOTE','executive_artwork_children.sql is '||case when installed then 'installed' else 'not installed' end from kids\n union all select 41,'Approvals cleared")
+def when(list_,state): return [x.replace('(null,',"('children "+state+"',",1) for x in list_]
+write('executive_artwork_people_verify.sql',HEAD%('Run AFTER','Compare the RECORD rows with those from before; only the activity log and last worker run may differ.\n-- It passes with and without the later executive_artwork_children.sql, and stops on a mixture.')
+ +after.replace('@STAGE@',' after this file').replace('@EXP@',',\n'.join(EX+library+when(EXOFF,'not installed')+when(EXON,'installed'))))
+# ---- executive_artwork_children.sql: two short checks of only what that file touches. The one above checks the rest. ----
+def rule(x): return x.split("people_check',",1)[1].rstrip()[:-1]
+SMALL="""-- @WHEN@ executive_artwork_children.sql. Read only: one statement that changes nothing.
+-- First row: OVERALL. @HOW@
+-- It looks only at what that file touches. executive_artwork_people_verify.sql checks everything else, before and after.
+-- Generated by tests/db/check-files.py, tested by tests/db/artwork-children.sh.
+with fn(sig,want,acl) as (values
+@FN@
+),
+have as (select fn.*,p.oid,p.proowner,@FP@ as got,@ACL@ as may from fn left join pg_proc p on p.oid=to_regprocedure('public.'||sig)),
+con as (select c.convalidated,@CON@ as def from (select 1) one left join pg_constraint c on c.conrelid=to_regclass('public.rose_exec_assets') and c.conname='rose_exec_assets_people_check'),
+checks(n,item,result,detail) as (
+ select 1,'PostgreSQL version',case when current_setting('server_version_num')::int between 160000 and 179999 then 'PASS' else 'STOP' end,current_setting('server_version')||'. Tested on 16 and 17 only'
+ union all select 2,'Account running this',case when (rolname='postgres' or rolname='rose_test_owner') and (rolsuper or rolbypassrls) then 'PASS' else 'STOP' end,current_user||'. Must be postgres and bypass row security' from pg_roles where rolname=current_user
+@ROWS@ union all select 20,'Private Image Library','NOTE',case when to_regprocedure('public.rose_private_image_guard()') is null then 'Not installed' else 'Installed' end||'. Either is right'
+)
+"""
+BEFORE="""
+ union all select 3,'Not installed yet',case when to_regprocedure('public.rose_exec_people_shown()') is null and coalesce(def,'') not like '%children%' then 'PASS' else 'STOP' end,case when to_regprocedure('public.rose_exec_people_shown()') is null and coalesce(def,'') not like '%children%' then 'Correct' else 'It is installed, wholly or partly: use executive_artwork_children_verify.sql' end from con
+ union all select 4,'The artwork update is installed',case when count(oid)=6 then 'PASS' else 'STOP' end,case when count(oid)=6 then 'Yes' else 'Missing: '||string_agg(sig,', ') filter(where oid is null)||'. Apply executive_artwork_people.sql first' end from have
+ union all select 5,'The six functions it replaces',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Not as released: '||string_agg(sig,', ')||'. Applying would replace a version nobody has compared','Exactly as released') from have where oid is not null and (got<>want or may<>acl)
+ union all select 6,'The rule for who is shown',case when def=@RULE@ and convalidated then 'PASS' else 'STOP' end,coalesce(def,'Missing') from con
+ union all select 7,'This account can change them',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Not owned by this account: '||string_agg(x,', '),'Yes') from (select sig x from have where not pg_has_role(proowner,'USAGE') union all select c.oid::regclass::text from pg_class c where c.oid=to_regclass('public.rose_exec_assets') and not pg_has_role(c.relowner,'USAGE')) z
+ union all select 8,'Artwork records are not in use',case when count(*)=0 then 'PASS' else 'WAIT' end,case when count(*)=0 then 'No other session is using them' else count(*)||' other session(s) are using them. Run this again; if it stays, close other editor tabs. Applying would give up after 3 seconds and change nothing' end
+  from (select distinct pid from pg_locks where locktype='relation' and pid<>pg_backend_pid() and database=(select oid from pg_database where datname=current_database()) and relation=to_regclass('public.rose_exec_assets')) z
+"""
+AFTER="""
+ union all select 3,'All functions installed',case when count(oid)=7 then 'PASS' else 'STOP' end,case when count(oid)=7 then 'All 7 present' else 'Missing: '||string_agg(sig,', ') filter(where oid is null)||'. The file is not installed, or not completely' end from have
+ union all select 4,'Functions are the released versions',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Different: '||string_agg(sig,', ')||'. An older file was applied again. Apply '||case when to_regprocedure('public.rose_exec_people_shown()') is null then 'executive_artwork_children.sql' else 'executive_publication_release.sql if the gate file was applied, then executive_artwork_children_repair.sql' end,'All match') from have where oid is not null and got<>want
+ union all select 5,'Who may call each function',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Wrong access: '||string_agg(sig||' '||may||' instead of '||acl,', '),'Exactly as intended. No visitor can ask which answers exist') from have where oid is not null and may<>acl
+ union all select 6,'The rule for who is shown',case when def=@RULE@ and convalidated then 'PASS' else 'STOP' end,coalesce(def,'Missing') from con
+ union all select 7,'Function owner',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Owned by an account that cannot bypass row security: '||string_agg(sig,', '),'Every owner bypasses row security') from have join pg_roles r on r.oid=proowner where not (rolsuper or rolbypassrls)
+"""
+for name,when_,how,fns,body_,con,end in (
+ ('preflight','Run BEFORE','Apply only on PASS. STOP: do not apply, the detail says why. WAIT: do what it says and run this again.',FNOFF,BEFORE,EXOFF[0],'Apply only on PASS'),
+ ('verify','Run AFTER','STOP: something is wrong or only partly applied; the detail says what.',FNON,AFTER,EXON[0],'Now run executive_artwork_people_verify.sql')):
+    text=SMALL.replace('@ROWS@',body_.lstrip('\n'))
+    for a,b in (('@WHEN@',when_),('@HOW@',how),('@FN@',',\n'.join(fns)),('@FP@',FP),('@ACL@',ACL),('@CON@',nrm('pg_get_constraintdef(c.oid)')),('@RULE@',rule(con))): text=text.replace(a,b)
+    write('executive_artwork_children_'+name+'.sql',text+TAIL%end)

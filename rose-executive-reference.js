@@ -187,9 +187,9 @@ function askOthers(file,type,publicText){
 // note. answer: what was answered before (answered). account: who is signed in. publicText: set when the picture is approved
 // or published, and only then the permission is asked for. bad(reason) makes the error; kept ends the sentence "could not be
 // checked, so …". log(path,method,body): one request to the activity log.
-// campaign: which one it is for, if any. Returns the line to keep with the picture: '', one of LINES, or the whole record of
-// the permission.
-async function mayUse(files,{send,person=true,answer='',use='artwork',type,note='',publicText,account='',log,campaign,bad=Error,kept='nothing was changed.'}){
+// campaign: which one it is for, if any. only: it is recorded as showing only children, so "No" cannot be right.
+// Returns the line to keep with the picture: '', one of LINES, or the whole record of the permission.
+async function mayUse(files,{send,person=true,answer='',use='artwork',type,note='',publicText,account='',log,campaign,bad=Error,kept='nothing was changed.',only=false}){
  const mine=round,running=()=>{if(mine!==round)throw Error('Stopped')},hashes=[...new Set(await Promise.all(files.map(sha)))],[hash]=hashes,artwork=use==='artwork';
  const known=await library(hashes,{send,direct:use==='direct',children:artwork,bad,kept}),marked=known.some(r=>r.people_ok!==true);running();
  const here=r=>(r.campaign_id??null)===(campaign??null),visit=campaign+' '+hash,rows=await history(hashes,{log,bad,kept}),record=detail=>keep(detail+' File with checksum '+hash+(hashes[1]?', made from '+hashes[1]:'')+'.',{log,campaign,bad,kept});running();
@@ -197,13 +197,15 @@ async function mayUse(files,{send,person=true,answer='',use='artwork',type,note=
  let said=['others','own'].find(a=>a===answer||rows.some(r=>says(r.detail)===a))||'';
  if(!person&&(marked||said))throw bad('it is recorded as “No person is shown”, but '+(marked?'the Private Image Library says that it shows a child.':'someone said that it shows a child.')+' Correct who is shown.');
  if(!person)return '';
+ if(only&&known.length&&!marked)throw bad('“Only children are shown” was chosen, but the Private Image Library says that it shows only Amanda. Correct whichever is wrong.');
  // A "No" counts only for its own campaign, so that a wrong one does not spread.
- if(!said&&!marked&&(known.length||answer==='no'||sure.has(visit)||rows.some(r=>here(r)&&says(r.detail)==='no')))said='no';
+ if(!said&&!only&&!marked&&(known.length||answer==='no'||sure.has(visit)||rows.some(r=>here(r)&&says(r.detail)==='no')))said='no';
  if(!said){
   said=await askChild(files[0]);running();
   if(!said)throw bad('the question whether it shows a child was not answered, so '+kept+' Press the button again and choose an answer.');
   if(said==='unsure')throw bad('a picture cannot be used while you are not sure whether it shows a child. Look closely or ask someone who knows, or choose another picture.');
   if(said==='no'&&marked)throw bad('you answered “No”, but the Private Image Library says that it shows a child. If the library is wrong, correct it there first.');
+  if(said==='no'&&only)throw bad('you answered that it shows no child, but “Only children are shown” was chosen. One of the two is wrong. Correct who is shown, or press the button again and answer again.');
   if(said==='no')sure.add(visit);
  }
  if(said==='no'){
