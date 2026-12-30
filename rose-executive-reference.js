@@ -199,8 +199,8 @@ function askWritten(file,kind,type,publicText){
 // checked, so …". log(path,method,body): one request to the activity log.
 // campaign: which one it is for, if any. people: the answer to "Who is shown?"; person: false when nobody is.
 // saved: the picture is saved already, with this answer unless later is given. later: a list. What has to be written to the
-// activity log is put there, and the caller writes it once the picture or the correction is saved, so that a refused save
-// leaves nothing behind. later.campaigns: other campaigns that used this file before anyone said that it shows another adult.
+// activity log is put there, and the caller writes it after its own checks, right before the picture or the correction is saved,
+// so that a refused save leaves nothing behind and nothing is saved without it. later.campaigns: other campaigns that used this file before anyone said that it shows another adult.
 // Returns the line to keep with the picture: '', one of LINES, or the whole record of the permission.
 async function mayUse(files,{send,people='',person=people!=='none',answer='',use='artwork',type,note='',publicText,account='',log,campaign,bad=Error,kept='nothing was changed.',saved=false,later}){
  const only=people==='children',adults=people==='adults'||people==='amanda_adults';
@@ -216,10 +216,11 @@ async function mayUse(files,{send,people='',person=people!=='none',answer='',use
  if((only||adults)&&alone)throw bad('“'+(only?'Only children are shown':'Another adult is shown')+'” was chosen, but the Private Image Library says that it shows only Amanda. Correct whichever is wrong.');
  // A "No" counts only for its own campaign, so that a wrong one does not spread.
  if(!said&&!only&&!marked&&(alone||answer==='no'||sure.has(visit)||rows.some(r=>here(r)&&says(r.detail)==='no')))said='no';
- const first=adults&&!grown&&(!saved||!!later);if(first&&later)later.campaigns=[...new Set(rows.map(r=>r.campaign_id).filter(id=>id&&id!==campaign))];
+ const first=adults&&!grown&&(!saved||!!later);if(adults&&later)later.campaigns=[...new Set(rows.map(r=>r.campaign_id).filter(id=>id&&id!==campaign))];
  if(said&&first){if(await askAdult(files[0],people)!=='yes')throw bad('it was not confirmed that another adult is shown, so '+kept+' Choose again who is shown.');running()}
+ let now=false;
  if(!said){
-  said=await askChild(files[0],first?people:'');running();
+  now=true;said=await askChild(files[0],first?people:'');running();
   if(!said)throw bad('the question whether it shows a child was not answered, so '+kept+' Press the button again and choose an answer.');
   if(said==='unsure')throw bad('a picture cannot be used while you are not sure whether it shows a child. Look closely or ask someone who knows, or choose another picture.');
   if(said==='no'&&marked)throw bad('you answered “No”, but the Private Image Library says that it shows a child. If the library is wrong, correct it there first.');
@@ -235,7 +236,7 @@ async function mayUse(files,{send,people='',person=people!=='none',answer='',use
  // Every reason to refuse comes before anything is written, so that a wrong choice does not stay with the file. One exception:
  // "Yes, a child" about a picture that is saved already, or about a reference. Otherwise the next person could answer "No"
  // and never know. The question says that a "Yes" stays.
- const refuse=async reason=>{if((saved||!artwork)&&said!=='no'&&!noted(LINES[said]))await write(LINES[said]+' Answered by an administrator.');running();throw bad(reason)};
+ const refuse=async reason=>{if((saved||!artwork)&&said!=='no'&&!noted(LINES[said]))await write(LINES[said]+' Answered by an administrator.');running();throw bad(reason+((saved||!artwork)&&now&&said!=='no'?' Your “Yes” was kept: it stays with this file.':''))};
  if(!artwork)await refuse('a picture that shows a child cannot be a reference. Choose another picture.');
  const {saysAI,declaresAI}=window.RoseImagePrepare;let ai=type==='ai'||saysAI(note);
  for(const f of files)ai||=await declaresAI(new Uint8Array(await f.arrayBuffer())).catch(()=>false);running();

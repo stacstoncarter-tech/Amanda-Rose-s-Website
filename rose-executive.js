@@ -141,6 +141,7 @@ async function endedUse(campaign,read,message){
 }
 async function takeDown(release,path,campaign){
  const r=await rpc('release_takedown',{p_release:release});if(r?.state!=='down')throw Error('Take down was not confirmed. Refresh and check the campaign.');
+ say('Taken down from the product page. Deleting the public file…');
  const file=await shownFile(release,r.public_path||path),left=await removeAll([r.public_path||path]);
  await endedUse(campaign,file,left?'Taken down from the product page, but the public file could not be deleted. Try again under “Public files to remove”.':'Taken down, and the public file was deleted. '+cached);
 }
