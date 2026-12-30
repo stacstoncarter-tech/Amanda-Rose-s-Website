@@ -2,9 +2,9 @@
 'use strict';
 // What each campaign step still needs, in plain words. Only explains: the database decides what is reviewable,
 // ready or live. Used by Creative Production and Executive Command Center, so both always say the same.
-const people={none:'No person is shown',amanda:'Amanda is shown',children:'Only children are shown, no adult'};
+const people={none:'No person is shown',amanda:'Amanda is shown',children:'Only children are shown, no adult',adults:'Another adult is shown, without Amanda',amanda_adults:'Amanda and another adult are shown'};
 // Amanda is not in the picture, so there is no likeness to authorize.
-const withoutAmanda=people=>people==='none'||people==='children';
+const withoutAmanda=people=>['none','children','adults'].includes(people),withAdults=people=>people==='adults'||people==='amanda_adults';
 // The rule the publication gate uses for notes: 20 readable characters, 10 of them letters or digits.
 const blanks=/[\s\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8]+/g;
 const readable=value=>{const t=String(value??'').replace(blanks,' ').trim();return [...t].length>=20&&(t.match(/[\p{L}\p{N}]/gu)||[]).length>=10};
@@ -62,5 +62,5 @@ function explain(kind,{campaign:c,tasks,assets,gate}){
   :say('waiting',gate.state==='on_hold'?'Approved, but an administrator is holding this campaign.':'Approved. It can be published once the product itself is published and available in Shop Manager.');
 }
 const words={done:'Done',todo:'To do',problem:'Needs attention',waiting:'Waiting'};
-window.RoseCampaignNext=Object.freeze({explain,artworkProblem,readable,stale,people,withoutAmanda,words,unavailable});
+window.RoseCampaignNext=Object.freeze({explain,artworkProblem,readable,stale,people,withoutAmanda,withAdults,words,unavailable});
 })();

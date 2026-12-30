@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [pages, family, children]
+        part: [pages, family, children, adults]
     services:
       postgres:
         image: postgres:17
