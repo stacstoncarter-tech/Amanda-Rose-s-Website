@@ -330,8 +330,15 @@ async function mayRefer(id,start){
   await window.RoseReferenceCheck.mayRefer(a.object_path,{read:privateFile,send:(name,body)=>request('/rest/v1/rpc/'+name,'POST',JSON.stringify(body),'application/json'),log:rest,bad});alive(mine);
  }catch(e){alive(mine);throw e}
 }
+// What was answered goes to the activity log once the picture is saved. If that fails, it is written when the picture is attached,
+// because the record itself keeps the answer. Tells which live campaigns show the same file without naming another adult.
+async function written(later){
+ let text='';for(const write of later)try{await write()}catch(e){if(e.stopped)throw e;text=' Your answer could not be written to the activity log yet. That is done when you attach the picture.';break}
+ const live=campaigns.filter(c=>(later.campaigns||[]).includes(c.id)&&gates?.get(c.id)?.publication?.state==='live'&&!next.withAdults(assets.find(a=>attached(a,c))?.people)).map(c=>'“'+links.hide(c.product?.name||c.id)+'”');
+ return text+(live.length?' The same file is live in '+live.join(', ')+', where no other adult is recorded. If one is shown, take that campaign down.':'');
+}
 // A picture that is saved already. It is asked about once, unless nobody is shown.
-const mayUseSaved=(a,blob,{again=false,type=a.image_type,only=a.people==='children',grown=next.withAdults(a.people)}={})=>mayUse([blob],{only,adults:grown,person:a.people!=='none'||again,answer:again?'':window.RoseReferenceCheck.answered(a,tasks),use:a.kind==='campaign_image'?'artwork':'reference',type,note:a.source_note,campaign:a.campaign_id||null,bad:reason=>Error('Not saved: '+reason)});
+const mayUseSaved=(a,blob,{again=false,type=a.image_type,people:shown=a.people,later}={})=>mayUse([blob],{people:shown||'',saved:true,later,answer:again?'':window.RoseReferenceCheck.answered(a,tasks),use:a.kind==='campaign_image'?'artwork':'reference',type,note:a.source_note,campaign:a.campaign_id||null,bad:reason=>Error('Not saved: '+reason)});
 async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,from){
  if(!file)throw Error('Choose an image first');
  const mine=epoch,named=links.has(file.name)?'The chosen image':file.name,bad=reason=>Error('“'+named+'” was not saved: '+reason);
@@ -349,7 +356,7 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
  // A file extension or MIME alone is not proof of valid image content.
  try{if(!await isType(file))throw 0;(await createImageBitmap(file)).close()}catch{alive(mine);throw bad('the image is damaged or is not really a '+allowed[file.type].toUpperCase()+'.')}
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
- const child=await mayUse([file,original],{only:(from?.people||shown)==='children',adults:next.withAdults(from?.people||shown),person:(from?.people||shown)!=='none',answer:from?window.RoseReferenceCheck.answered(from,tasks):'',use:kind==='campaign_image'?'artwork':'direct',type,note:from?.source_note,campaign,bad,kept:'nothing was uploaded. Your entries are kept.'});
+ const later=[],child=await mayUse([file,original],{people:from?.people||shown||'',saved:!!from,later:from?undefined:later,answer:from?window.RoseReferenceCheck.answered(from,tasks):'',use:kind==='campaign_image'?'artwork':'direct',type,note:from?.source_note,campaign,bad,kept:'nothing was uploaded. Your entries are kept.'});
  alive(mine);
  // The private reference photo itself must never become artwork. If that cannot be ruled out, nothing is saved.
  if(kind==='campaign_image'){
@@ -406,12 +413,12 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
   if(e.stopped)throw e;if(tokenRefused(e))throw expired();if(uncertain(e))throw unconfirmed();
   // An earlier attempt may have registered it although its reply was lost. Check before calling this a failure.
   let known;try{known=(await rest('rose_exec_assets?select=id,object_path&object_path=eq.'+encodeURIComponent(job.path))).find(a=>a.object_path===job.path)}catch(e2){if(e2.stopped)throw e2;throw unconfirmed()}
-  if(known){const typed=await recordType(known.id);pendingUpload=null;return 'Saved. An earlier attempt had already registered this image, with the note entered at that time.'+(shown?' Open it to check its details.':'')+typed+await removeUnregistered()}
+  if(known){const typed=await recordType(known.id);pendingUpload=null;return 'Saved. An earlier attempt had already registered this image, with the note entered at that time.'+(shown?' Open it to check its details.':'')+await written(later)+typed+await removeUnregistered()}
   pendingUpload=null;
   leftovers.push(job.path);const left=await removeUnregistered();
   throw Object.assign(bad(e.message+(left?'.'+left:'. The unregistered upload was removed.')),{refresh:true});
  }
- const typed=await recordType(id);pendingUpload=null;return done+typed+await removeUnregistered();
+ const typed=await recordType(id);pendingUpload=null;return done+await written(later)+typed+await removeUnregistered();
 }
 // A lost reply is not a failure: read the task back before deciding.
 async function recordEvidence(name,body,kind,confirmed){
@@ -475,7 +482,7 @@ const unsure=e=>{if(e.stopped)throw e;throw uncertain(e)?Error('This was not con
 const together=group=>group.length?', also for '+(group.length===1?'the other record':'the '+group.length+' other records')+' of this picture':'';
 // Sends only what differs from the record as it was opened. The database refuses it if someone changed the record since.
 async function correct(a,blob){
- let extra='',group=[],different=[];const change={},text=$('fix-note').value.trim();
+ let extra='',group=[],different=[];const later=[],change={},text=$('fix-note').value.trim();
  // The line about the clean copy is not shown in the form and always stays.
  if(text!==clean.own(a.source_note).trim())change.note=clean.own(documented(text,'the source and authorized use'))+clean.added(a.source_note);
  if(a.kind==='campaign_image'){
@@ -496,12 +503,12 @@ async function correct(a,blob){
  if(change.people==='none'&&next.withAdults(a.people))throw Error('Not saved: it is recorded that this picture shows another adult, so “No person is shown” cannot be right. If the record was wrong, choose another picture.');
  const known=change.people||a.people;
  if((known==='children'||next.withAdults(known))&&change.image_type==='ai')throw Error('Not saved: a picture of '+(known==='children'?'a child':'another adult or a child')+' must not be made or changed with AI. Choose a real photo.');
- if(change.people&&change.people!=='none'){const child=await mayUseSaved(a,blob,{again:a.people==='none',type:change.image_type||a.image_type,only:change.people==='children',grown:next.withAdults(change.people)});change.note=clean.answer(change.note??a.source_note,child)}
+ if(change.people&&change.people!=='none'){const child=await mayUseSaved(a,blob,{again:a.people==='none',type:change.image_type||a.image_type,people:change.people,later});change.note=clean.answer(change.note??a.source_note,child)}
  if(!Object.keys(change).length)throw Error('Nothing was changed, so nothing was saved.');
  if(change.reference||withAmanda(change.people))await mayRefer(change.reference||a.reference_id,'Not saved: ');
  if(change.note?.length>1500)throw Error('The note is too long. Shorten it a little.');
  const named=group.length?await agree(a,group,change.image_type):[];await correctGroup(a,group,change.image_type,different,named);
- const r=await sendCorrection(a,change,named);
+ const r=await sendCorrection(a,change,named);extra+=await written(later);
  return r?.changed!==true?'It was already recorded this way. Nothing was changed.':'Correction saved'+together(group)+'.'+(r.attach_again?' Next: open the artwork, look at it and attach it again. Then it needs a new combined review.':r.review_again?' Next: a new combined review in Executive Command Center.':'')+extra;
 }
 $('type-form').onsubmit=e=>{e.preventDefault();const wanted=view,type=picked('type-fix');perform(async()=>{if(!wanted||view!==wanted)throw Error('Open the image again first');

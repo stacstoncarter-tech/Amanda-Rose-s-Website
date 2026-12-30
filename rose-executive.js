@@ -75,7 +75,7 @@ const reviewed=c=>{const r=data.gates.get(c)?.review;return r?.matches?String(r.
 // What a permission is needed for, as the start of a sentence, or ''.
 const permissionFor=(c,art)=>{const child=window.RoseReferenceCheck.shows(childNoted(c,art||{})),adult=next.withAdults(art?.people);return child&&adult?'A child and another adult are shown':adult?'Another adult is shown':child?'A child is shown':''},withdraw='If a permission is withdrawn, take down every campaign with this photo. The same file then needs a new confirmation before it can be published again. Rejecting a campaign also ends the confirmation. Posts on other sites have to be deleted there.';
 async function mayUse(c,art,blob,what,type=art.image_type){
- const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,person:art.people!=='none',only:art.people==='children',adults:next.withAdults(art.people),answer:childNoted(c,art),type,note:art.source_note,publicText:data.gates.get(c)?.preview?.caption||'',account:owner,bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
+ const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,people:art.people||'',saved:true,answer:childNoted(c,art),type,note:art.source_note,publicText:data.gates.get(c)?.preview?.caption||'',account:owner,bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
 }
 // The same picture may be saved as AI elsewhere, for example when its clean copy was downloaded and imported again. A person
 // compares each pair that was not compared before. Answers false when the review must be done again first.

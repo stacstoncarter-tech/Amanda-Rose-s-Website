@@ -41,7 +41,7 @@ Allowed only as campaign artwork, only as a real photo or one that was only crop
 - Recorded in the evidence of the review and in the activity log (`artwork_child_answer`): `[Permission to publish confirmed.]` with the answer, the account, the time, a code for the public text, the image type, the wording, the place and the checksum. Only administrators can read these. The page cannot know whether someone is a parent or whether the paper exists; it records who said so.
 - **A permission is withdrawn:** press "Take down" on every campaign with this photo. That ends the confirmation for this file in every campaign, so it cannot be published again without a new one. "Reject" ends it in the same way. Rejecting or taking down also records which file the campaign used, if no line says so yet; if that fails, the page says so and the campaign is still rejected or taken down. A second campaign that is still live stays live until it is taken down too. Posts on other sites have to be deleted there, and copies that others made cannot be taken back.
 - The public file is named by a random-looking code, never by the name of the chosen file.
-- A "Yes" stays with the file and cannot be undone. If it was wrong, choose another picture.
+- Once a picture is saved, a "Yes" stays with the file and cannot be undone. The question says so. A new picture that is refused, such as an AI picture or a collage, leaves nothing behind. For a picture that is already saved, and for a reference photo, a "Yes" is kept even if the page then refuses, so that nobody can answer "No" later without noticing. If a "Yes" was wrong, choose another picture.
 - Known limit: someone refused because of a collage can still save the same picture as "Real photo". The page cannot see the difference.
 - **Only children, without Amanda:** a third answer to "Who is shown?", offered once `database/executive_artwork_children.sql` is installed (step 3 of the runbook). No likeness reference is asked for; the questions and permissions are the same as above. "No" and "Not sure" are refused, because they contradict the answer. The database itself accepts it only for a real photo or a layout, and only without a likeness reference. Visitors get the same three fields as for any picture, and never this answer.
 - **Another adult** is in the picture as well: see "Other adults in a campaign".
@@ -60,7 +60,9 @@ A real photo, or one that was only cropped or had text added, may show other adu
 - Asked once for each campaign and exact file, and recorded like the permission for children, with `[Shows another adult.]` in the line. "Take down" or "Reject" of any campaign with the file ends every permission for it, for adults and children together.
 - Never write a person's name in that line. Visitors get the same three fields as for any picture.
 - Refused: "Not sure", collages, pictures made or changed with AI, and such a photo as a reference.
-- Once someone said that a file shows another adult, no other answer is accepted for that file and it cannot be a reference. If that was wrong, choose another picture.
+- Once a picture is saved or corrected as showing another adult, no other answer is accepted for that file and it cannot be a reference. The question names the chosen answer and says so before; "Not now" goes back. A refused save leaves nothing behind. If it was saved wrongly, choose another picture.
+- Changing who is shown, the picture, the public text or the image type ends the confirmation: the permission is asked for again.
+- If the same file is live in another campaign without that answer, the page names that campaign when the picture is saved.
 - The library: a photo marked "Other people" can be used only with these two answers. "Amanda alone" contradicts them and is refused. "A child" is accepted when the question about a child is answered with "Yes". "Unsure" and unmarked photos are refused. A likeness reference must still be "Amanda alone".
 - Pictures that are live, approved or saved already stay as they are, also those with a person made with AI.
 - Limits: nobody but the person who saves the picture and the reviewer can see who is in it, or whether the paper exists. A direct administrator call can skip the questions, but not the rules about AI and the reference.
@@ -363,13 +365,13 @@ The gate file clears the approval of every campaign with a recorded answer to "W
 
 Each point only after the one before. The owner approves points 1 and 4.
 
-1. **Website.** Merge and deploy as usual, no database step. Until point 4 the pages work as before and do not offer the new answers. Open Creative Production once and check that it loads.
+1. **Website.** Merge and deploy as usual, no database step. Until point 4 the pages work as before and do not offer the new answers. Then every administrator reloads or closes every open tab of Creative Production and Executive Command Center, on every device: a tab from before the release does not ask for the permission of other adults. Open Creative Production once and check that it loads.
 2. **Fresh backup** of the live database, after any library step, as in "Before" of step 2.
 3. **Rehearsal on the copy.** Restore that backup into the separate, empty database and compare the `RECORD` rows (step 2, "Before", point 2). Then do all of step 3 there: check before, apply, check after, V. Stop if one result differs from the expected one. If people changed campaigns since the backup, make a new one.
 4. **SQL** on the live database: step 3, points 1 and 2.
 5. **Verification:** step 3, point 3. V has no `STOP`, the first row is the same as before, and the live campaigns are still on the website.
-6. **The owner's iPhone.** In Creative Production press Refresh and open a campaign. "Who is shown?" offers five answers. Choose "Another adult is shown", a made-up picture and "Real photo", press "Save artwork" and answer "Not sure". The page must say "a picture cannot be used while you are not sure whether it shows a child". Nothing is saved. Then the first real photo, only with the written permission at hand: save, attach, approve (the question about the permission appears), publish, look at the product page.
-7. **If something is wrong:** take the campaign down first. The pages can go back to the previous version at any time. The SQL can be undone only while no picture with a new answer is recorded.
+6. **The owner's iPhone.** Close or reload every admin tab that is still open from before the release. In Creative Production press Refresh and open a campaign. "Who is shown?" offers five answers. Choose "Another adult is shown", a made-up picture and "Real photo", press "Save artwork" and answer "Not sure". The page must say "a picture cannot be used while you are not sure whether it shows a child". Nothing is saved. Then the first real photo, only with the written permission at hand: save, attach, approve (the question about the permission appears), publish, look at the product page.
+7. **If something is wrong:** take the campaign down first. Before the pages go back to the previous version, take down every campaign with other adults, and approve or publish none of them on the older pages: those ask only about children, not about the permission of other adults. The SQL can be undone only while no picture with a new answer is recorded.
 
 ### A saved test picture
 
