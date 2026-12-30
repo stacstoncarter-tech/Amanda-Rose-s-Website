@@ -7,6 +7,8 @@ GATE=database/executive_publication_gate.sql; REL=database/executive_publication
 UNGATE=database/executive_publication_gate_rollback.sql; UNREL=database/executive_publication_release_rollback.sql
 PRE=database/executive_publication_preflight.sql; POST=database/executive_publication_verify.sql
 PEOPLE=database/executive_artwork_people.sql; UNPEOPLE=database/executive_artwork_people_rollback.sql
+KIDS=database/executive_artwork_children.sql; UNKIDS=database/executive_artwork_children_rollback.sql
+KIDSPRE=database/executive_artwork_children_preflight.sql; KIDSPOST=database/executive_artwork_children_verify.sql
 PEOPLEPRE=database/executive_artwork_people_preflight.sql; PEOPLEPOST=database/executive_artwork_people_verify.sql
 pre="rose_exec_test_$$"; dbs=(); fails=0; passes=0; tmp=$(mktemp -d)
 cleanup(){ wait; for d in "${dbs[@]}"; do dropdb --if-exists --force "$d"; done; rm -rf "$tmp"; }
