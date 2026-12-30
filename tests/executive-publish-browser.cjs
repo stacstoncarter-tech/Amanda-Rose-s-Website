@@ -147,13 +147,13 @@ async function administrator(width){
  b=await admin(width,{fail:{rose_exec_release_prepare:['lost']}});await b.press('Publish to website');await b.panel.getByText('Publication unfinished').waitFor();await b.press('Publish to website');await b.says('Published to the website');assert.equal(b.n,1);await b.end();
  b=await admin(width,{fail:{POST:[{message:'Payload refused',status:500}]}});await b.press('Publish to website');await b.says('could not be uploaded: Payload refused');assert.equal(b.count('rose_exec_release_publish'),0);assert.match(await b.panel.innerText(),/Nothing is shown on the website/);await wide(b.page);
  await b.press('Publish to website');await b.says('Published to the website');assert.equal(b.n,1);await b.end();
- b=await admin(width,{fail:{rose_exec_release_publish:[{message:'Campaign changed since it was displayed; refresh and review it again'}]}});await b.press('Publish to website');await b.says('Campaign changed since');assert.equal(b.live,null);await b.press('Cancel publication');await b.says('Taken down');assert.equal(b.objects.size,0);await b.end();
+ b=await admin(width,{fail:{rose_exec_release_publish:[{message:'Campaign changed since it was displayed; refresh and review it again'}]}});await b.press('Publish to website');await b.says('Campaign changed since');assert.equal(b.live,null);await b.press('Cancel publication');await b.says('Taken down, and');assert.equal(b.objects.size,0);await b.end();
  pass(width+'px admin: lost replies, partial failures and refusals recover without a second copy');
 
  b=await admin(width);await b.press('Publish to website');await b.says('Published');b.fail.DELETE=[{message:'Object not found',status:400}];await b.press('Take down');await b.says('could not be deleted');
  await b.page.locator('#public-files',{hasText:'the file was not deleted'}).waitFor();await wide(b.page);await shot(b.page,'admin-leftover-'+width);await b.press('Delete public file');await b.says('Public file deleted.');assert(!await b.page.locator('#public-section').isVisible());
  await b.press('Publish to website');await b.says('Published');const old=b.live.path;b.lapsed=true;b.more='x';await b.press('Refresh');await b.panel.getByText('No longer showing').waitFor();
- await b.press('Check more published campaigns');await b.page.locator('#public-files',{hasText:'Older Coat'}).waitFor();await b.press('Take down and delete file');await b.says('Taken down');b.more=null;
+ await b.press('Check more published campaigns');await b.page.locator('#public-files',{hasText:'Older Coat'}).waitFor();await b.press('Take down and delete file');await b.says('Taken down, and');b.more=null;
  await b.press('Publish to website');await b.says('Published');assert(!b.objects.has(old)&&b.objects.size===1,'replaced file kept');await b.end();
  pass(width+'px admin: undeleted, lapsed and replaced files are shown and removed');
 

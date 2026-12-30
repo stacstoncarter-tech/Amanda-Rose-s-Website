@@ -285,16 +285,17 @@ async function mayBe(type,a,blob){
  return {different:[...new Set([...clean.differs(a.source_note),...different.map(m=>m.asset.id)])],group,extra:skippedText(found.skipped)};
 }
 // Sends one correction. named: the live campaigns the person has already agreed to take off the website.
+const takesOff=names=>'This takes '+names.length+' published campaign'+(names.length===1?'':'s')+' off the website: '+links.hide(names.join(', '))+'.\n\nIt can be published again after a new review. Continue?';
 async function sendCorrection(a,change,named=[]){
  const body={p_asset:a.id,p_seen:{note:a.source_note,image_type:a.image_type,people:a.people,reference:a.reference_id},p_change:change};
  let r=await rpc('correct_artwork',body).catch(unsure);
  if(r?.confirm?.length){
-  if(!r.confirm.every(n=>named.includes(n))&&!window.confirm('This takes '+r.confirm.length+' published campaign'+(r.confirm.length===1?'':'s')+' off the website: '+links.hide(r.confirm.join(', '))+'.\n\nIt can be published again after a new review. Continue?'))throw Error('Nothing was changed.');
+  if(!r.confirm.every(n=>named.includes(n))&&!window.confirm(takesOff(r.confirm)))throw Error('Nothing was changed.');
   r=await rpc('correct_artwork',{...body,p_confirm_live:true}).catch(unsure);
  }
  return r;
 }
-// One question for all records of the same picture. Answers the names of the live campaigns it takes off the website.
+// One question for all records of the same picture; for a single one only if it is live. Answers the names of the live campaigns it takes off the website.
 async function agree(a,group,type){
  const mine=epoch,all=[a,...group],ids=[...new Set(all.map(x=>x.campaign_id))];let live,titles,now;
  try{
@@ -303,8 +304,8 @@ async function agree(a,group,type){
   live=[...new Set(queue.filter(g=>['live','lapsed'].includes(g.publication?.state)&&(!g.preview||all.some(x=>x.id===g.preview.artwork_asset))).map(g=>titles.get(g.campaign_id)))];
  }catch(e){alive(mine);throw Error('Not saved: it could not be checked which campaigns use these records. Nothing was changed; try again.')}
  if(!now||['source_note','image_type','people','reference_id'].some(k=>now[k]!==a[k]))throw Object.assign(Error('This record was changed after you opened it. Refresh, check it and try again'),{refresh:true});
- const text='No file of this picture said AI; only people did. It is saved '+all.length+' times:\n'+all.slice(0,8).map(x=>'• '+nameOf(x)+' ('+links.hide(titles.get(x.campaign_id)||'')+')').join('\n')+(all.length>8?'\n• …':'')+'\n\nRecord all '+all.length+' as “'+typeWords(type)+'”? Their approvals end, and each needs a new look and review.'+(live.length?'\n\nThis takes off the website: '+links.hide(live.join(', '))+'.':'');
- if(!window.confirm(text))throw Error('Nothing was changed.');
+ const text=!group.length?live.length?takesOff(live):'':'No file of this picture said AI; only people did. It is saved '+all.length+' times:\n'+all.slice(0,8).map(x=>'• '+nameOf(x)+' ('+links.hide(titles.get(x.campaign_id)||'')+')').join('\n')+(all.length>8?'\n• …':'')+'\n\nRecord all '+all.length+' as “'+typeWords(type)+'”? Their approvals end, and each needs a new look and review.'+(live.length?'\n\nThis takes off the website: '+links.hide(live.join(', '))+'.':'');
+ if(text&&!window.confirm(text))throw Error('Nothing was changed.');
  return live;
 }
 // The other records first: if one fails, those already corrected block nothing, and saving again finishes the rest.
@@ -330,12 +331,13 @@ async function mayRefer(id,start){
   await window.RoseReferenceCheck.mayRefer(a.object_path,{read:privateFile,send:(name,body)=>request('/rest/v1/rpc/'+name,'POST',JSON.stringify(body),'application/json'),log:rest,bad});alive(mine);
  }catch(e){alive(mine);throw e}
 }
-// What was answered goes to the activity log once the picture is saved. If that fails, it is written when the picture is attached,
-// because the record itself keeps the answer. Tells which live campaigns show the same file without naming another adult.
-async function written(later){
- let text='';for(const write of later)try{await write()}catch(e){if(e.stopped)throw e;text=' Your answer could not be written to the activity log yet. That is done when you attach the picture.';break}
+// What was answered goes to the activity log after every check and right before the database saves the picture or the correction,
+// so that nothing is ever saved without it. If the database then refuses, the line stays: it can only ask for more, never for less.
+async function record(later,bad){for(const write of later)try{await write()}catch(e){if(e.stopped)throw e;throw bad('your answer about who is shown could not be recorded. ')}}
+// Tells which live campaigns show the same file without naming another adult.
+function elsewhere(later){
  const live=campaigns.filter(c=>(later.campaigns||[]).includes(c.id)&&gates?.get(c.id)?.publication?.state==='live'&&!next.withAdults(assets.find(a=>attached(a,c))?.people)).map(c=>'“'+links.hide(c.product?.name||c.id)+'”');
- return text+(live.length?' The same file is live in '+live.join(', ')+', where no other adult is recorded. If one is shown, take that campaign down.':'');
+ return live.length?' The same file is live in '+live.join(', ')+', where no other adult is recorded. If one is shown, take that campaign down.':'';
 }
 // A picture that is saved already. It is asked about once, unless nobody is shown.
 const mayUseSaved=(a,blob,{again=false,type=a.image_type,people:shown=a.people,later}={})=>mayUse([blob],{people:shown||'',saved:true,later,answer:again?'':window.RoseReferenceCheck.answered(a,tasks),use:a.kind==='campaign_image'?'artwork':'reference',type,note:a.source_note,campaign:a.campaign_id||null,bad:reason=>Error('Not saved: '+reason)});
@@ -408,17 +410,18 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
   }
  };
  const unconfirmed=()=>bad('it is stored privately but not yet registered. Your entries are kept; press save again to finish.');
+ await record(later,reason=>bad(reason+'Your entries are kept; press save again to finish.'));alive(mine);
  let id;try{id=await register().catch(e=>{if(uncertain(e))return register();throw e})}
  catch(e){
   if(e.stopped)throw e;if(tokenRefused(e))throw expired();if(uncertain(e))throw unconfirmed();
   // An earlier attempt may have registered it although its reply was lost. Check before calling this a failure.
   let known;try{known=(await rest('rose_exec_assets?select=id,object_path&object_path=eq.'+encodeURIComponent(job.path))).find(a=>a.object_path===job.path)}catch(e2){if(e2.stopped)throw e2;throw unconfirmed()}
-  if(known){const typed=await recordType(known.id);pendingUpload=null;return 'Saved. An earlier attempt had already registered this image, with the note entered at that time.'+(shown?' Open it to check its details.':'')+await written(later)+typed+await removeUnregistered()}
+  if(known){const typed=await recordType(known.id);pendingUpload=null;return 'Saved. An earlier attempt had already registered this image, with the note entered at that time.'+(shown?' Open it to check its details.':'')+elsewhere(later)+typed+await removeUnregistered()}
   pendingUpload=null;
   leftovers.push(job.path);const left=await removeUnregistered();
   throw Object.assign(bad(e.message+(left?'.'+left:'. The unregistered upload was removed.')),{refresh:true});
  }
- const typed=await recordType(id);pendingUpload=null;return done+await written(later)+typed+await removeUnregistered();
+ const typed=await recordType(id);pendingUpload=null;return done+elsewhere(later)+typed+await removeUnregistered();
 }
 // A lost reply is not a failure: read the task back before deciding.
 async function recordEvidence(name,body,kind,confirmed){
@@ -507,8 +510,9 @@ async function correct(a,blob){
  if(!Object.keys(change).length)throw Error('Nothing was changed, so nothing was saved.');
  if(change.reference||withAmanda(change.people))await mayRefer(change.reference||a.reference_id,'Not saved: ');
  if(change.note?.length>1500)throw Error('The note is too long. Shorten it a little.');
- const named=group.length?await agree(a,group,change.image_type):[];await correctGroup(a,group,change.image_type,different,named);
- const r=await sendCorrection(a,change,named);extra+=await written(later);
+ // With an answer to write down, the question about live campaigns comes first, so that "Cancel" leaves nothing behind.
+ const mine=epoch,named=group.length||later.length?await agree(a,group,change.image_type):[];await record(later,reason=>Error('Not saved: '+reason+'Nothing was changed. Try again.'));alive(mine);await correctGroup(a,group,change.image_type,different,named);
+ const r=await sendCorrection(a,change,named);extra+=elsewhere(later);
  return r?.changed!==true?'It was already recorded this way. Nothing was changed.':'Correction saved'+together(group)+'.'+(r.attach_again?' Next: open the artwork, look at it and attach it again. Then it needs a new combined review.':r.review_again?' Next: a new combined review in Executive Command Center.':'')+extra;
 }
 $('type-form').onsubmit=e=>{e.preventDefault();const wanted=view,type=picked('type-fix');perform(async()=>{if(!wanted||view!==wanted)throw Error('Open the image again first');
