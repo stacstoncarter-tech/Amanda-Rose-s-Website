@@ -1,6 +1,6 @@
 -- Reverses executive_artwork_children.sql. Run it BEFORE the artwork people, release or gate rollback.
--- REFUSES while any artwork is recorded as showing children without Amanda, and then changes nothing: without this
--- answer the record would be untrue. Leave the file installed instead. It does nothing by itself, and the campaigns can
+-- REFUSES while any artwork is recorded as showing only children or another adult, and then changes nothing: without
+-- these answers the record would be untrue. Leave the file installed instead. It does nothing by itself, and the campaigns can
 -- be taken down at any time. Nothing is ever deleted here.
 begin;
 set local lock_timeout='3s';
@@ -10,8 +10,8 @@ create temporary table rose_children_before on commit drop as
 -- This lock also keeps such a picture from being saved between the check and the end.
 alter table public.rose_exec_assets drop constraint if exists rose_exec_assets_people_check;
 do $$ declare n integer; begin
- select count(*) into n from public.rose_exec_assets where people='children';
- if n>0 then raise exception 'Not reversed, and nothing was changed: % artwork record(s) show children without Amanda. Leave this update installed; take the campaigns down if they should not be public',n; end if;
+ select count(*) into n from public.rose_exec_assets where people in ('children','adults','amanda_adults');
+ if n>0 then raise exception 'Not reversed, and nothing was changed: % artwork record(s) show only children, or another adult. Leave this update installed; take the campaigns down if they should not be public',n; end if;
 end $$;
 alter table public.rose_exec_assets add constraint rose_exec_assets_people_check check(
  people is null or (kind='campaign_image' and (people='amanda' or (people='none' and reference_id is null))));

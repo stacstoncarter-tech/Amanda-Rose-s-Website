@@ -61,13 +61,13 @@ fn(sig,want,acl) as (values -- every function after this release; acl = anon, au
   ('rose_exec_set_image_type(uuid,text)','02438572dcd1fe08a18a4d396569457b','nyn')
  ) x(sig,want,acl) where not (select installed from kids)
  union all select * from (values -- with it
-  ('rose_exec_attach_asset(uuid,uuid,text)','ada2daf1d13fe2c600ff6d4a8f4775d7','nyy'),
-  ('rose_exec_correct_artwork(uuid,jsonb,jsonb,boolean)','e601c1e65c47e0406827b0e234bf980a','nyn'),
-  ('rose_exec_import_artwork(text,uuid,uuid,text,text,text)','80220cd027c58848f9a6692e38a1a584','nyn'),
-  ('rose_exec_people_shown()','4336e0040129201f7ad2a4b204b09e81','nyn'),
-  ('rose_exec_publication_binding(uuid)','6ac0b800161c6b864c11e67796581403','nnn'),
-  ('rose_exec_review_campaign(uuid,text,text,jsonb,text)','6e945138d4afafc7f613e063106ad5c1','nyn'),
-  ('rose_exec_set_image_type(uuid,text)','e32441960f8ff7c82c933abb15e13545','nyn')
+  ('rose_exec_attach_asset(uuid,uuid,text)','c666fbae5e4f2f726def639f81350b1d','nyy'),
+  ('rose_exec_correct_artwork(uuid,jsonb,jsonb,boolean)','cf2a0054616c800f7ab85789f2fda56c','nyn'),
+  ('rose_exec_import_artwork(text,uuid,uuid,text,text,text)','515bd9119a2e9caac122161ce3556946','nyn'),
+  ('rose_exec_people_shown()','2489d4c41f497fcdb99ff9c8767c170b','nyn'),
+  ('rose_exec_publication_binding(uuid)','7598ed07fd35bd4aec459b4cc6b5ccf9','nnn'),
+  ('rose_exec_review_campaign(uuid,text,text,jsonb,text)','db1bd36b830f7505cda7b9a40d72b81a','nyn'),
+  ('rose_exec_set_image_type(uuid,text)','75a22bc0f2ced65c21ed5c08cd4700f9','nyn')
  ) x(sig,want,acl) where (select installed from kids)
 ),
 have as (select p.oid,p.proname,p.proowner,md5(regexp_replace(p.prosrc,'\s','','g')||'|'||p.prosecdef||'|'||p.provolatile::text||'|'||coalesce(array_to_string(p.proconfig,','),'')) as got
@@ -339,7 +339,7 @@ exp(needs,kind,key,val) as (values -- what the files in database/ create after t
   ('public.rose_private_image_references','trigger','public.rose_exec_assets: rose_private_image_guard','CREATE TRIGGER rose_private_image_guard BEFORE INSERT OR UPDATE ON public.rose_exec_assets FOR EACH ROW EXECUTE FUNCTION rose_private_image_guard() [function in public]'),
   ('public.rose_private_image_references','trigger','public.rose_exec_tasks: rose_private_image_guard','CREATE TRIGGER rose_private_image_guard BEFORE INSERT OR UPDATE ON public.rose_exec_tasks FOR EACH ROW EXECUTE FUNCTION rose_private_image_guard() [function in public]'),
   ('children not installed','constraint','public.rose_exec_assets: rose_exec_assets_people_check','CHECK (((people IS NULL) OR ((kind = ''campaign_image''::text) AND ((people = ''amanda''::text) OR ((people = ''none''::text) AND (reference_id IS NULL))))))'),
-  ('children installed','constraint','public.rose_exec_assets: rose_exec_assets_people_check','CHECK (((people IS NULL) OR ((kind = ''campaign_image''::text) AND ((people = ''amanda''::text) OR ((people = ''none''::text) AND (reference_id IS NULL)) OR ((people = ''children''::text) AND (reference_id IS NULL) AND (COALESCE(image_type, ''''::text) = ANY (ARRAY[''photo''::text, ''layout''::text])))))))')
+  ('children installed','constraint','public.rose_exec_assets: rose_exec_assets_people_check','CHECK (((people IS NULL) OR ((kind = ''campaign_image''::text) AND ((people = ''amanda''::text) OR ((people = ''none''::text) AND (reference_id IS NULL)) OR ((COALESCE(image_type, ''''::text) = ANY (ARRAY[''photo''::text, ''layout''::text])) AND ((people = ''amanda_adults''::text) OR ((people = ANY (ARRAY[''children''::text, ''adults''::text])) AND (reference_id IS NULL))))))))')
 ),
 rel as materialized (select c.oid,c.relkind::text as kind,c.relrowsecurity as rls,c.relforcerowsecurity as forced,c.relacl,c.relowner,c.reloptions,s.nspname||'.'||c.relname as name,
   case when s.nspname='storage' then 'storage' when c.relname in ('shopping_offers','shop_admins') then 'shop' else 'rose' end as grp
@@ -501,7 +501,7 @@ sec(n,item,result,detail) as (
 checks(n,item,result,detail) as (
  select 1,'All functions installed',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Missing: '||left(string_agg(sig,', '),400),'All '||(select count(*) from fn)||' present') from fn where to_regprocedure('public.'||sig) is null
  union all select 2,'Functions are the released versions',case when count(*)=0 then 'PASS' else 'STOP' end,
-  coalesce('Different: '||string_agg(sig,', ')||'. An older file was applied again. Apply '||case when bool_or(sig like 'rose_exec_publication_status%') then 'executive_publication_release.sql now, then ' else '' end||case when (select installed from kids) then 'executive_artwork_children_repair.sql' else 'executive_artwork_people.sql' end||', and nothing else','All match')
+  coalesce('Different: '||string_agg(sig,', ')||case when coalesce((select prosrc from pg_proc where oid=to_regprocedure('public.rose_exec_people_shown()')),'amanda_adults') not like '%amanda_adults%' then '. An earlier version of the update is installed: run executive_artwork_children_rollback.sql, then executive_artwork_children.sql' else '. An older file was applied again. Apply '||case when bool_or(sig like 'rose_exec_publication_status%') then 'executive_publication_release.sql now, then ' else '' end||case when (select installed from kids) then 'executive_artwork_children_repair.sql' else 'executive_artwork_people.sql' end||', and nothing else' end,'All match')
   from fn join have on have.oid=to_regprocedure('public.'||sig) where got<>want
  union all select 3,'No unknown functions',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce(left(string_agg(have.oid::regprocedure::text,', '),300),'None') from have where not exists(select 1 from fn where to_regprocedure('public.'||sig)=have.oid)
  union all select 4,'Who may call each function',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Wrong access: '||left(string_agg(sig||' '||got||' instead of '||acl,', '),400),'Exactly as intended') from (
@@ -521,7 +521,7 @@ checks(n,item,result,detail) as (
  union all select 18,'Last scheduled run succeeded',case when v like 'succeeded%' then 'PASS' when v is null then 'WAIT' else 'STOP' end,coalesce(v,'No finished run is recorded yet') from val where k='last run'
  union all select 19,'Products the worker could not process',case when v='0' then 'PASS' else 'STOP' end,coalesce(v,'?')||'. Details: select * from public.rose_exec_worker_failures' from val where k='failures'
  union all select 40,'Live on the website now','NOTE',coalesce(v,'?')||' campaign(s), and '||coalesce((select v from val where k='unfinished'),'?')||' unfinished. Must be 0 straight after the first apply' from val where k='live'
- union all select 42,'Children without Amanda','NOTE','executive_artwork_children.sql is '||case when installed then 'installed' else 'not installed' end from kids
+ union all select 42,'Only children, other adults','NOTE','executive_artwork_children.sql is '||case when installed then 'installed' else 'not installed' end from kids
  union all select 41,'Approvals cleared by the migration','NOTE',coalesce(v,'?')||' campaign(s); old values are in the activity log as review_gate_reset' from val where k='cleared'
  union all select 90,'Compare: products','RECORD',v from val where k='sum offers'
  union all select 91,'Compare: administrators','RECORD',v from val where k='sum admins'
