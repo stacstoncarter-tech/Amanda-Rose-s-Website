@@ -2,7 +2,9 @@
 'use strict';
 // What each campaign step still needs, in plain words. Only explains: the database decides what is reviewable,
 // ready or live. Used by Creative Production and Executive Command Center, so both always say the same.
-const people={none:'No person is shown',amanda:'Amanda is shown'};
+const people={none:'No person is shown',amanda:'Amanda is shown',children:'Only children are shown, no adult'};
+// Amanda is not in the picture, so there is no likeness to authorize.
+const withoutAmanda=people=>people==='none'||people==='children';
 // The rule the publication gate uses for notes: 20 readable characters, 10 of them letters or digits.
 const blanks=/[\s\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8]+/g;
 const readable=value=>{const t=String(value??'').replace(blanks,' ').trim();return [...t].length>=20&&(t.match(/[\p{L}\p{N}]/gu)||[]).length>=10};
@@ -13,7 +15,7 @@ function artworkProblem(a,assets,approved=false){
  const newer='people' in a,again=newer?'Open it and correct the note.':'Import the image again with a fuller note.';
  if(!readable(a.source_note))return 'The note saved with this artwork is too short to count as evidence. '+again;
  if(!a.image_type)return 'Open this artwork and record how it was made (the image type).';
- if(a.people==='none')return '';
+ if(withoutAmanda(a.people))return '';
  const r=assets.find(x=>x.id===a.reference_id);
  if(!a.reference_id)return 'This artwork has no likeness reference. Open it and choose the authorized reference, or record that no person is shown.';
  if(!r)return assets.length<500?'The likeness reference of this artwork was not found. Open it and choose another.':'';
@@ -60,5 +62,5 @@ function explain(kind,{campaign:c,tasks,assets,gate}){
   :say('waiting',gate.state==='on_hold'?'Approved, but an administrator is holding this campaign.':'Approved. It can be published once the product itself is published and available in Shop Manager.');
 }
 const words={done:'Done',todo:'To do',problem:'Needs attention',waiting:'Waiting'};
-window.RoseCampaignNext=Object.freeze({explain,artworkProblem,readable,stale,people,words,unavailable});
+window.RoseCampaignNext=Object.freeze({explain,artworkProblem,readable,stale,people,withoutAmanda,words,unavailable});
 })();
