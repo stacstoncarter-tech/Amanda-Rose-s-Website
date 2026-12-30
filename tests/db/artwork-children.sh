@@ -84,7 +84,8 @@ for from in "$base_" "$lib"; do n="repair, ${N[$from]}"; start=${pre}_used; make
   drop "$d"; done
  # Only the artwork update was rolled back: approvals were never cleared, so what was live and still approved shows again.
  d=${pre}_run; make "$d" "$start"; n="repair, ${N[$from]}, artwork update rolled back"; before=$(prints); own "$d" -f $UNPEOPLE; own "$d" -f $REPAIR
- same "$n: the state before, taken down and rejected ones stay hidden, both checks pass" "$(shape "$d")/$(prints)/$(seen_ $all)/$(check "$d" $PEOPLEPOST | grep -c '^STOP')/$(overall "$d" $KIDSPOST)" "$whole/$before/public public public public public public public hidden hidden hidden hidden /0/PASS"; drop "$d"
+ same "$n: the state before, taken down and rejected ones stay hidden, both checks pass" "$(shape "$d")/$(prints)/$(seen_ $all)/$(check "$d" $PEOPLEPOST | grep -c '^STOP')/$(overall "$d" $KIDSPOST)" "$whole/$before/public public public public public public public hidden hidden hidden hidden /0/PASS"
+ own "$d" -f $UNPEOPLE; same "$n: Reject is refused then, Take down counts, also after the repair" "$(decide "$ad" rejected | grep -c 'incomplete or out of date')/$(down "$both"; own "$d" -f $REPAIR; seen_ "$ad" "$both")" '1/public hidden '; drop "$d"
  # The check at the end: a repair that would show anything it must not undoes itself.
  make "$d" "$start"; own "$d" -f $GATE; own "$d" -f $REL
  python3 - $REPAIR >"$tmp/shows.sql" <<'P'
