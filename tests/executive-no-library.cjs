@@ -1,6 +1,8 @@
 // The live database has no Private Image Library. This is exactly what it answers when the page asks for it.
 module.exports=url=>url.pathname.endsWith('/rpc/rose_private_image_lookup')?{code:'PGRST202',details:'Searched for the function public.rose_private_image_lookup with parameter p_hashes or with a single unnamed json/jsonb parameter, but no matches were found in the schema cache.',hint:null,message:'Could not find the function public.rose_private_image_lookup(p_hashes) in the schema cache'}:null;
-// In every browser of these suites a person answers the question about a child with "No child", as soon as it can be
-// answered. Tests about the question itself set window.childAnswer to another button, or to '' to answer it themselves.
-module.exports.answers=context=>context.addInitScript(()=>{window.childAsked=0;let open=null;setInterval(()=>{const box=document.querySelector('dialog.child');if(!box){open=null;return}if(box!==open){open=box;window.childAsked++}
- const text=window.childAnswer??'No child',b=text&&[...box.querySelectorAll('button')].find(b=>b.textContent===text);if(b&&!b.disabled)b.click()},15)});
+// In every browser of these suites a person answers the question about a child with "No", as soon as it can be
+// answered. Nobody agrees for a parent unless the test sets window.parentAnswer. Tests about the question itself set window.childAnswer to another button, or to '' to answer it themselves.
+module.exports.answers=context=>context.addInitScript(()=>{window.childAsked=0;let open=null;setInterval(()=>{const made=document.querySelector('dialog.layout');if(made?.open){const b=[...made.querySelectorAll('button')].find(b=>b.textContent===(window.layoutAnswer??'No, one photo, only cropped or with text'));if(b&&!b.disabled){window.layoutAsked=(window.layoutAsked||0)+1;b.click()}}
+ const agree=document.querySelector('dialog.agree');if(agree&&agree.open&&window.parentAnswer){const p=[...agree.querySelectorAll('button')].find(b=>[].concat(window.parentAnswer).includes(b.textContent));if(p&&!p.disabled){const f=agree.querySelector('input');if(f)f.value=window.parentWhere||'';window.parentAsked=(window.parentAsked||0)+1;window.parentText=(window.parentText||'')+agree.innerText;p.click();if(agree.open)window.parentAnswer=''}}
+ const box=document.querySelector('dialog.child');if(!box){open=null;return}if(box!==open){open=box;window.childAsked++}
+ const text=window.childAnswer??'No',b=text&&[...box.querySelectorAll('button')].find(b=>b.textContent===text);if(b&&!b.disabled)b.click();},15)});

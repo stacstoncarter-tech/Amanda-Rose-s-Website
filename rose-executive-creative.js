@@ -57,7 +57,7 @@ async function request(path,method='GET',body,contentType,range){
  }catch(e){alive(mine);throw e}
  finally{clearTimeout(timer);live.signal.removeEventListener('abort',stop)}
 }
-const rest=path=>request('/rest/v1/'+path);
+const rest=(path,method='GET',body)=>request('/rest/v1/'+path,method,body&&JSON.stringify(body),body&&'application/json');
 const rpc=(name,body)=>request('/rest/v1/rpc/rose_exec_'+name,'POST',JSON.stringify(body),'application/json');
 function clearLists(){shop.clear();for(const id of ['campaign','likeness','brief','handoff','references','artwork'])$(id).replaceChildren();$('next-step').textContent=''}
 function resetForms(){for(const id of ['reference-form','image-form','affiliate-form'])$(id).reset();draftReview=null;gone=null;selected={};pendingUpload=null;leftovers=[]}
@@ -89,12 +89,13 @@ async function recheck(){
  if(session.read()?.access_token!==s.access_token)return;
  unlock(s);if(!before||previousOwner!==owner)await refresh().then(notice=>say('Signed in.'+notice),e=>{if(!e.stopped)say(e.message)});
 }
-function clearView(){viewRevision++;if(viewUrl)URL.revokeObjectURL(viewUrl);viewUrl=null;view=null;$('preview').removeAttribute('src');$('preview-note').textContent='';$('viewer').hidden=true;for(const id of ['attach-form','type-form']){$(id).hidden=true;$(id).reset()}$('likeness-fix').replaceChildren();$('reference-use').hidden=$('clean-copy').hidden=true;for(const id of ['clean-now','attach-block','reference-now','type-now'])$(id).textContent=''}
+function clearView(){viewRevision++;if(viewUrl)URL.revokeObjectURL(viewUrl);viewUrl=null;view=null;$('preview').removeAttribute('src');$('preview-note').textContent='';$('viewer').hidden=true;for(const id of ['attach-form','type-form']){$(id).hidden=true;$(id).reset()}$('likeness-fix').replaceChildren();$('reference-use').hidden=$('clean-copy').hidden=true;for(const id of ['clean-now','attach-block','reference-now','type-now','child-now'])$(id).textContent=''}
 function showReview(){
  const c=chosen(),a=view?.asset,art=a?.kind==='campaign_image',words=typeWords(a?.image_type),why=art?next.artworkProblem(a,assets):'';
  const task=c&&art?taskFor(c,'image'):null,retry=task&&attached(a,c)&&!next.readable(task.output?.evidence);
  const mine=art&&c?.id===a.campaign_id&&!stale(a,c)&&(!attached(a,c)||retry);
  $('fix').hidden=$('type-form').hidden=!a||!art&&!people;$('fix-more').hidden=!people;$('fix-type').hidden=$('fix-type').disabled=!art;$('fix-people').hidden=$('fix-people').disabled=!art||!people;
+ $('child-now').textContent=art&&window.RoseReferenceCheck.shows(window.RoseReferenceCheck.answered(a,tasks))?'A child is shown. The permission is asked for before it becomes public. Do not write a child’s name in any note, and never send this picture to an AI image tool.':'';
  $('type-now').textContent=!art?'':'Image type: '+(words||'not recorded. This image cannot be attached or published until it is.');
  $('fix-warning').textContent=people?(art?'Saving a correction cancels the approval of this campaign. ':'Saving a correction cancels the approval of every campaign that uses this reference. ')+'If one is live on the website, you are asked first. The old value stays in the activity log.':'Correcting a recorded type cancels the approval and takes a published campaign off the product page; the image must then be attached and reviewed again.';
  $('fix-save').textContent=people?'Save corrections':'Save image type';
@@ -313,11 +314,11 @@ async function mayUse(files,options){const mine=epoch;try{return await window.Ro
 async function mayRefer(id,start){
  const mine=epoch,a=assets.find(x=>x.id===id),bad=reason=>Error(start+'the likeness reference '+(a?nameOf(a):'chosen for it')+' cannot be used: '+reason.replace('Choose another picture','Choose another reference'));if(!a)throw bad('it is no longer available. Refresh and choose again.');
  try{
-  await window.RoseReferenceCheck.mayRefer(a.object_path,{read:privateFile,send:(name,body)=>request('/rest/v1/rpc/'+name,'POST',JSON.stringify(body),'application/json'),bad});alive(mine);
+  await window.RoseReferenceCheck.mayRefer(a.object_path,{read:privateFile,send:(name,body)=>request('/rest/v1/rpc/'+name,'POST',JSON.stringify(body),'application/json'),log:rest,bad});alive(mine);
  }catch(e){alive(mine);throw e}
 }
 // A picture that is saved already. It is asked about once, unless nobody is shown.
-const mayUseSaved=(a,blob,again=false)=>mayUse([blob],{person:a.people!=='none'||again,answered:!again&&window.RoseReferenceCheck.answered(a,tasks),bad:reason=>Error('Not saved: '+reason)});
+const mayUseSaved=(a,blob,{again=false,type=a.image_type}={})=>mayUse([blob],{person:a.people!=='none'||again,answer:again?'':window.RoseReferenceCheck.answered(a,tasks),use:a.kind==='campaign_image'?'artwork':'reference',type,note:a.source_note,campaign:a.campaign_id||null,bad:reason=>Error('Not saved: '+reason)});
 async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,from){
  if(!file)throw Error('Choose an image first');
  const mine=epoch,named=links.has(file.name)?'The chosen image':file.name,bad=reason=>Error('“'+named+'” was not saved: '+reason);
@@ -335,7 +336,7 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
  // A file extension or MIME alone is not proof of valid image content.
  try{if(!await isType(file))throw 0;(await createImageBitmap(file)).close()}catch{alive(mine);throw bad('the image is damaged or is not really a '+allowed[file.type].toUpperCase()+'.')}
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');
- const child=await mayUse([file,original],{person:(from?.people||shown)!=='none',answered:!!from&&window.RoseReferenceCheck.answered(from,tasks),direct:kind!=='campaign_image',bad,kept:'nothing was uploaded. Your entries are kept.'});
+ const child=await mayUse([file,original],{person:(from?.people||shown)!=='none',answer:from?window.RoseReferenceCheck.answered(from,tasks):'',use:kind==='campaign_image'?'artwork':'direct',type,note:from?.source_note,campaign,bad,kept:'nothing was uploaded. Your entries are kept.'});
  alive(mine);
  // The private reference photo itself must never become artwork. If that cannot be ruled out, nothing is saved.
  if(kind==='campaign_image'){
@@ -352,6 +353,7 @@ async function upload(file,kind,campaign,reference,sourceNote,done,type,shown,fr
    else if(different.length)done+=' Your answer is recorded: different from '+different.map(m=>nameOf(m.asset)).join('; ')+'.';
    line.different=[...new Set([...line.different,...different.map(m=>m.asset.id)])];done+=skippedText(found.skipped);line.skipped=found.skipped.length;
   }
+  if(type==='ai'&&window.RoseReferenceCheck.shows(window.RoseReferenceCheck.says(child)))throw bad('a picture of a child must not be made or changed with AI, and the same picture is saved as AI. Choose a real photo.');
   sourceNote=clean.note(clean.own(sourceNote),{...line,type,child});
  }else sourceNote=clean.note(clean.own(sourceNote),{child});
  savedPath='';
@@ -443,7 +445,7 @@ $('logout').onclick=()=>{session.signOut();lock();say('Signed out.')};
 $('campaign').onchange=()=>{const next=$('campaign').value,cleared=gone&&next&&next!==gone.id?gone.name:'';clearView();if(selected.campaign||cleared){$('affiliate-form').reset();$('image-form').reset()}if(next)gone=null;selected={campaign:next};render();if(cleared){spot(null);say('Entries made for “'+cleared+'” were cleared.')}};
 $('refresh').onclick=()=>perform(async()=>clearView(),$('refresh'));
 $('reference-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('reference-file').files[0],kind=$('reference-type').value,text=$('reference-note').value,confirmed=$('reference-confirm').checked,finish=settle(form);perform(async()=>{if(!confirmed)throw Error('Verify source and authorized use');const saved=await upload(file,kind,null,null,documented(text,'the source and authorized use'),'Reference saved privately.');finish();say(saved)},form.querySelector('button'))};
-$('image-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('image-file').files[0],campaign=chosen()?.id,likeness=$('likeness').value,text=$('image-note').value,type=picked('image-type'),shown=picked('people'),informed=!file||told.has(file),finish=settle(form);perform(async()=>{if(!campaign)throw Error('Choose a campaign');if(!shown)throw Error('Choose who is shown on the image');if(shown==='other')throw Error('Artwork that shows anyone other than Amanda cannot be used here.');if(shown==='none'&&!people)throw Error('Artwork without a person is not available yet: it needs a database update that has not been applied.');if(shown==='amanda'&&!likeness)throw Error('Amanda is shown, so choose the authorized likeness reference. Save one in the private reference library first if there is none.');if(!type)throw Error('Choose how the image was made');if(!informed){const r=await prepared(file).catch(()=>null),hint=r&&!r.ai&&hints(file,r);if(hint)throw Error('Nothing was saved yet. '+hint+' Then press “Save artwork” again.')}const saved=await upload(file,'campaign_image',campaign,shown==='none'?null:likeness,documented(text,'how the image was made'),'Image stored privately. Next: compare it with the product and attach it.',type,people?shown:'');finish();showPeople();await lead(saved)},form.querySelector('button'),false)};
+$('image-form').onsubmit=e=>{e.preventDefault();const form=e.currentTarget,file=$('image-file').files[0],campaign=chosen()?.id,likeness=$('likeness').value,text=$('image-note').value,type=picked('image-type'),shown=picked('people'),informed=!file||told.has(file),finish=settle(form);perform(async()=>{if(!campaign)throw Error('Choose a campaign');if(!shown)throw Error('Choose who is shown on the image');if(shown==='other')throw Error('This picture cannot be used here yet. Artwork can show Amanda, alone or with children, or no person.');if(shown==='none'&&!people)throw Error('Artwork without a person is not available yet: it needs a database update that has not been applied.');if(shown==='amanda'&&!likeness)throw Error('Amanda is shown, so choose the authorized likeness reference. Save one in the private reference library first if there is none.');if(!type)throw Error('Choose how the image was made');if(!informed){const r=await prepared(file).catch(()=>null),hint=r&&!r.ai&&hints(file,r);if(hint)throw Error('Nothing was saved yet. '+hint+' Then press “Save artwork” again.')}const saved=await upload(file,'campaign_image',campaign,shown==='none'?null:likeness,documented(text,'how the image was made'),'Image stored privately. Next: compare it with the product and attach it.',type,people?shown:'');finish();showPeople();await lead(saved)},form.querySelector('button'),false)};
 // An answer about a child belongs to one file: choosing or clearing a file forgets it.
 $('reference-file').onchange=window.RoseReferenceCheck.clearAnswer;$('image-file').onchange=()=>{window.RoseReferenceCheck.clearAnswer();chooseFile()};$('image-form').onreset=()=>{fileNote('');onlyAI('image-type',false)};
 // iPhones hand over a JPEG when HEIC is not on the list, which is quicker and always works. Computers would hide the file.
@@ -452,7 +454,7 @@ for(const i of document.querySelectorAll('input[name="people"]'))i.onchange=()=>
 for(const i of document.querySelectorAll('input[name="people-fix"]'))i.onchange=fixPeople;
 $('image-evidence').oninput=()=>{if(view)draftReview={asset:view.asset.id,text:$('image-evidence').value}};
 $('attach-form').onsubmit=e=>{e.preventDefault();const asset=view?.asset,blob=view?.blob,campaign=chosen()?.id,confirmed=$('image-confirm').checked,text=$('image-evidence').value,stated=$('image-confirm').parentNode.textContent.trim();perform(async()=>{if(!asset||!confirmed||asset.campaign_id!==campaign)throw Error('Review the selected campaign image first');
- links.refuse(text);const noted=window.RoseReferenceCheck.answered(asset,tasks),child=await mayUseSaved(asset,blob),evidence=(stated+' '+text.trim()).trim()+(child&&!noted?' '+window.RoseReferenceCheck.NO_CHILD:''),showing=gates?.get(campaign);
+ links.refuse(text);const noted=window.RoseReferenceCheck.answered(asset,tasks),child=await mayUseSaved(asset,blob),evidence=(stated+' '+text.trim()).trim()+(child&&!noted?' '+child:''),showing=gates?.get(campaign);
  if(showing?.publication?.state==='live'&&!window.confirm('This takes a published campaign off the website: '+links.hide(chosen()?.product?.name||'this campaign')+'.\n\nIt can be published again after a new review. Continue?'))throw Error('Nothing was changed.');
  await recordEvidence('attach_asset',{p_campaign:campaign,p_asset:asset.id,p_evidence:evidence},'image',o=>o.asset_id===asset.id);draftReview=null;if(view?.asset.id===asset.id)clearView();spot($('artwork-title'));say('Reviewed image attached. Next: the ShopMy link if it is missing, then the combined review in Executive Command Center.')},e.currentTarget.querySelector('button'))};
 // For answers from the database: without one, the change may or may not have been saved.
@@ -477,7 +479,8 @@ async function correct(a,blob){
    }
   }
  }
- if(change.people==='amanda'&&await mayUseSaved(a,blob,a.people==='none')){const words=change.note??a.source_note;change.note=clean.own(words)+' '+window.RoseReferenceCheck.NO_CHILD+clean.added(words).replace(/\s*\[No child is shown\.\]/,'')}
+ if(change.people==='none'&&window.RoseReferenceCheck.shows(window.RoseReferenceCheck.answered(a,tasks)))throw Error('Not saved: someone said that this picture shows a child, so “No person is shown” cannot be right. A “Yes” stays with the file. If it was wrong, choose another picture.');
+ if(change.people==='amanda'){const child=await mayUseSaved(a,blob,{again:a.people==='none',type:change.image_type||a.image_type});change.note=clean.answer(change.note??a.source_note,child)}
  if(!Object.keys(change).length)throw Error('Nothing was changed, so nothing was saved.');
  if(change.reference||change.people==='amanda')await mayRefer(change.reference||a.reference_id,'Not saved: ');
  if(change.note?.length>1500)throw Error('The note is too long. Shorten it a little.');

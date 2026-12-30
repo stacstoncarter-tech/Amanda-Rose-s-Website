@@ -71,9 +71,10 @@ async function isReference(art,blob){
 }
 // Artwork may have been attached before Creative Production asked about children. An answer given here goes into the activity
 // log, which changes neither the approval nor a live campaign.
-const childNoted=(c,art)=>window.RoseReferenceCheck.answered(art,data.tasks.filter(t=>t.campaign_id===c))||(g=>!!g?.review?.matches&&window.RoseReferenceCheck.says(g.review.evidence))(data.gates.get(c));
-async function mayUse(c,art,blob,what){
- const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,person:art.people!=='none',answered:childNoted(c,art),bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
+const reviewed=c=>{const r=data.gates.get(c)?.review;return r?.matches?String(r.evidence||''):''},childNoted=(c,art)=>window.RoseReferenceCheck.answered(art,data.tasks.filter(t=>t.campaign_id===c))||window.RoseReferenceCheck.says(reviewed(c));
+const hasChild=(c,art)=>window.RoseReferenceCheck.shows(childNoted(c,art||{})),withdraw='If a permission is withdrawn, take down every campaign with this photo. The same file then needs a new confirmation before it can be published again. Rejecting a campaign also ends the confirmation. Posts on other sites have to be deleted there.';
+async function mayUse(c,art,blob,what,type=art.image_type){
+ const mine=epoch;try{return await window.RoseReferenceCheck.mayUse([blob],{send:(name,body)=>request('rpc/'+name,'POST',body),log:request,campaign:c,person:art.people!=='none',answer:childNoted(c,art),type,note:art.source_note,publicText:data.gates.get(c)?.preview?.caption||'',account:owner,bad:reason=>Error(what+': '+reason)})}catch(e){alive(mine);throw e}
 }
 // The same picture may be saved as AI elsewhere, for example when its clean copy was downloaded and imported again. A person
 // compares each pair that was not compared before. Answers false when the review must be done again first.
@@ -125,10 +126,22 @@ async function publishCampaign(id,fingerprint,path){
  const left=await removeAll(result.replaced||[]);
  say('Published to the website product page. No social post was made.'+(left?' The previous public file could not be deleted; see “Public files to remove”.':''));
 }
-async function takeDown(release,path){
+// Which picture a rejected or ended campaign used. The rejection or take-down already counts, whatever happens here.
+const unknownUse=' It could not be recorded which picture this was. If it shows a child, also take down or reject every other campaign with it.';
+const publicCopy=path=>call('/storage/v1/object/public/rose-campaign-public/'+encodeURIComponent(path),{},r=>{if(!r.ok)throw Error('Not found');return r.blob()});
+// First the public copy, which is exactly what was shown, but not for long, because it is waiting to be deleted. Then the
+// private file, if it can still be the same one.
+async function shownFile(release,path){
+ const mine=epoch,late=new Promise((_,fail)=>setTimeout(()=>fail(Error('No answer')),5000)),file=await Promise.race([publicCopy(path),late]).catch(()=>null);alive(mine);
+ return async()=>{if(file)return file;const [r]=await request('rose_exec_releases?select=source_path,size&id=eq.'+encodeURIComponent(release)),blob=await privateArtwork(r.source_path);if(blob.size!==r.size)throw Error('Another file');return blob};
+}
+async function endedUse(campaign,read,message){
+ say(message);if(!campaign||!await window.RoseReferenceCheck.noteUse(read,{log:request,campaign}))say(message+unknownUse);
+}
+async function takeDown(release,path,campaign){
  const r=await rpc('release_takedown',{p_release:release});if(r?.state!=='down')throw Error('Take down was not confirmed. Refresh and check the campaign.');
- const left=await removeAll([r.public_path||path]);
- say(left?'Taken down from the product page, but the public file could not be deleted. Try again under “Public files to remove”.':'Taken down, and the public file was deleted. '+cached);
+ const file=await shownFile(release,r.public_path||path),left=await removeAll([r.public_path||path]);
+ await endedUse(campaign,file,left?'Taken down from the product page, but the public file could not be deleted. Try again under “Public files to remove”.':'Taken down, and the public file was deleted. '+cached);
 }
 const states={ready:'Evidence approved',on_hold:'Approved · held by an administrator',review_required:'Combined review required',review_outdated:'Evidence changed · review again',rejected:'Review rejected',incomplete:'Evidence incomplete',unknown:'Unknown campaign'};
 const needs={campaign:'Active campaign',product:'Current product details',creative:'Creative brief',copy:'Campaign copy',product_unavailable:'An available product (this one expired, ended or was withdrawn)',affiliate:'Verified ShopMy link',image:'Reviewed private artwork',image_type:'How the artwork was made. Open it in Creative Production and record the image type',evidence:'A saved record does not count as evidence yet',reference_disabled:'Another likeness reference, because the one used was disabled'};
@@ -144,11 +157,11 @@ function field(label,value,link){const p=text('p','');p.append(text('strong',lab
 function websitePanel(c,g){
  const p=g.publication||{},box=text('div','','website'),state=p.channel==='website'?p.state:'missing';
  const button=(label,run,cls)=>{const b=text('button',label,cls);b.type='button';b.onclick=()=>perform(async()=>{try{await run()}catch(e){if(!e.stopped)await refresh().catch(x=>{if(x.stopped)throw x});throw e}});return b};
- const down=label=>button(label,()=>takeDown(p.release_id,p.public_path),'secondary');
+ const down=label=>button(label,()=>takeDown(p.release_id,p.public_path,c.id),'secondary');
  if(state==='missing'||state==='unknown'){if(g.ready===true)box.append(text('p',state==='missing'?'Not published. Website publishing is not installed yet.':'Website publication could not be checked. Refresh to try again.','muted'));return box}
  if(state==='live'){
   const line=text('p','');line.append(pill('Live on website',true),document.createTextNode(' Since '+date(p.published_at)+'. '));const a=text('a','Open product page');a.href='product.html?id='+encodeURIComponent(c.product_id);a.target='_blank';a.rel='noopener';line.append(a);
-  box.append(line,text('p','Website only. Social posting is not built.','muted'),down('Take down'));return box}
+  box.append(line,text('p','Website only. Social posting is not built.','muted'),...(hasChild(c.id,data.assets?.find(a=>a.object_path===g.preview?.artwork_path))?[text('p','A child is shown. '+withdraw,'muted')]:[]),down('Take down'));return box}
  if(state==='lapsed')box.append(pill('No longer showing',false,true),text('p','This campaign was published, but the product, approval or file has changed. The product page is back to the retailer link. The public file still exists until you take it down'+(p.available?' or publish the new version':'')+'.'));
  if(state==='preparing')box.append(pill('Publication unfinished',false,true),text('p','An earlier attempt did not finish. Nothing is shown on the website. Publish again to continue, or cancel it.'));
  if(p.available===true&&g.preview&&g.fingerprint)box.append(text('p','Publishing makes the approved artwork public and points this product’s shop button to '+g.preview.affiliate_url+'. The retailer link stays on record.'),button('Publish to website',()=>publishCampaign(c.id,g.fingerprint,g.preview.artwork_path)));
@@ -170,7 +183,7 @@ function renderProblems(){
  $('website-status').textContent=p?'Administrator only · per campaign':'Not installed or not answering';$('website-status').className='pill '+(p?'good':'warning');
  if(!p)return;
  for(const f of p.files){const row=text('article','','item'),b=text('button',f.reason==='lapsed'?'Take down and delete file':'Delete public file','secondary');b.type='button';
-  b.onclick=()=>perform(async()=>{if(f.release_id&&f.reason!=='ended')await takeDown(f.release_id,f.path);else{if(await removeAll([f.path]))throw Error('The public file could not be deleted. Try again, or delete it in the Supabase Storage dashboard.');say('Public file deleted. '+cached)}});
+  b.onclick=()=>perform(async()=>{if(f.release_id&&f.reason!=='ended')await takeDown(f.release_id,f.path,f.campaign_id);else{const file=f.release_id&&f.campaign_id&&await shownFile(f.release_id,f.path);if(await removeAll([f.path]))throw Error('The public file could not be deleted. Try again, or delete it in the Supabase Storage dashboard.');const done='Public file deleted. '+cached;if(file)await endedUse(f.campaign_id,file,done);else say(done)}});
   row.append(text('strong',f.product||'Unknown file'),text('p',(leftover[f.reason]||f.reason)+' · '+f.path,'muted'),b);box.append(row)}
  if(p.next){const more=text('button','Check more published campaigns','secondary');more.type='button';more.onclick=async()=>{more.disabled=true;try{await verified();const n=await rpc('release_problems',{p_after:p.next});data.problems={files:p.files.concat(n.files),next:n.next};renderProblems()}catch(e){more.disabled=false;await report(e)}};box.append(more)}
 }
@@ -191,9 +204,9 @@ function gatePanel(c){
  box.append(websitePanel(c,g));
  const v=g.preview;if(!v||!g.fingerprint)return box;
  // What a person answered about look-alike AI artwork. Approve stays off until this is known.
- const compared=text('p',''),record=r=>{const ids=window.RoseImagePrepare.differs(r.source_note);compared.hidden=!ids.length;compared.replaceChildren(text('strong','Compared with saved AI artwork: '),document.createTextNode('A person looked at both pictures and answered “Different pictures” for '+ids.map(i=>{const a=data.assets?.find(x=>x.id.startsWith(i));return a?nameOf(a)+' (record '+i+')':'record '+i}).join('; ')+'. Check that this is right.'))};
- let saved=data.assets?.find(a=>a.object_path===v.artwork_path);compared.hidden=true;if(saved)record(saved);
- const made=Object.hasOwn(imageTypes,v.image_type||'')?imageTypes[v.image_type]:null,d=document.createElement('details');d.append(text('summary','Review exact campaign evidence'),field('Product',v.name),field('Retailer link (unchanged)',v.retailer_url,true),field('ShopMy link',v.affiliate_url,true),field('Caption',v.caption),field('People',next.people[v.people]?next.people[v.people]+'.':'Not recorded, so the likeness reference applies'),field('Image type',made?made.is+'.':'Not recorded'),compared,field('Label visitors will see',made?.seen));
+ const compared=text('p',''),kid=text('p',''),record=r=>{kid.textContent=hasChild(c.id,r)?'Children: a child is shown. The permission is asked for before this file becomes public. '+withdraw:'';kid.hidden=!kid.textContent;const ids=window.RoseImagePrepare.differs(r.source_note);compared.hidden=!ids.length;compared.replaceChildren(text('strong','Compared with saved AI artwork: '),document.createTextNode('A person looked at both pictures and answered “Different pictures” for '+ids.map(i=>{const a=data.assets?.find(x=>x.id.startsWith(i));return a?nameOf(a)+' (record '+i+')':'record '+i}).join('; ')+'. Check that this is right.'))};
+ let saved=data.assets?.find(a=>a.object_path===v.artwork_path);compared.hidden=kid.hidden=true;if(saved)record(saved);
+ const made=Object.hasOwn(imageTypes,v.image_type||'')?imageTypes[v.image_type]:null,d=document.createElement('details');d.append(text('summary','Review exact campaign evidence'),field('Product',v.name),field('Retailer link (unchanged)',v.retailer_url,true),field('ShopMy link',v.affiliate_url,true),field('Caption',v.caption),field('People',next.people[v.people]?next.people[v.people]+'.':'Not recorded, so the likeness reference applies'),kid,field('Image type',made?made.is+'.':'Not recorded'),compared,field('Label visitors will see',made?.seen));
  const form=text('form','','review'),load=text('button','Load the picture','secondary'),img=document.createElement('img');load.type='button';img.alt='Private campaign artwork under review';img.hidden=true;
  const approve=text('button','Approve campaign'),reject=text('button','Reject','secondary');approve.type=reject.type='button';approve.disabled=true;
  let seen=null;const warning=text('p','','note');load.onclick=async()=>{if(load.disabled)return;load.disabled=load.hidden=true;warning.textContent='Loading the picture…';try{if(!saved){await verified();[saved]=await request('rose_exec_assets?select=*&object_path=eq.'+encodeURIComponent(v.artwork_path));if(!saved)throw Error('The saved record of this artwork could not be read. Refresh and try again.');record(saved)}const {url,blob}=await artwork(v.artwork_path);img.src=url;await img.decode().catch(e=>{if(!img.complete||!img.naturalWidth)throw e});img.hidden=false;warning.textContent='';try{const {found}=await extras(blob);if(found.length)warning.replaceChildren(extrasText+' ',cleanLink(c.id));else{seen=blob;approve.disabled=false}}catch(e){warning.textContent='This file cannot be published: '+e.message}}catch(e){load.disabled=load.hidden=false;warning.textContent='';await report(e)}};
@@ -207,9 +220,10 @@ function gatePanel(c){
  const key=c.id+' '+g.fingerprint,draft=drafts.get(key);if(draft){note.value=draft.evidence;for(const k of draft.checked)if(boxes[k])boxes[k].checked=true;d.open=true}
  form.oninput=()=>drafts.set(key,{evidence:note.value,checked:Object.keys(boxes).filter(k=>boxes[k].checked)});
  const send=decision=>perform(async()=>{links.refuse(note.value);if(!next.readable(note.value))throw Error('Describe the review in at least 20 characters. Repeated spaces and symbols alone do not count');if(decision==='approved'&&!Object.values(boxes).every(b=>b.checked))throw Error('Confirm every check before approving');if(decision==='approved'&&!made)throw Error('Record the image type in Creative Production before approving');
-  const noted=childNoted(c.id,saved||{}),child=decision==='approved'&&g.publication?.state!=='live'&&await mayUse(c.id,saved,seen,'Not approved')&&!noted;
-  const result=await rpc('review_campaign',{p_campaign:c.id,p_fingerprint:g.fingerprint,p_decision:decision,p_checks:Object.fromEntries(Object.entries(boxes).map(([k,b])=>[k,b.checked])),p_evidence:note.value.trim()+(child?' '+window.RoseReferenceCheck.NO_CHILD:'')});drafts.delete(key);
-  if(decision==='approved'&&result?.ready!==true)throw Error('Approval was not confirmed. Refresh and check the campaign.');say(decision==='approved'?'Campaign approved. Nothing was published.':'Campaign rejected.')});
+  const noted=childNoted(c.id,saved||{}),child=decision==='approved'&&g.publication?.state!=='live'&&await mayUse(c.id,saved,seen,'Not approved',v.image_type)||'',line=child&&(child!==window.RoseReferenceCheck.NO_CHILD||!noted)?' '+child:'',evidence=note.value.trim()+line;
+  if(evidence.length>1500)throw Error('Not approved. Shorten your note to '+(1500-line.length)+' characters: the confirmed permission is recorded with it.');
+  const result=await rpc('review_campaign',{p_campaign:c.id,p_fingerprint:g.fingerprint,p_decision:decision,p_checks:Object.fromEntries(Object.entries(boxes).map(([k,b])=>[k,b.checked])),p_evidence:evidence});drafts.delete(key);
+  if(decision==='approved'&&result?.ready!==true)throw Error('Approval was not confirmed. Refresh and check the campaign.');if(decision==='approved')say('Campaign approved. Nothing was published.');else if(v.artwork_path)await endedUse(c.id,async()=>seen||privateArtwork(v.artwork_path),'Campaign rejected.');else say('Campaign rejected.')});
  form.onsubmit=e=>e.preventDefault();approve.onclick=()=>send('approved');reject.onclick=()=>send('rejected');
  const actions=text('div','','actions');actions.append(approve,reject);form.append(l,actions);d.append(form);box.append(d);return box
 }
