@@ -31,7 +31,7 @@ Do not apply `database/private_image_intake.sql`. It is not part of this release
 8. **Image types.** Artwork imported before this release has no image type, so its campaign says "Evidence incomplete" and cannot be reviewed. Open each image in Creative Production, choose how it was made, and save. This lists them:
    `select a.id,c.product->>'name' as product from public.rose_exec_assets a join public.rose_exec_campaigns c on c.id=a.campaign_id where a.kind='campaign_image' and a.image_type is null;`
 
-If the gate file is ever applied again, apply the release file straight after it. If the artwork update below was applied, apply that one again too, last.
+If the gate file is ever applied again, apply the release file straight after it. If the artwork update below was applied, apply that one again too, last. If `database/executive_artwork_children.sql` was applied as well, use `database/executive_artwork_children_repair.sql` in place of both (`PRIVATE_IMAGE_LIBRARY.md`, step 3).
 
 ## Artwork update: who is shown, and corrections
 

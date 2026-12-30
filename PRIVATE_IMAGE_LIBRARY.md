@@ -280,15 +280,16 @@ Do not judge this step by the first row of a campaign pre-flight: the row "Bulk 
 
 ### Step 3: only children, without Amanda
 
-Optional and separate: `database/executive_artwork_children.sql` lets the database record "only children are shown". It needs the artwork update (`executive_artwork_people.sql`). It works with and without step 2; if both are planned, do step 2 first. The website goes first: until this file is installed the pages do not offer the answer. The owner approves this step after a backup, as in step 2. The worker does not have to be paused.
+Optional and separate: `database/executive_artwork_children.sql` lets the database record "only children are shown". It needs the artwork update (`executive_artwork_people.sql`). It works with and without step 2; if both are planned, do step 2 first. The website goes first: until this file is installed the pages do not offer the answer. The owner approves this step after a fresh backup, made after step 2 (if step 2 was done) and restored once as described there; the backup from before step 2 is not enough. The worker does not have to be paused.
 
 | Use | File | SHA-256 |
 | --- | --- | --- |
-| check before | `database/executive_artwork_children_preflight.sql` | `b83deeaf633d07e48841d76bcb10d431fd8cc6004133f1f113477ae5a8cc3559` |
-| apply | `database/executive_artwork_children.sql` | `73db80a42966086e0622bfe238b02687d10f9f35117b26fae13bb5ae15413b91` |
-| check after | `database/executive_artwork_children_verify.sql` | `4489ece97ca393be9b6a13c902267c3f3ec9e22a77a2c4418c9212554d1ea584` |
-| V | `database/executive_artwork_people_verify.sql` | `0a4146249b45e18509150a06aa4c48c76b0cd7dbc6c66a179bfd7081b08c6fb5` |
-| undo | `database/executive_artwork_children_rollback.sql` | `e4152c07d003bd3fc3e26ced5526fee19095807556238208b0de40bc995a59e7` |
+| check before | `database/executive_artwork_children_preflight.sql` | `cee4cbbadf74bd0c874888a628d224edd42bb03832d3cca3c95253495477cba0` |
+| apply | `database/executive_artwork_children.sql` | `49f36ec9a81b10f3c9128288c2d4284d8c0fd73ca2d830c4352fa5f5db02108d` |
+| check after | `database/executive_artwork_children_verify.sql` | `66c4e4ec087aa1f33475b3593bc6eacf6510c23dae54dcef5429396aa8b630c7` |
+| V | `database/executive_artwork_people_verify.sql` | `a34401c809830bfd3ee99bada9639a6be481e176c573919ed4d6dd124ee5a5e3` |
+| repair, only later if needed | `database/executive_artwork_children_repair.sql` | `39d3ba81397eea72b69147a3c0a86a5f7f1f6303c285dbfb9bc8ba14942c5f46` |
+| undo | `database/executive_artwork_children_rollback.sql` | `042788c913057d64eae15f83fa84361ceeb349b491b64fe58b9e59d16a547ec5` |
 
 Connect as in step 2, points 1 to 4, with `shasum -a 256 database/executive_artwork_*.sql`. V must be the file of this table: it knows both states, with and without this step, and stops on a mixture. An older copy would report a false `STOP` afterwards.
 
@@ -327,7 +328,13 @@ diff <(grep '^RECORD' ~/rose-release/v-before.txt) <(grep '^RECORD' ~/rose-relea
 
 **Undo:** `\i database/executive_artwork_children_rollback.sql`, before any rollback of the artwork update, the release or the gate. It refuses and changes nothing once a record says "only children": then leave the update installed, and take campaigns down if they should not be public. Unused, it restores exactly the state before.
 
-**If an older file is applied again** (gate, release or `executive_artwork_people.sql`), apply this file again afterwards. Until then campaigns with only children are not shown, and both checks say `STOP`. `executive_artwork_people.sql` refuses while such a record exists; ask first what to do.
+**If the gate or release file is applied again later:** there is one way back. Do not use `executive_artwork_people.sql` or `executive_artwork_children.sql`: they refuse then and change nothing.
+
+1. If the gate file was applied: `\i database/executive_publication_release.sql`.
+2. `\i database/executive_artwork_children_repair.sql`. The last line must be `COMMIT`. "Apply executive_publication_release.sql first" means that point 1 is missing.
+3. Both checks as under "After". V names the same files in its `STOP` row until this is done.
+
+The gate file clears the approval of every campaign with a recorded answer to "Who is shown?": only children, no person, and Amanda. They leave the website at once. The repair publishes nothing, so each of them needs a new combined review and "Publish to website" again. The same is true for one that was approved between the older file and the repair. Campaigns with artwork from before that question keep their approval and stay on the website. Campaigns that were taken down, rejected or never approved stay hidden.
 
 ### A saved test picture
 

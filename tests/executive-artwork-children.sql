@@ -50,7 +50,7 @@ do $$ declare c uuid:=pg_temp.camp('CHILDREN refused'); r uuid:=pg_temp.ref(); a
  foreach x in array array['child','Children','children ','other','adult',''] loop perform pg_temp.must_fail(format('select pg_temp.import(%L,%L,null)',c,x),'%anyone else cannot be used%'); end loop;
  a:=pg_temp.import(c,'children',null,'layout'); perform pg_temp.attach(c,a); perform pg_temp.approve(c); perform pg_temp.publish(c);
  -- Any other way to the same record: the type function, a correction, a direct write.
- perform pg_temp.must_fail(format('select public.rose_exec_set_image_type(%L,''ai'')',a),'%');
+ perform pg_temp.must_fail(format('select public.rose_exec_set_image_type(%L,''ai'')',a),'%only be shown in a real photo%'); perform pg_temp.want(public.rose_exec_set_image_type(a,'layout')='layout','The older call');
  perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"image_type":"ai"}'',true)',a),'%only be shown in a real photo%');
  perform pg_temp.must_fail(format('select pg_temp.correct(%L,''{"reference":"%s"}'',true)',a,r),'%without Amanda has no likeness reference%');
  perform pg_temp.want(pg_temp.site(c)='live','A refused change took it down');

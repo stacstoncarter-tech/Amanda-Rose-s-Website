@@ -44,7 +44,6 @@ fn(sig,want,acl) as (values -- every function after this release; acl = anon, au
   ('rose_exec_release_takedown(uuid)','24ab6bd62fdb2e0ecaececcf941c85e8','nyn'),
   ('rose_exec_safe_time(text)','f702dbef0c816ed3724df2dd899d5e7c','nyy'),
   ('rose_exec_same_product(jsonb,shopping_offers)','c2912edc7e394f9ce51797689945862e','nyy'),
-  ('rose_exec_set_image_type(uuid,text)','02438572dcd1fe08a18a4d396569457b','nyn'),
   ('rose_exec_set_reference_use(uuid,boolean)','3c5371812bb1fbe73ebad1f37f7c4003','nyn'),
   ('rose_exec_specialist(text)','1659839ff689785a59381047f35b6976','nyy'),
   ('rose_exec_task_state(uuid,text,text,jsonb)','60cd8c4846ac274e08bc212257944ef6','nyy'),
@@ -58,7 +57,8 @@ fn(sig,want,acl) as (values -- every function after this release; acl = anon, au
   ('rose_exec_correct_artwork(uuid,jsonb,jsonb,boolean)','1f164e3f53f8a5b2b8a1d85f70845d11','nyn'),
   ('rose_exec_import_artwork(text,uuid,uuid,text,text,text)','9fd7f93e8ddddfee13ee5cf2e2971b1e','nyn'),
   ('rose_exec_publication_binding(uuid)','196f71781f4931ea72895576acd6fbe1','nnn'),
-  ('rose_exec_review_campaign(uuid,text,text,jsonb,text)','d17ad2c5c05965c43abb24e3b7a00a68','nyn')
+  ('rose_exec_review_campaign(uuid,text,text,jsonb,text)','d17ad2c5c05965c43abb24e3b7a00a68','nyn'),
+  ('rose_exec_set_image_type(uuid,text)','02438572dcd1fe08a18a4d396569457b','nyn')
  ) x(sig,want,acl) where not (select installed from kids)
  union all select * from (values -- with it
   ('rose_exec_attach_asset(uuid,uuid,text)','ada2daf1d13fe2c600ff6d4a8f4775d7','nyy'),
@@ -66,7 +66,8 @@ fn(sig,want,acl) as (values -- every function after this release; acl = anon, au
   ('rose_exec_import_artwork(text,uuid,uuid,text,text,text)','80220cd027c58848f9a6692e38a1a584','nyn'),
   ('rose_exec_people_shown()','4336e0040129201f7ad2a4b204b09e81','nyn'),
   ('rose_exec_publication_binding(uuid)','6ac0b800161c6b864c11e67796581403','nnn'),
-  ('rose_exec_review_campaign(uuid,text,text,jsonb,text)','6e945138d4afafc7f613e063106ad5c1','nyn')
+  ('rose_exec_review_campaign(uuid,text,text,jsonb,text)','6e945138d4afafc7f613e063106ad5c1','nyn'),
+  ('rose_exec_set_image_type(uuid,text)','e32441960f8ff7c82c933abb15e13545','nyn')
  ) x(sig,want,acl) where (select installed from kids)
 ),
 have as (select p.oid,p.proname,p.proowner,md5(regexp_replace(p.prosrc,'\s','','g')||'|'||p.prosecdef||'|'||p.provolatile::text||'|'||coalesce(array_to_string(p.proconfig,','),'')) as got
@@ -500,7 +501,7 @@ sec(n,item,result,detail) as (
 checks(n,item,result,detail) as (
  select 1,'All functions installed',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Missing: '||left(string_agg(sig,', '),400),'All '||(select count(*) from fn)||' present') from fn where to_regprocedure('public.'||sig) is null
  union all select 2,'Functions are the released versions',case when count(*)=0 then 'PASS' else 'STOP' end,
-  coalesce('Different: '||string_agg(sig,', ')||case when bool_or(sig like 'rose_exec_publication_status%') and count(*)=2 then '. The gate file was applied after the release file: apply executive_publication_release.sql and executive_artwork_people.sql now, then executive_artwork_children.sql if it was installed' else '. An older file may have been applied again' end,'All match')
+  coalesce('Different: '||string_agg(sig,', ')||'. An older file was applied again. Apply '||case when bool_or(sig like 'rose_exec_publication_status%') then 'executive_publication_release.sql now, then ' else '' end||case when (select installed from kids) then 'executive_artwork_children_repair.sql' else 'executive_artwork_people.sql' end||', and nothing else','All match')
   from fn join have on have.oid=to_regprocedure('public.'||sig) where got<>want
  union all select 3,'No unknown functions',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce(left(string_agg(have.oid::regprocedure::text,', '),300),'None') from have where not exists(select 1 from fn where to_regprocedure('public.'||sig)=have.oid)
  union all select 4,'Who may call each function',case when count(*)=0 then 'PASS' else 'STOP' end,coalesce('Wrong access: '||left(string_agg(sig||' '||got||' instead of '||acl,', '),400),'Exactly as intended') from (

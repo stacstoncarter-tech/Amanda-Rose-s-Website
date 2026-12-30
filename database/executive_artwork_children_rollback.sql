@@ -179,6 +179,26 @@ begin
  update public.rose_exec_tasks set status='queued',output='{}'::jsonb,reason='The artwork record was corrected; combined review required',updated_at=clock_timestamp() where campaign_id=any(users) and kind='quality';
  return jsonb_build_object('changed',true,'attach_again',look_again and users is not null,'review_again',users is not null);
 end $$;
+-- Exactly as in executive_publication_gate.sql.
+create or replace function public.rose_exec_set_image_type(p_asset uuid,p_type text) returns text
+language plpgsql volatile security definer set search_path=pg_catalog,pg_temp as $$
+declare me uuid:=(select auth.uid()); c uuid; before text;
+begin
+ if me is null or not exists(select 1 from public.shop_admins a where a.user_id=me) then raise exception 'A signed-in administrator must record the image type' using errcode='42501'; end if;
+ if p_type is null or p_type not in ('photo','layout','ai') then raise exception 'Choose how the image was made: a real photo, a layout made from a photo, or AI'; end if;
+ select campaign_id into c from public.rose_exec_assets where id=p_asset and kind='campaign_image';
+ if not found then raise exception 'Unknown campaign artwork'; end if;
+ perform 1 from public.rose_exec_campaigns where id=c for update;
+ select image_type into before from public.rose_exec_assets where id=p_asset for update;
+ if before is not distinct from p_type then return p_type; end if;
+ update public.rose_exec_assets set image_type=p_type where id=p_asset;
+ insert into public.rose_exec_events(campaign_id,event,detail) values(c,'image_type_recorded','Artwork '||p_asset||': '||coalesce(before,'not recorded')||' to '||p_type||', by administrator '||me||'.');
+ if before is not null and exists(select 1 from public.rose_exec_tasks t where t.campaign_id=c and t.kind='image' and t.output->>'asset_id'=p_asset::text) then
+  update public.rose_exec_tasks set status='blocked',output='{}'::jsonb,reason='The image type was corrected; look at the artwork and attach it again',updated_at=clock_timestamp() where campaign_id=c and kind='image';
+  update public.rose_exec_tasks set status='queued',output='{}'::jsonb,reason='The image type was corrected; combined review required',updated_at=clock_timestamp() where campaign_id=c and kind='quality';
+ end if;
+ return p_type;
+end $$;
 do $$ begin
  if exists(select 1 from rose_children_before b left join public.rose_exec_campaigns c on c.id=b.id where c.id is null
   or public.rose_exec_publication_state(c.id)::text is distinct from b.state or public.rose_public_campaign(c.product_id)::text is distinct from b.shown) then

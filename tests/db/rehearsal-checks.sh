@@ -26,6 +26,7 @@ if [ "${1:-}" = --rebuild ]; then # after an intended change to a migration file
  grep -v "^  (\(null\|'public\)" "$tmp/exp-pre" && { echo 'A rollback leaves something unexpected'; exit 1; }
  # The later file for product-only artwork, applied to the release, and what its rollback leaves behind.
  own "$old" -f $GATE; own "$old" -f $REL; own "$old" -f $PEOPLE; fns "$want" >"$tmp/fn-people"; inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/' >"$tmp/exp-people"
+ python3 tests/db/repair-file.py >"$tmp/repair" && cp "$tmp/repair" $REPAIR || exit 1
  # The third answer, children without Amanda, on top of it. Its rollback must leave exactly what was there before.
  own "$old" -f $KIDS; fns "$want" >"$tmp/fn-children"; inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/' >"$tmp/exp-children"; own "$old" -f $UNKIDS
  { fns "$want"; inv | sed 's/^[^\t]*\t/  (null,/;s/$/)/'; } | cmp - <(cat "$tmp/fn-people" "$tmp/exp-people") || { echo 'The rollback of the children file leaves something'; exit 1; }

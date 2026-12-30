@@ -15,10 +15,10 @@ public(){ echo "select coalesce(public.rose_public_campaign((select product_id f
 pub(){ local r f; f=$(echo "select pg_temp.fp('$1');" | s); r=$(api=1 s <<<"with p as materialized (select public.rose_exec_release_prepare('$1','$f') j) select j->>'release_id' from p, lateral pg_temp.upload(j);"); echo "select public.rose_exec_release_publish('$r','$f')->>'state';" | api=1 s; }
 state(){ echo "select (g->>'state')||' '||(g->>'missing')||' '||(g->'publication'->>'state') from (select public.rose_exec_publication_status('$1') g) x;" | s; }
 prints(){ su_ "$d" -c "select md5(string_agg(id||public.rose_exec_publication_state(id)::text||coalesce(public.rose_public_campaign(product_id)::text,'-')||coalesce(public.rose_exec_publication_binding(id)::text,'-'),'' order by id)) from rose_exec_campaigns"; }
-# A campaign with artwork that shows $2 (none or children), approved.
+# A campaign with artwork that shows $2 (none, amanda or children), approved.
 with(){ echo "do \$\$ declare c uuid; f text; a uuid; begin c:=pg_temp.approved('$1','photo'); f:='campaigns/'||c||'/'||gen_random_uuid()||'.png'; insert into storage.objects(bucket_id,name,metadata) values('rose-executive-assets',f,jsonb_build_object('eTag','\"'||md5(f)||'\"','size',68,'mimetype','image/png'));
- a:=public.rose_exec_import_artwork(f,c,null,'Synthetic picture, made up for this test','photo','$2'); perform public.rose_exec_attach_asset(c,a,'Synthetic visual inspection only');
- perform public.rose_exec_review_campaign(c,pg_temp.fp(c),'approved','{\"product_accuracy\":true,\"people_shown\":true,\"image_type\":true,\"claims_and_disclosure\":true,\"affiliate_attribution\":true}','Synthetic combined review evidence only'); end \$\$; select id from public.rose_exec_campaigns where product->>'name'='$1';" | s; }
+ a:=public.rose_exec_import_artwork(f,c,case when '$2'='amanda' then (select reference_id from public.rose_exec_assets where campaign_id=c limit 1) end,'Synthetic picture, made up for this test','photo','$2'); perform public.rose_exec_attach_asset(c,a,'Synthetic visual inspection only');
+ perform public.rose_exec_review_campaign(c,pg_temp.fp(c),'approved','{\"product_accuracy\":true,\"people_shown\":true,\"authorized_likeness\":true,\"image_type\":true,\"claims_and_disclosure\":true,\"affiliate_attribution\":true}','Synthetic combined review evidence only'); end \$\$; select id from public.rose_exec_campaigns where product->>'name'='$1';" | s; }
 live=$(echo "select pg_temp.approved('used live','photo');" | s); echo "select pg_temp.approved('used approved','ai');" | s >/dev/null; echo "select pg_temp.make('used waiting','layout');" | s >/dev/null; none=$(with 'used product only' none)
 same 'earlier campaigns are live, with Amanda and product only' "$(pub "$live")/$(pub "$none")" live/live
 lib=${pre}_lib; make "$lib" "$base_"; own "$lib" -f database/private_image_intake.sql; own "$lib" -f database/private_image_library.sql
@@ -50,8 +50,54 @@ for from in "$base_" "$lib"; do n=${N[$from]}; d=${pre}_run; make "$d" "$from"
  # Once such a picture exists.
  g=$(shape "$d")$(sum_ "$d"); own "$d" -f $UNKIDS >/dev/null 2>"$tmp/err"; same "$n: the rollback refuses, says how many, and changes nothing" "$(grep -c 'nothing was changed: 2 artwork record' "$tmp/err")/$(shape "$d")$(sum_ "$d")" "1/$g"
  own "$d" -f $PEOPLE >/dev/null 2>"$tmp/err"; same "$n: applying the older file again is refused and changes nothing" "$(grep -c 'violated by some row' "$tmp/err")/$(shape "$d")$(sum_ "$d")" "1/$g"
- own "$d" -f $GATE >/dev/null 2>&1; own "$d" -f $REL >/dev/null 2>&1; same "$n: the gate and release files applied again block it; V and the check stop" "$(public "$kids")/$(overall "$d" $PEOPLEPOST)/$(overall "$d" $KIDSPOST)" hidden/STOP/STOP
  drop "$d"; done
+# An older file applied again, and the one way back. Every kind of campaign, in every situation.
+same 'the repair file is made from the two files it repairs' "$(python3 tests/db/repair-file.py | cmp - $REPAIR && echo same)" same
+decide(){ echo "select public.rose_exec_review_campaign('$1',pg_temp.fp('$1'),'$2','{\"product_accuracy\":true,\"people_shown\":true,\"authorized_likeness\":true,\"image_type\":true,\"claims_and_disclosure\":true,\"affiliate_attribution\":true}','Synthetic combined review evidence only')->>'state';" | api=1 s; }
+down(){ echo "select public.rose_exec_release_takedown((select id from public.rose_exec_releases where campaign_id='$1' and state='live'));" | api=1 s >/dev/null; }
+seen_(){ local c; for c in "$@"; do [ "$(public "$c")" = hidden ] && printf 'hidden ' || printf 'public '; done; }
+refuses(){ local g; g=$(shape "$d")$(sum_ "$d"); own "$d" -f "$2" >/dev/null 2>"$tmp/err"; same "$n: $1" "$(grep -c "$3" "$tmp/err")/$(shape "$d")$(sum_ "$d")" "1/$g"; }
+for from in "$base_" "$lib"; do n="repair, ${N[$from]}"; start=${pre}_used; make "$start" "$from"; own "$start" -f $KIDS; d=$start; whole=$(shape "$d")
+ kids=$(with 'r children live' children); pub "$kids" >/dev/null; am=$(with 'r amanda live' amanda); pub "$am" >/dev/null; again=$(with 'r amanda approved meanwhile' amanda); pub "$again" >/dev/null
+ gone=$(with 'r children taken down' children); pub "$gone" >/dev/null; down "$gone"; no=$(with 'r children rejected' children); pub "$no" >/dev/null; decide "$no" rejected >/dev/null; ready=$(with 'r children approved' children)
+ goneold=$(echo "select pg_temp.approved('r earlier artwork taken down','photo');" | s); pub "$goneold" >/dev/null; down "$goneold"
+ all="$live $none $am $kids $again $gone $goneold $no $ready"; same "$n: at the start" "$(seen_ $all)" 'public public public public public hidden hidden hidden hidden '
+ shown=$(public "$live")
+ for how in 'gate alone' 'gate and release' 'gate, release and people'; do d=${pre}_run; make "$d" "$start"; n="repair, ${N[$from]}, $how"
+  own "$d" -f $GATE; same "$n: everything with a recorded answer is hidden, V and the check stop and name the way back" "$(seen_ $all)/$(check "$d" $PEOPLEPOST | grep -c '^STOP .*Apply executive_publication_release.sql now, then executive_artwork_children_repair.sql, and nothing else')/$(check "$d" $KIDSPOST | grep -c '^STOP .*executive_artwork_children_repair.sql')" 'public hidden hidden hidden hidden hidden hidden hidden hidden /1/1'
+  [ "$how" != 'gate alone' ] || refuses 'the repair without the release file is refused and changes nothing' $REPAIR 'Apply executive_publication_release.sql first'
+  own "$d" -f $REL
+  if [ "$how" = 'gate, release and people' ]; then refuses 'the people file is refused' $PEOPLE 'violated by some row'; refuses 'the children file is refused and names the repair' $KIDS 'use executive_artwork_children_repair.sql instead'
+   # Someone approves and publishes before the repair, when nobody is asked who is shown.
+   same "$n: approved and published before the repair" "$(decide "$again" approved)/$(pub "$again")" ready/live; fi
+  same "$n: V now names only the repair" "$(check "$d" $PEOPLEPOST | grep -c '^STOP .*Apply executive_artwork_children_repair.sql, and nothing else')" 1
+  worker "$d" >/dev/null; snap "$d" b; editor "$d" $REPAIR >/dev/null && ok "$n: repaired" || bad "$n: repair"; snap "$d" a
+  same "$n: exactly the installed state, and no row of any table changed" "$(shape "$d")/$(diff_ "$d" b a)" "$whole/"
+  same "$n: nothing became public, and the earlier campaign is the same" "$(seen_ $all)/$(public "$live")" "public hidden hidden hidden hidden hidden hidden hidden hidden /$shown"
+  v=$(check "$d" $PEOPLEPOST); same "$n: V has no STOP, the check passes" "$(line '^STOP' "$v")/$(overall "$d" $KIDSPOST)" 0/PASS
+  editor "$d" $REPAIR >/dev/null; worker "$d" >/dev/null; same "$n: repeated, and after a worker run, nothing more is public" "$(shape "$d")/$(seen_ $all)" "$whole/public hidden hidden hidden hidden hidden hidden hidden hidden "
+  echo "$(for c in $all; do state "$c"; done | paste -sd,)" >"$tmp/states"; [ "$how" = 'gate alone' ] && echo "states: $(cat "$tmp/states")"
+  same "$n: without a new review nothing can be published" "$(for c in $none $am $kids $again $gone $no $ready; do pub "$c" | grep -c '^live'; done | paste -sd,)" 0,0,0,0,0,0,0
+  same "$n: a new review and Publish bring back each of them" "$(for c in $none $am $kids $again; do decide "$c" approved; pub "$c"; done | paste -sd,)/$(seen_ $all)" 'ready,live,ready,live,ready,live,ready,live/public public public public public hidden hidden hidden hidden '
+  same "$n: and both checks still pass" "$(check "$d" $PEOPLEPOST | grep -c '^STOP')/$(overall "$d" $KIDSPOST)" 0/PASS
+  drop "$d"; done
+ # Only the artwork update was rolled back: approvals were never cleared, so what was live and still approved shows again.
+ d=${pre}_run; make "$d" "$start"; n="repair, ${N[$from]}, artwork update rolled back"; before=$(prints); own "$d" -f $UNPEOPLE; own "$d" -f $REPAIR
+ same "$n: the state before, taken down and rejected ones stay hidden, both checks pass" "$(shape "$d")/$(prints)/$(seen_ $all)/$(check "$d" $PEOPLEPOST | grep -c '^STOP')/$(overall "$d" $KIDSPOST)" "$whole/$before/public public public public public hidden hidden hidden hidden /0/PASS"; drop "$d"
+ # The check at the end: a repair that would show anything it must not undoes itself.
+ make "$d" "$start"; own "$d" -f $GATE; own "$d" -f $REL
+ python3 - $REPAIR >"$tmp/shows.sql" <<'P'
+import sys
+s=open(sys.argv[1]).read();a="-- A visitor sees the same as before, or less.";assert s.count(a)==1
+print(s.replace(a,"create or replace function public.rose_public_campaign(p_product uuid) returns jsonb language sql as $$ select '{\"artwork\":\"x\"}'::jsonb $$;\n"+a))
+P
+ refuses 'a repair that would show a hidden campaign undoes itself' "$tmp/shows.sql" 'Something would become public that must not'; drop "$d"
+ [ "$from" = "$lib" ] || drop "$start"; done
+# After the release file, an error or lost connection at every statement of the repair changes nothing.
+bad_s=${pre}_hurt; make "$bad_s" "$start"; own "$bad_s" -f $GATE; own "$bad_s" -f $REL; S[$bad_s]=$(shape "$bad_s"); S[$start]=$whole; try $REPAIR "$bad_s" "$start" 'repair file'
+d=${pre}_run; make "$d" "$lib"; n=repair; refuses 'without the children update there is nothing to repair' $REPAIR 'Nothing to repair'; drop "$d"
+# Unused: after the repair the rollback still leaves exactly the state before the installation.
+make "$d" "$lib"; own "$d" -f $KIDS; own "$d" -f $GATE; own "$d" -f $REL; own "$d" -f $REPAIR; own "$d" -f $UNKIDS; same 'repaired and never used, the rollback restores the state before the installation' "$(shape "$d")" "${S[$lib]}"; drop "$d"; drop "$bad_s"; drop "$start"
 # Errors, lost connections, wrong order, a busy table.
 new=${pre}_new; make "$new" "$lib"; own "$new" -f $KIDS; S[$new]=$(shape "$new"); try $KIDS "$lib" "$new" 'children file'; try $UNKIDS "$new" "$lib" 'children rollback'
 x=${pre}_x; make "$x" "$new"; own "$x" -c 'drop function rose_exec_people_shown()'; same 'V and the check stop on a half installed state' "$(overall "$x" $PEOPLEPOST)$(overall "$x" $KIDSPOST)" STOPSTOP
