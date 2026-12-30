@@ -42,8 +42,8 @@ The website and this file may go live in either order. Until the file is applied
 1. **Backup.** Complete the checklist below.
 2. **First check.** Run `database/executive_artwork_people_preflight.sql`. Continue only on `PASS`, and keep the `RECORD` rows.
 3. **Apply** the file as `postgres`. The worker does not have to be paused. If it reports a lock timeout, nothing was changed: run it again.
-4. **Verify** with `database/executive_artwork_people_verify.sql`. Expect `PASS`, and the same `RECORD` rows. From now on use this file in place of `executive_publication_verify.sql`.
-5. **Undo**, only if needed: `database/executive_artwork_people_rollback.sql`, before any other rollback file. It deletes nothing. Product-only campaigns leave the website and are blocked again, approvals of artwork with a recorded answer about people no longer count, and disabled references can be used again.
+4. **Verify** with `database/executive_artwork_people_verify.sql`. Expect `PASS`, and the same `RECORD` rows. From now on use this file in place of `executive_publication_verify.sql`. It also fits after the optional `database/executive_artwork_children.sql` (`PRIVATE_IMAGE_LIBRARY.md`, step 3).
+5. **Undo**, only if needed: `database/executive_artwork_people_rollback.sql`, before any other rollback file except `database/executive_artwork_children_rollback.sql`, which comes first if that update is installed. It deletes nothing. Product-only campaigns leave the website and are blocked again, approvals of artwork with a recorded answer about people no longer count, and disabled references can be used again.
 
 ### Confirming a REVIEW row
 
