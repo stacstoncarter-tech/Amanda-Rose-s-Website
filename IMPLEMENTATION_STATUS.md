@@ -780,3 +780,13 @@ Replaces how the section above handled movement. That version was merged but nev
 - LIMITS: it is not confirmed that nobody else could register a vercel.app name of the preview form; that is why the form alone never selects an address. Each preview has its own address, so the test shortcut must be updated for each one. The kept link is offered only when search and capture use the same address in the same browser.
 - TESTED locally, made-up data: `tests/capture-return.test.cjs`, `tests/capture-return-browser.cjs` (390 and 1440 px; live, preview and look-alike addresses, hostile data, today's shortcut script and extension data, no save without a press).
 - NOT TESTED: a real iPhone, Safari's Share menu, a real store. DEPLOYED: no. VISUALLY VERIFIED: local screenshots only.
+
+## Link previews and search — 2026-12-29 (branch claude/link-previews)
+
+- IMPLEMENTED: all 24 public pages have a plain description and sharing tags; the homepage title is "Amanda Rose | Beauty, Fashion & Lifestyle". 17 of them name their fixed address on amandarose.co. Product, brand, category, department, collection, deals and content pages change with their address, so they name none. The five shop detail pages (product, brand, category, department, collection) are shared with the general shop text, because sharing services do not run the page's script.
+- IMPLEMENTED: the 13 private pages, `product-import.html` included, ask search engines not to list them. This is not protection; the database rules are. `robots.txt` deliberately does not block them, otherwise a search engine would never see that request.
+- One source: `scripts/link-previews.cjs`. A new page must be entered there as public or private, otherwise the test fails.
+- SHARED PICTURE, STILL MISSING: no page mentions a picture yet. When Stacston supplies one, save it as `assets/amanda-rose-share.jpg` (JPEG, exactly 1200x630, at most 1 MB, no hidden information such as a place), run `node scripts/link-previews.cjs` once, and commit the picture with all 24 changed pages.
+- RELEASE, DO NOT FORGET: `robots.txt` and `sitemap.xml` are new files at the root and are NOT covered by the rule for live files (html, js, css, json at the root). Name both in the deployment list and check both afterwards. The same applies to `assets/amanda-rose-share.jpg` once it exists.
+- TESTED locally: `tests/link-previews.test.cjs`; everything after each page head is byte for byte the same as before; screenshots of all 37 pages at 390 and 1440 px without a database match the version before.
+- DEPLOYED: no. NOT TESTED: a real sharing service or search engine. VISUALLY VERIFIED: by picture comparison only.
